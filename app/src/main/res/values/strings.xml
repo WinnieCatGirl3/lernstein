@@ -175,4 +175,8 @@
     <string name="teacher_brick_task_label">Aufgabenstellung (optional)</string>
     <string name="teacher_brick_difficulty_label">Schwierigkeitsstufe</string>
     <string name="teacher_edit_brick">Anpassen</string>
+    <string name="student_tab_decks">Meine Lernzettel</string>
+    <string name="student_tab_classes">Meine Klassen</string>
+    <string name="student_classes_title">Deine Schulklassen &amp; Kurse</string>
+    <string name="student_classes_subtitle">Tritt mit dem Code deiner Lehrkraft bei oder öffne zugewiesene Themen.</string>
 </resources>

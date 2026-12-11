@@ -39,3 +39,8 @@ enum class LearningFocusMode {
     EXAM_PREP,
     STEP_BY_STEP
 }
+
+enum class StudentTab {
+    DECKS,
+    CLASSES
+}

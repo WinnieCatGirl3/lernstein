@@ -17,6 +17,7 @@ import com.example.data.ClassRoomWithDetails
 import com.example.data.DeckWithBricks
 import com.example.data.LearningBrickEntity
 import com.example.data.LearningFocusMode
+import com.example.data.StudentTab
 import com.example.data.StagedUploadItem
 import com.example.data.StudyDatabase
 import com.example.data.StudyRepository
@@ -110,7 +111,8 @@ data class LernsteinUiState(
     val selectedBrickId: Long? = null,
     val helpState: HelpUiState = HelpUiState.Idle,
     val quizState: QuizUiState = QuizUiState.Idle,
-    val topicQuizState: TopicQuizUiState = TopicQuizUiState.Closed
+    val topicQuizState: TopicQuizUiState = TopicQuizUiState.Closed,
+    val studentTab: StudentTab = StudentTab.DECKS
 ) {
     val selectedBrick: LearningBrickEntity?
         get() = allDecks
@@ -146,6 +148,7 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
     private val _isShowingSearch = MutableStateFlow(false)
     private val _isShowingClassManagement = MutableStateFlow(false)
     private val _isRoleSheetOpen = MutableStateFlow(false)
+    private val _studentTab = MutableStateFlow(StudentTab.DECKS)
     private val _searchFilter = MutableStateFlow(BrickFilterState())
     private val _backupEvents = Channel<String>(Channel.BUFFERED)
     val backupEvents = _backupEvents.receiveAsFlow()
@@ -230,7 +233,8 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
         transientFlow,
         stagingFlow,
         searchFlow,
-        roleFlow
+        roleFlow,
+        _studentTab
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val decks = values[0] as List<DeckWithBricks>
@@ -242,6 +246,7 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
         @Suppress("UNCHECKED_CAST")
         val searchState = values[6] as Pair<Boolean, BrickFilterState>
         val roleState = values[7] as RoleState
+        val studentTab = values[8] as StudentTab
 
         val subjects = decks
             .groupBy { it.deck.subject.trim().ifBlank { "Allgemein" } }
@@ -296,13 +301,18 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
             selectedBrickId = transient.selectedBrickId,
             helpState = transient.helpState,
             quizState = transient.quizState,
-            topicQuizState = transient.topicQuizState
+            topicQuizState = transient.topicQuizState,
+            studentTab = studentTab
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.Eagerly,
         initialValue = LernsteinUiState()
     )
+
+    fun setStudentTab(tab: StudentTab) {
+        _studentTab.value = tab
+    }
 
     fun openUploadSheet(
         targetDeckId: Long? = null,

@@ -127,6 +127,7 @@ import com.example.data.BrickType
 import com.example.data.ClassRoomWithDetails
 import com.example.data.DeckWithBricks
 import com.example.data.LearningFocusMode
+import com.example.data.StudentTab
 import com.example.data.UploadMaterialKind
 import com.example.data.UserProfileConfig
 import com.example.data.UserRole
@@ -522,7 +523,25 @@ fun LernsteinHomeScreen(
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    if (uiState.isShowingClassManagement) {
+                    if (uiState.isShowingStatistics) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 16.dp),
+                            contentAlignment = Alignment.TopCenter
+                        ) {
+                            StatisticsDashboard(
+                                allDecks = uiState.allDecks,
+                                onSelectSubject = { subject -> viewModel.selectSubject(subject) },
+                                onSelectDeck = { deck ->
+                                    viewModel.selectDeck(deck.deck.id, deck.deck.subject)
+                                },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .widthIn(max = 760.dp)
+                            )
+                        }
+                    } else if (uiState.userProfile.role == UserRole.TEACHER || uiState.isShowingClassManagement) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -551,38 +570,8 @@ fun LernsteinHomeScreen(
                                     .widthIn(max = 760.dp)
                             )
                         }
-                    } else if (uiState.isShowingStatistics) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 16.dp),
-                            contentAlignment = Alignment.TopCenter
-                        ) {
-                            StatisticsDashboard(
-                                allDecks = uiState.allDecks,
-                                onSelectSubject = { subject -> viewModel.selectSubject(subject) },
-                                onSelectDeck = { deck ->
-                                    viewModel.selectDeck(deck.deck.id, deck.deck.subject)
-                                },
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .widthIn(max = 760.dp)
-                            )
-                        }
-                    } else if (activeDeck == null) {
-                        EmptyStudyState(
-                            userProfile = uiState.userProfile,
-                            classCount = uiState.classRooms.size,
-                            onOpenRoleSheet = { viewModel.openRoleSheet() },
-                            onOpenClassManagement = { viewModel.openClassManagement() },
-                            onCameraClick = { launchCamera() },
-                            onGalleryClick = { launchGallery() },
-                            onPdfClick = { launchPdfOrFile() },
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 20.dp)
-                        )
                     } else {
+                        // Student Mode
                         Row(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -629,102 +618,133 @@ fun LernsteinHomeScreen(
                                         onOpenClassManagement = { viewModel.openClassManagement() }
                                     )
 
-                                    BrickSearchLauncherBar(
-                                        onClick = { viewModel.openSearch() }
+                                    StudentTabRow(
+                                        selectedTab = uiState.studentTab,
+                                        onTabSelected = viewModel::setStudentTab
                                     )
 
-                                    // Level 1: Subjects (Fächer)
-                                    if (uiState.subjects.isNotEmpty()) {
-                                        SubjectSelectorRow(
-                                            subjects = uiState.subjects,
-                                            selectedSubject = if (uiState.isShowingAllSubjectsOverview) null else uiState.selectedSubject,
-                                            isOverviewActive = uiState.isShowingAllSubjectsOverview,
-                                            onSelectSubject = viewModel::selectSubject
-                                        )
-                                    }
-
-                                    if (uiState.isShowingAllSubjectsOverview) {
-                                        SubjectsOverviewContent(
-                                            subjects = uiState.subjects,
+                                    if (uiState.studentTab == StudentTab.CLASSES) {
+                                        StudentClassesView(
+                                            classRooms = uiState.classRooms,
                                             allDecks = uiState.allDecks,
-                                            onOpenDeck = { deck ->
-                                                viewModel.selectDeck(deck.deck.id, deck.deck.subject)
+                                            onOpenDeck = { deckId, subject ->
+                                                viewModel.selectDeck(deckId, subject)
+                                                viewModel.setStudentTab(StudentTab.DECKS)
                                             },
+                                            onJoinClassClick = { viewModel.openRoleSheet() },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    } else if (activeDeck == null) {
+                                        EmptyStudyState(
+                                            userProfile = uiState.userProfile,
+                                            classCount = uiState.classRooms.size,
+                                            onOpenRoleSheet = { viewModel.openRoleSheet() },
+                                            onOpenClassManagement = { viewModel.openClassManagement() },
+                                            onCameraClick = { launchCamera() },
+                                            onGalleryClick = { launchGallery() },
+                                            onPdfClick = { launchPdfOrFile() },
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .padding(bottom = 84.dp)
+                                                .fillMaxWidth()
                                         )
                                     } else {
-                                        // Level 2: Topics (Themen) inside selected subject
-                                        if (uiState.visibleDecks.size > 1) {
-                                            LazyRow(
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                contentPadding = PaddingValues(vertical = 2.dp),
-                                                modifier = Modifier.testTag("deck_selector_row")
-                                            ) {
-                                                items(uiState.visibleDecks, key = { it.deck.id }) { item ->
-                                                    val doneCount = item.bricks.count { it.status == BrickStatus.MASTERED }
-                                                    FilterChip(
-                                                        selected = item.deck.id == activeDeck.deck.id,
-                                                        onClick = { viewModel.selectDeck(item.deck.id) },
-                                                        label = {
-                                                            Text(
-                                                                text = "${item.deck.title} ($doneCount/${item.bricks.size})",
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                        },
-                                                        modifier = Modifier.testTag("deck_chip_${item.deck.id}")
-                                                    )
-                                                }
-                                            }
+                                        BrickSearchLauncherBar(
+                                            onClick = { viewModel.openSearch() }
+                                        )
+
+                                        // Level 1: Subjects (Fächer)
+                                        if (uiState.subjects.isNotEmpty()) {
+                                            SubjectSelectorRow(
+                                                subjects = uiState.subjects,
+                                                selectedSubject = if (uiState.isShowingAllSubjectsOverview) null else uiState.selectedSubject,
+                                                isOverviewActive = uiState.isShowingAllSubjectsOverview,
+                                                onSelectSubject = viewModel::selectSubject
+                                            )
                                         }
 
-                                        val assignedClassName = uiState.classRooms
-                                            .firstOrNull { it.classRoom.id == activeDeck.deck.classRoomId }
-                                            ?.classRoom
-                                            ?.name
-
-                                        // Mastery Progress Header
-                                        DeckProgressHeader(
-                                            deckWithBricks = activeDeck,
-                                            isTeacherMode = uiState.userProfile.role == UserRole.TEACHER,
-                                            assignedClassName = assignedClassName,
-                                            onEditMetadata = { showEditDeckDialog = true },
-                                            onStartTopicQuiz = { viewModel.startTopicQuiz() },
-                                            onAddWorksheet = {
-                                                viewModel.openUploadSheet(
-                                                    targetDeckId = activeDeck.deck.id,
-                                                    initialKind = UploadMaterialKind.WORKSHEET
-                                                )
-                                            },
-                                            onAddManualBrick = { showAddBrickDialog = true },
-                                            onAssignClassClick = { showAssignClassDialog = true }
-                                        )
-
-                                        // Layout Mode Switcher: Pfad / Mauer / Turm
-                                        LayoutModeSwitcher(
-                                            selectedMode = uiState.layoutMode,
-                                            onModeSelected = viewModel::setLayoutMode
-                                        )
-
-                                        // Interactive Brick Wall / Tower / Path
-                                        BrickStructureView(
-                                            bricks = activeDeck.bricks,
-                                            layoutMode = uiState.layoutMode,
-                                            selectedBrickId = uiState.selectedBrickId,
-                                            onBrickClick = { brick -> viewModel.openBrick(brick) },
-                                            onStatusCycle = { brick -> viewModel.cycleBrickStatus(brick) },
-                                            onHelpClick = { brick ->
-                                                viewModel.openBrick(brick)
-                                                if (brick.cachedHelpJson.isNullOrBlank()) {
-                                                    viewModel.generateBrickHelp(brick)
+                                        if (uiState.isShowingAllSubjectsOverview) {
+                                            SubjectsOverviewContent(
+                                                subjects = uiState.subjects,
+                                                allDecks = uiState.allDecks,
+                                                onOpenDeck = { deck ->
+                                                    viewModel.selectDeck(deck.deck.id, deck.deck.subject)
+                                                },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(bottom = 84.dp)
+                                            )
+                                        } else {
+                                            // Level 2: Topics (Themen) inside selected subject
+                                            if (uiState.visibleDecks.size > 1) {
+                                                LazyRow(
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    contentPadding = PaddingValues(vertical = 2.dp),
+                                                    modifier = Modifier.testTag("deck_selector_row")
+                                                ) {
+                                                    items(uiState.visibleDecks, key = { it.deck.id }) { item ->
+                                                        val doneCount = item.bricks.count { it.status == BrickStatus.MASTERED }
+                                                        FilterChip(
+                                                            selected = item.deck.id == activeDeck.deck.id,
+                                                            onClick = { viewModel.selectDeck(item.deck.id) },
+                                                            label = {
+                                                                Text(
+                                                                    text = "${item.deck.title} ($doneCount/${item.bricks.size})",
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                            },
+                                                            modifier = Modifier.testTag("deck_chip_${item.deck.id}")
+                                                        )
+                                                    }
                                                 }
-                                            },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .padding(bottom = 84.dp)
-                                        )
+                                            }
+
+                                            val assignedClassName = uiState.classRooms
+                                                .firstOrNull { it.classRoom.id == activeDeck.deck.classRoomId }
+                                                ?.classRoom
+                                                ?.name
+
+                                            // Mastery Progress Header
+                                            DeckProgressHeader(
+                                                deckWithBricks = activeDeck,
+                                                isTeacherMode = uiState.userProfile.role == UserRole.TEACHER,
+                                                assignedClassName = assignedClassName,
+                                                onEditMetadata = { showEditDeckDialog = true },
+                                                onStartTopicQuiz = { viewModel.startTopicQuiz() },
+                                                onAddWorksheet = {
+                                                    viewModel.openUploadSheet(
+                                                        targetDeckId = activeDeck.deck.id,
+                                                        initialKind = UploadMaterialKind.WORKSHEET
+                                                    )
+                                                },
+                                                onAddManualBrick = { showAddBrickDialog = true },
+                                                onAssignClassClick = { showAssignClassDialog = true }
+                                            )
+
+                                            // Layout Mode Switcher: Pfad / Mauer / Turm
+                                            LayoutModeSwitcher(
+                                                selectedMode = uiState.layoutMode,
+                                                onModeSelected = viewModel::setLayoutMode
+                                            )
+
+                                            // Interactive Brick Wall / Tower / Path
+                                            BrickStructureView(
+                                                bricks = activeDeck.bricks,
+                                                layoutMode = uiState.layoutMode,
+                                                selectedBrickId = uiState.selectedBrickId,
+                                                onBrickClick = { brick -> viewModel.openBrick(brick) },
+                                                onStatusCycle = { brick -> viewModel.cycleBrickStatus(brick) },
+                                                onHelpClick = { brick ->
+                                                    viewModel.openBrick(brick)
+                                                    if (brick.cachedHelpJson.isNullOrBlank()) {
+                                                        viewModel.generateBrickHelp(brick)
+                                                    }
+                                                },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(bottom = 84.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1903,6 +1923,192 @@ private fun EmptyStudyState(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(stringResource(R.string.action_pdf))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudentTabRow(
+    selectedTab: StudentTab,
+    onTabSelected: (StudentTab) -> Unit
+) {
+    val options = listOf(
+        StudentTab.DECKS to stringResource(R.string.student_tab_decks),
+        StudentTab.CLASSES to stringResource(R.string.student_tab_classes)
+    )
+    SingleChoiceSegmentedButtonRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("student_tab_switcher")
+    ) {
+        options.forEachIndexed { idx, (tab, label) ->
+            SegmentedButton(
+                selected = selectedTab == tab,
+                onClick = { onTabSelected(tab) },
+                shape = SegmentedButtonDefaults.itemShape(index = idx, count = options.size),
+                label = { Text(label, maxLines = 1) },
+                modifier = Modifier.testTag("student_tab_${tab.name.lowercase()}")
+            )
+        }
+    }
+}
+
+@Composable
+private fun StudentClassesView(
+    classRooms: List<ClassRoomWithDetails>,
+    allDecks: List<DeckWithBricks>,
+    onOpenDeck: (deckId: Long, subject: String) -> Unit,
+    onJoinClassClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("student_classes_view"),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 84.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.student_classes_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = stringResource(R.string.student_classes_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Button(
+                    onClick = onJoinClassClick,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(imageVector = Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(stringResource(R.string.teacher_join_class), maxLines = 1)
+                }
+            }
+        }
+
+        if (classRooms.isEmpty()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.teacher_no_classes_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            textAlign = TextAlign.Center
+                        )
+                        Button(onClick = onJoinClassClick) {
+                            Text(stringResource(R.string.teacher_join_class))
+                        }
+                    }
+                }
+            }
+        } else {
+            items(classRooms, key = { it.classRoom.id }) { details ->
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = details.classRoom.subject.uppercase(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = details.classRoom.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer
+                            ) {
+                                Text(
+                                    text = details.classRoom.joinCode,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        if (details.decks.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.stats_empty_title),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Text(
+                                text = "Zugewiesene Themen:",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(details.decks, key = { it.id }) { deck ->
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                        onClick = { onOpenDeck(deck.id, details.classRoom.subject) },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = deck.title,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
