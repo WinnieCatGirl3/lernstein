@@ -28,3 +28,14 @@ enum class BrickLayoutMode {
     TOWER,
     PATH
 }
+
+enum class UserRole {
+    STUDENT,
+    TEACHER
+}
+
+enum class LearningFocusMode {
+    BALANCED,
+    EXAM_PREP,
+    STEP_BY_STEP
+}

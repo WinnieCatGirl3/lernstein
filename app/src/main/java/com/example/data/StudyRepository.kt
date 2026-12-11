@@ -48,6 +48,8 @@ class StudyRepository(
         }
     }
 
+    val classRoomsWithDetails: Flow<List<ClassRoomWithDetails>> = studyDao.observeClassRoomsWithDetails()
+
     fun describeUri(uri: Uri, fallbackIndex: Int): StagedUploadItem {
         val resolver = context.contentResolver
         val displayName = queryDisplayName(uri)
@@ -66,7 +68,9 @@ class StudyRepository(
         uris: List<Uri>,
         existingSubjects: List<String>,
         subjectOverride: String?,
-        materialKind: UploadMaterialKind
+        materialKind: UploadMaterialKind,
+        profile: UserProfileConfig = UserProfileConfig(),
+        classRoomId: Long? = null
     ): SavedDeckInfo {
         val inputs = loadInputsWithBudget(uris)
 
@@ -74,7 +78,8 @@ class StudyRepository(
             inputs = inputs,
             existingSubjects = existingSubjects,
             subjectOverride = subjectOverride,
-            materialKind = materialKind
+            materialKind = materialKind,
+            profile = profile
         )
         val matchedSubject = existingSubjects.firstOrNull {
             it.equals(parsedDeck.subject, ignoreCase = true)
@@ -83,7 +88,8 @@ class StudyRepository(
         val deckId = studyDao.insertDeckWithBricks(
             deck = StudyDeckEntity(
                 title = parsedDeck.deckTitle,
-                subject = matchedSubject
+                subject = matchedSubject,
+                classRoomId = classRoomId
             ),
             bricksFactory = { createdDeckId ->
                 parsedDeck.bricks.map { brick ->
@@ -109,7 +115,8 @@ class StudyRepository(
         subject: String,
         existingBricks: List<LearningBrickEntity>,
         uris: List<Uri>,
-        materialKind: UploadMaterialKind
+        materialKind: UploadMaterialKind,
+        profile: UserProfileConfig = UserProfileConfig()
     ): Int {
         val inputs = loadInputsWithBudget(uris)
         val newParsedBricks = aiService.analyzeMaterialsForExistingDeck(
@@ -117,7 +124,8 @@ class StudyRepository(
             deckTitle = deckTitle,
             subject = subject,
             existingBrickTitles = existingBricks.map { it.title },
-            materialKind = materialKind
+            materialKind = materialKind,
+            profile = profile
         )
         val baseOrder = studyDao.getMaxOrderIndex(deckId)
         val entities = newParsedBricks.mapIndexed { idx, brick ->
@@ -173,10 +181,104 @@ class StudyRepository(
         return studyDao.getBricksForDeck(deckId)
     }
 
+    suspend fun assignDeckToClassRoom(deckId: Long, classRoomId: Long?) {
+        studyDao.updateDeckClassRoom(deckId = deckId, classRoomId = classRoomId)
+    }
+
+    suspend fun addManualBrickToDeck(
+        deckId: Long,
+        title: String,
+        learningGoal: String,
+        difficulty: Int,
+        brickType: BrickType,
+        taskContext: String?
+    ) {
+        val nextOrder = studyDao.getMaxOrderIndex(deckId) + 1
+        val entity = LearningBrickEntity(
+            deckId = deckId,
+            title = title.trim().ifBlank { "Neuer Baustein" },
+            learningGoal = learningGoal.trim().ifBlank { "Ich kann diesen Inhalt anwenden." },
+            difficulty = difficulty.coerceIn(1, 3),
+            orderIndex = nextOrder,
+            status = BrickStatus.NOT_LEARNED,
+            brickType = brickType,
+            taskContext = taskContext?.trim()?.takeIf { it.isNotBlank() }
+        )
+        studyDao.insertBricks(listOf(entity))
+    }
+
+    suspend fun updateBrickDetails(
+        brickId: Long,
+        title: String,
+        learningGoal: String,
+        difficulty: Int,
+        brickType: BrickType,
+        taskContext: String?
+    ) {
+        studyDao.updateBrickDetails(
+            brickId = brickId,
+            title = title.trim().ifBlank { "Baustein" },
+            learningGoal = learningGoal.trim().ifBlank { "Ich kann diesen Inhalt anwenden." },
+            difficulty = difficulty.coerceIn(1, 3),
+            brickType = brickType,
+            taskContext = taskContext?.trim()?.takeIf { it.isNotBlank() }
+        )
+    }
+
+    suspend fun createClassRoom(name: String, subject: String, notes: String): Long {
+        val cleanName = name.trim().ifBlank { "Neue Klasse" }
+        val cleanSubject = subject.trim().ifBlank { "Allgemein" }
+        val codePrefix = cleanSubject
+            .uppercase()
+            .filter { it.isLetterOrDigit() }
+            .take(3)
+            .ifBlank { "KLS" }
+        val suffixPool = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val codeSuffix = (1..3).map { suffixPool.random() }.joinToString("")
+        return studyDao.insertClassRoom(
+            ClassRoomEntity(
+                name = cleanName,
+                subject = cleanSubject,
+                joinCode = "$codePrefix-$codeSuffix",
+                notes = notes.trim()
+            )
+        )
+    }
+
+    suspend fun deleteClassRoom(classRoomId: Long) {
+        studyDao.clearClassRoomFromDecks(classRoomId)
+        studyDao.deleteClassRoomById(classRoomId)
+    }
+
+    suspend fun addStudentToClass(classRoomId: Long, name: String, note: String) {
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) return
+        studyDao.insertClassStudent(
+            ClassStudentEntity(
+                classRoomId = classRoomId,
+                name = cleanName,
+                progressPercent = 0,
+                note = note.trim()
+            )
+        )
+    }
+
+    suspend fun updateStudentProgress(studentId: Long, progressPercent: Int) {
+        studyDao.updateClassStudentProgress(
+            studentId = studentId,
+            progressPercent = progressPercent.coerceIn(0, 100)
+        )
+    }
+
+    suspend fun deleteStudentFromClass(studentId: Long) {
+        studyDao.deleteClassStudentById(studentId)
+    }
+
     suspend fun getOrGenerateBrickHelp(
         deck: StudyDeckEntity,
         brick: LearningBrickEntity,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        profile: UserProfileConfig = UserProfileConfig()
     ): BrickHelpContent {
         if (!forceRefresh && !brick.cachedHelpJson.isNullOrBlank()) {
             runCatching { BrickHelpContent.fromJsonString(brick.cachedHelpJson) }
@@ -190,7 +292,8 @@ class StudyRepository(
             brickTitle = brick.title,
             learningGoal = brick.learningGoal,
             brickType = brick.brickType,
-            taskContext = brick.taskContext
+            taskContext = brick.taskContext,
+            profile = profile
         )
         studyDao.updateBrickHelp(brickId = brick.id, helpJson = help.toJsonString())
         return help

@@ -38,9 +38,40 @@ private val MIGRATION_2_3 = object : Migration(2, 3) {
     }
 }
 
+private val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE study_decks ADD COLUMN classRoomId INTEGER")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS class_rooms (" +
+                "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "name TEXT NOT NULL, " +
+                "subject TEXT NOT NULL, " +
+                "joinCode TEXT NOT NULL, " +
+                "notes TEXT NOT NULL, " +
+                "createdAt INTEGER NOT NULL)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS class_students (" +
+                "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "classRoomId INTEGER NOT NULL, " +
+                "name TEXT NOT NULL, " +
+                "progressPercent INTEGER NOT NULL, " +
+                "note TEXT NOT NULL, " +
+                "createdAt INTEGER NOT NULL, " +
+                "FOREIGN KEY(classRoomId) REFERENCES class_rooms(id) ON DELETE CASCADE)"
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_class_students_classRoomId ON class_students(classRoomId)")
+    }
+}
+
 @Database(
-    entities = [StudyDeckEntity::class, LearningBrickEntity::class],
-    version = 3,
+    entities = [
+        StudyDeckEntity::class,
+        LearningBrickEntity::class,
+        ClassRoomEntity::class,
+        ClassStudentEntity::class
+    ],
+    version = 4,
     exportSchema = false
 )
 @TypeConverters(StudyTypeConverters::class)
@@ -58,7 +89,7 @@ abstract class StudyDatabase : RoomDatabase() {
                     StudyDatabase::class.java,
                     "lernstein_db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { instance = it }
             }

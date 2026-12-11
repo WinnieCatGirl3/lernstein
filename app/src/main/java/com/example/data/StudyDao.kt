@@ -67,6 +67,50 @@ interface StudyDao {
         updatedAt: Long = System.currentTimeMillis()
     )
 
+    @Query("UPDATE study_decks SET classRoomId = :classRoomId WHERE id = :deckId")
+    suspend fun updateDeckClassRoom(deckId: Long, classRoomId: Long?)
+
+    @Query("UPDATE study_decks SET classRoomId = NULL WHERE classRoomId = :classRoomId")
+    suspend fun clearClassRoomFromDecks(classRoomId: Long)
+
+    @Query(
+        "UPDATE learning_bricks SET title = :title, learningGoal = :learningGoal, " +
+            "difficulty = :difficulty, brickType = :brickType, taskContext = :taskContext, " +
+            "updatedAt = :updatedAt WHERE id = :brickId"
+    )
+    suspend fun updateBrickDetails(
+        brickId: Long,
+        title: String,
+        learningGoal: String,
+        difficulty: Int,
+        brickType: BrickType,
+        taskContext: String?,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
     @Query("DELETE FROM study_decks WHERE id = :deckId")
     suspend fun deleteDeckById(deckId: Long)
+
+    @Transaction
+    @Query("SELECT * FROM class_rooms ORDER BY createdAt DESC")
+    fun observeClassRoomsWithDetails(): Flow<List<ClassRoomWithDetails>>
+
+    @Transaction
+    @Query("SELECT * FROM class_rooms ORDER BY createdAt DESC")
+    suspend fun getClassRoomsSnapshot(): List<ClassRoomWithDetails>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertClassRoom(classRoom: ClassRoomEntity): Long
+
+    @Query("DELETE FROM class_rooms WHERE id = :classRoomId")
+    suspend fun deleteClassRoomById(classRoomId: Long)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertClassStudent(student: ClassStudentEntity): Long
+
+    @Query("UPDATE class_students SET progressPercent = :progressPercent WHERE id = :studentId")
+    suspend fun updateClassStudentProgress(studentId: Long, progressPercent: Int)
+
+    @Query("DELETE FROM class_students WHERE id = :studentId")
+    suspend fun deleteClassStudentById(studentId: Long)
 }

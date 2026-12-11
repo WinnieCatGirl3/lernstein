@@ -12,7 +12,8 @@ data class StudyDeckEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val title: String,
     val subject: String,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val classRoomId: Long? = null
 )
 
 @Entity(
@@ -49,4 +50,49 @@ data class DeckWithBricks(
         entityColumn = "deckId"
     )
     val bricks: List<LearningBrickEntity>
+)
+
+@Entity(tableName = "class_rooms")
+data class ClassRoomEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val subject: String,
+    val joinCode: String,
+    val notes: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "class_students",
+    foreignKeys = [
+        ForeignKey(
+            entity = ClassRoomEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["classRoomId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["classRoomId"])]
+)
+data class ClassStudentEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val classRoomId: Long,
+    val name: String,
+    val progressPercent: Int = 0,
+    val note: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+data class ClassRoomWithDetails(
+    @Embedded val classRoom: ClassRoomEntity,
+    @Relation(
+        parentColumn = "id",
+        entityColumn = "classRoomId"
+    )
+    val students: List<ClassStudentEntity>,
+    @Relation(
+        parentColumn = "id",
+        entityColumn = "classRoomId"
+    )
+    val decks: List<StudyDeckEntity>
 )

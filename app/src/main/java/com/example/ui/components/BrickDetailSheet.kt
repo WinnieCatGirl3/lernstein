@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Construction
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
@@ -74,6 +75,8 @@ fun BrickDetailContent(
     onRetryQuiz: () -> Unit,
     onClose: () -> Unit,
     showCloseButton: Boolean,
+    isTeacherMode: Boolean = false,
+    onEditBrickClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val brickColors = LocalBrickColors.current
@@ -200,15 +203,28 @@ fun BrickDetailContent(
                 }
             }
 
-            if (showCloseButton) {
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier.testTag("close_brick_detail_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.action_close)
-                    )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isTeacherMode && onEditBrickClick != null) {
+                    IconButton(
+                        onClick = onEditBrickClick,
+                        modifier = Modifier.testTag("edit_brick_detail_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = stringResource(R.string.teacher_edit_brick)
+                        )
+                    }
+                }
+                if (showCloseButton) {
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier.testTag("close_brick_detail_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.action_close)
+                        )
+                    }
                 }
             }
         }

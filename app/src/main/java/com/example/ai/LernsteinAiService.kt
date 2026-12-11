@@ -3,7 +3,10 @@ package com.example.ai
 import android.graphics.Bitmap
 import android.util.Log
 import com.example.data.BrickType
+import com.example.data.LearningFocusMode
 import com.example.data.UploadMaterialKind
+import com.example.data.UserProfileConfig
+import com.example.data.UserRole
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -164,7 +167,8 @@ class LernsteinAiService {
             pageCount: Int,
             existingSubjects: List<String>,
             subjectOverride: String?,
-            materialKind: UploadMaterialKind
+            materialKind: UploadMaterialKind,
+            profile: UserProfileConfig = UserProfileConfig()
         ): String {
             val subjectInstruction = when {
                 !subjectOverride.isNullOrBlank() ->
@@ -184,9 +188,12 @@ class LernsteinAiService {
                     "Die Seiten enthalten sowohl Lernzettel-Theorie als auch Arbeitsblatt-Aufgaben. Kennzeichne Theorie-Bausteine mit brickType = \"THEORY\" und Übungs-/Aufgaben-Bausteine vom Arbeitsblatt mit brickType = \"WORKSHEET\" (inklusive taskContext mit der konkreten Aufgabe)."
             }
 
+            val profileInstruction = buildProfileTailoringInstruction(profile)
+
             return """
 Analysiere ${if (pageCount > 1) "alle $pageCount hochgeladenen Seiten" else "das hochgeladene Dokument bzw. Foto"} sorgfältig als zusammengehöriges Thema.
 $kindInstruction
+Profil-Anpassung: $profileInstruction
 Zerlege den gesamten Stoff über alle Seiten hinweg in logische, aufeinander aufbauende Lern-Bausteine (4 bis 12 Bausteine).
 
 Regeln für die Extraktion:
@@ -209,7 +216,8 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
             deckTitle: String,
             subject: String,
             existingBrickTitles: List<String>,
-            materialKind: UploadMaterialKind
+            materialKind: UploadMaterialKind,
+            profile: UserProfileConfig = UserProfileConfig()
         ): String {
             val existingList = if (existingBrickTitles.isEmpty()) {
                 "Noch keine."
@@ -224,10 +232,12 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
                 UploadMaterialKind.MIXED ->
                     "Die Seiten enthalten Theorie und Arbeitsblatt-Aufgaben. Nutze brickType = \"THEORY\" für Theorie und \"WORKSHEET\" für Aufgaben (mit taskContext)."
             }
+            val profileInstruction = buildProfileTailoringInstruction(profile)
 
             return """
 Der Nutzer erweitert das bestehende Lern-Thema "$deckTitle" (Fach: $subject) um ${if (pageCount > 1) "$pageCount neue Seiten" else "eine neue Seite"}.
 $kindHint
+Profil-Anpassung: $profileInstruction
 
 Bereits vorhandene Bausteine in diesem Thema: $existingList
 
@@ -239,6 +249,31 @@ Extrahiere 2 bis 8 neue, ergänzende Lern- oder Übungs-Bausteine aus den hochge
 
 Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
 """.trimIndent()
+        }
+
+        private fun buildProfileTailoringInstruction(profile: UserProfileConfig): String {
+            val gradeHint = profile.gradeLevel.takeIf { it.isNotBlank() }?.let {
+                "Niveau / Klassenstufe: $it."
+            }.orEmpty()
+            val roleHint = when (profile.role) {
+                UserRole.STUDENT -> when (profile.focusMode) {
+                    LearningFocusMode.BALANCED ->
+                        "Schüler-Profil: Formuliere verständlich, motivierend und mit alltagsnahen Beispielen."
+                    LearningFocusMode.EXAM_PREP ->
+                        "Schüler-Profil (Prüfungsfit): Fokus auf prüfungsrelevante Kernpunkte, klare Definitionen und typische Klausurfallen."
+                    LearningFocusMode.STEP_BY_STEP ->
+                        "Schüler-Profil (Schritt für Schritt): Erkläre kleinschrittig, einfach und ohne Vorwissen vorauszusetzen."
+                }
+                UserRole.TEACHER -> when (profile.focusMode) {
+                    LearningFocusMode.BALANCED ->
+                        "Lehrer-Profil: Strukturiere fachdidaktisch sauber für den Unterrichtseinsatz mit Fokus auf Kompetenzziele und typische Schüler-Fehlvorstellungen."
+                    LearningFocusMode.EXAM_PREP ->
+                        "Lehrer-Profil (Prüfungsvorbereitung): Betone abprüfbare Kompetenzen, Bewertungsmaßstäbe und häufige Fehlerquellen."
+                    LearningFocusMode.STEP_BY_STEP ->
+                        "Lehrer-Profil (Förderung & Differenzierung): Baue kleinschrittige Lern- und Übungsstufen vom Fundament bis zum Transfer auf."
+                }
+            }
+            return listOf(roleHint, gradeHint).filter { it.isNotBlank() }.joinToString(" ")
         }
     }
 
@@ -467,7 +502,8 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
         inputs: List<MultimodalInput>,
         existingSubjects: List<String>,
         subjectOverride: String?,
-        materialKind: UploadMaterialKind
+        materialKind: UploadMaterialKind,
+        profile: UserProfileConfig = UserProfileConfig()
     ): ParsedStudyDeck {
         require(inputs.isNotEmpty()) { "Mindestens eine Seite ist erforderlich." }
 
@@ -477,7 +513,8 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
                 pageCount = inputs.size,
                 existingSubjects = existingSubjects,
                 subjectOverride = subjectOverride,
-                materialKind = materialKind
+                materialKind = materialKind,
+                profile = profile
             )
         )
 
@@ -489,7 +526,8 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
         deckTitle: String,
         subject: String,
         existingBrickTitles: List<String>,
-        materialKind: UploadMaterialKind
+        materialKind: UploadMaterialKind,
+        profile: UserProfileConfig = UserProfileConfig()
     ): List<ParsedBrick> {
         require(inputs.isNotEmpty()) { "Mindestens eine Seite ist erforderlich." }
 
@@ -500,7 +538,8 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
                 deckTitle = deckTitle,
                 subject = subject,
                 existingBrickTitles = existingBrickTitles,
-                materialKind = materialKind
+                materialKind = materialKind,
+                profile = profile
             )
         )
 
@@ -545,7 +584,8 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
         brickTitle: String,
         learningGoal: String,
         brickType: BrickType,
-        taskContext: String?
+        taskContext: String?,
+        profile: UserProfileConfig = UserProfileConfig()
     ): BrickHelpContent {
         val worksheetBlock = if (brickType == BrickType.WORKSHEET) {
             val contextDetail = taskContext?.takeIf { it.isNotBlank() } ?: learningGoal
@@ -558,10 +598,23 @@ Erkläre in "explanation" einen klaren Schritt-für-Schritt-Lösungsweg bzw. Ans
             ""
         }
 
+        val personaIntro = if (profile.role == UserRole.TEACHER) {
+            "Du bist ein erfahrener Fachdidaktiker und unterstützt eine Lehrkraft bei der Unterrichtsvorbereitung."
+        } else {
+            "Du bist ein geduldiger, motivierender Lern-Coach."
+        }
+        val profileInstruction = buildProfileTailoringInstruction(profile)
+        val mnemonicInstruction = if (profile.role == UserRole.TEACHER) {
+            "2. mnemonic: Ein kompakter Unterrichts-Tipp, eine typische Schüler-Fehlerquelle oder eine einprägsame Merkregel für die Tafel."
+        } else {
+            "2. mnemonic: Eine kreative Eselsbrücke, Merkregel oder typische Stolperfalle."
+        }
+
         val promptContent: Content = content {
             text(
                 """
-Du bist ein geduldiger, motivierender Lern-Coach.
+$personaIntro
+$profileInstruction
 Erstelle für folgenden Lern-Baustein aus dem Thema "$deckTitle" (Fach: $subject) eine kurze, hilfreiche Erklärung auf Deutsch:
 
 Baustein: $brickTitle
@@ -570,7 +623,7 @@ $worksheetBlock
 
 Liefere im definierten JSON-Schema:
 1. explanation: Eine leicht verständliche, präzise Erklärung bzw. Schritt-für-Schritt-Hilfe (3 bis 5 Sätze) mit einem anschaulichen Beispiel.
-2. mnemonic: Eine kreative Eselsbrücke, Merkregel oder typische Stolperfalle.
+$mnemonicInstruction
 """.trimIndent()
             )
         }

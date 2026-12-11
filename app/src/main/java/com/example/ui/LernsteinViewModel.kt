@@ -12,13 +12,17 @@ import com.example.ai.QuizQuestion
 import com.example.data.BrickLayoutMode
 import com.example.data.BrickStatus
 import com.example.data.BrickType
+import com.example.data.ClassRoomWithDetails
 import com.example.data.DeckWithBricks
 import com.example.data.LearningBrickEntity
+import com.example.data.LearningFocusMode
 import com.example.data.StagedUploadItem
 import com.example.data.StudyDatabase
 import com.example.data.StudyRepository
 import com.example.data.UploadMaterialKind
 import com.example.data.UserPreferencesRepository
+import com.example.data.UserProfileConfig
+import com.example.data.UserRole
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
@@ -69,6 +73,17 @@ data class SubjectSummary(
     val totalBricks: Int
 )
 
+data class BrickFilterState(
+    val query: String = "",
+    val subject: String? = null,
+    val deckId: Long? = null,
+    val status: BrickStatus? = null,
+    val brickType: BrickType? = null
+) {
+    val hasActiveFilters: Boolean
+        get() = query.isNotBlank() || subject != null || deckId != null || status != null || brickType != null
+}
+
 data class LernsteinUiState(
     val allDecks: List<DeckWithBricks> = emptyList(),
     val subjects: List<SubjectSummary> = emptyList(),
@@ -76,6 +91,13 @@ data class LernsteinUiState(
     val visibleDecks: List<DeckWithBricks> = emptyList(),
     val activeDeck: DeckWithBricks? = null,
     val isShowingAllSubjectsOverview: Boolean = false,
+    val isShowingStatistics: Boolean = false,
+    val isShowingSearch: Boolean = false,
+    val isShowingClassManagement: Boolean = false,
+    val isRoleSheetOpen: Boolean = false,
+    val userProfile: UserProfileConfig = UserProfileConfig(),
+    val classRooms: List<ClassRoomWithDetails> = emptyList(),
+    val searchFilter: BrickFilterState = BrickFilterState(),
     val layoutMode: BrickLayoutMode = BrickLayoutMode.PATH,
     val stagedUploads: List<StagedUploadItem> = emptyList(),
     val stagedSubjectOverride: String? = null,
@@ -90,7 +112,10 @@ data class LernsteinUiState(
     val topicQuizState: TopicQuizUiState = TopicQuizUiState.Closed
 ) {
     val selectedBrick: LearningBrickEntity?
-        get() = activeDeck?.bricks?.firstOrNull { it.id == selectedBrickId }
+        get() = allDecks
+            .asSequence()
+            .flatMap { it.bricks.asSequence() }
+            .firstOrNull { it.id == selectedBrickId }
 }
 
 class LernsteinViewModel(application: Application) : AndroidViewModel(application) {
@@ -116,6 +141,11 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
     private val _stagedTargetDeckId = MutableStateFlow<Long?>(null)
     private val _isUploadSheetOpen = MutableStateFlow(false)
     private val _isShowingSubjectsOverview = MutableStateFlow(false)
+    private val _isShowingStatistics = MutableStateFlow(false)
+    private val _isShowingSearch = MutableStateFlow(false)
+    private val _isShowingClassManagement = MutableStateFlow(false)
+    private val _isRoleSheetOpen = MutableStateFlow(false)
+    private val _searchFilter = MutableStateFlow(BrickFilterState())
     private val _backupEvents = Channel<String>(Channel.BUFFERED)
     val backupEvents = _backupEvents.receiveAsFlow()
 
@@ -126,7 +156,8 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
         val helpState: HelpUiState,
         val quizState: QuizUiState,
         val topicQuizState: TopicQuizUiState,
-        val isShowingSubjectsOverview: Boolean
+        val isShowingSubjectsOverview: Boolean,
+        val isShowingStatistics: Boolean
     )
 
     private data class StagingState(
@@ -137,6 +168,13 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
         val isOpen: Boolean
     )
 
+    private data class RoleState(
+        val profile: UserProfileConfig,
+        val classRooms: List<ClassRoomWithDetails>,
+        val isRoleSheetOpen: Boolean,
+        val isShowingClassManagement: Boolean
+    )
+
     private val transientFlow = combine(
         _isAnalyzingSheet,
         _analysisError,
@@ -144,7 +182,8 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
         _helpState,
         _quizState,
         _topicQuizState,
-        _isShowingSubjectsOverview
+        _isShowingSubjectsOverview,
+        _isShowingStatistics
     ) { values ->
         TransientState(
             isAnalyzing = values[0] as Boolean,
@@ -153,7 +192,8 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
             helpState = values[3] as HelpUiState,
             quizState = values[4] as QuizUiState,
             topicQuizState = values[5] as TopicQuizUiState,
-            isShowingSubjectsOverview = values[6] as Boolean
+            isShowingSubjectsOverview = values[6] as Boolean,
+            isShowingStatistics = values[7] as Boolean
         )
     }
 
@@ -167,13 +207,29 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
         StagingState(items, subjectOverride, materialKind, targetDeckId, isOpen)
     }
 
+    private val searchFlow = combine(
+        _isShowingSearch,
+        _searchFilter
+    ) { isOpen, filter -> isOpen to filter }
+
+    private val roleFlow = combine(
+        preferences.userProfile,
+        repository.classRoomsWithDetails,
+        _isRoleSheetOpen,
+        _isShowingClassManagement
+    ) { profile, classRooms, isSheetOpen, isShowingClasses ->
+        RoleState(profile, classRooms, isSheetOpen, isShowingClasses)
+    }
+
     val uiState: StateFlow<LernsteinUiState> = combine(
         repository.decksWithBricks,
         preferences.selectedDeckId,
         preferences.selectedSubject,
         preferences.layoutMode,
         transientFlow,
-        stagingFlow
+        stagingFlow,
+        searchFlow,
+        roleFlow
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val decks = values[0] as List<DeckWithBricks>
@@ -182,6 +238,9 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
         val layoutMode = values[3] as BrickLayoutMode
         val transient = values[4] as TransientState
         val staging = values[5] as StagingState
+        @Suppress("UNCHECKED_CAST")
+        val searchState = values[6] as Pair<Boolean, BrickFilterState>
+        val roleState = values[7] as RoleState
 
         val subjects = decks
             .groupBy { it.deck.subject.trim().ifBlank { "Allgemein" } }
@@ -218,6 +277,13 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
             visibleDecks = visibleDecks,
             activeDeck = activeDeck,
             isShowingAllSubjectsOverview = transient.isShowingSubjectsOverview && decks.isNotEmpty(),
+            isShowingStatistics = transient.isShowingStatistics,
+            isShowingSearch = searchState.first && decks.isNotEmpty(),
+            isShowingClassManagement = roleState.isShowingClassManagement && roleState.profile.role == UserRole.TEACHER,
+            isRoleSheetOpen = roleState.isRoleSheetOpen,
+            userProfile = roleState.profile,
+            classRooms = roleState.classRooms,
+            searchFilter = searchState.second,
             layoutMode = layoutMode,
             stagedUploads = staging.items,
             stagedSubjectOverride = staging.subjectOverride,
@@ -302,6 +368,7 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
                 val savedDeckId: Long
                 val savedSubject: String
                 val savedTitle: String
+                val activeProfile = uiState.value.userProfile
                 if (targetDeck != null) {
                     repository.appendMaterialsToExistingDeck(
                         deckId = targetDeck.deck.id,
@@ -309,7 +376,8 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
                         subject = targetDeck.deck.subject,
                         existingBricks = targetDeck.bricks,
                         uris = items.map { it.uri },
-                        materialKind = materialKind
+                        materialKind = materialKind,
+                        profile = activeProfile
                     )
                     savedDeckId = targetDeck.deck.id
                     savedSubject = targetDeck.deck.subject
@@ -319,7 +387,8 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
                         uris = items.map { it.uri },
                         existingSubjects = existingSubjects,
                         subjectOverride = subjectOverride,
-                        materialKind = materialKind
+                        materialKind = materialKind,
+                        profile = activeProfile
                     )
                     savedDeckId = saved.deckId
                     savedSubject = saved.subject
@@ -329,6 +398,9 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
                 preferences.setSelectedSubject(savedSubject)
                 preferences.setSelectedDeckId(savedDeckId)
                 _isShowingSubjectsOverview.value = false
+                _isShowingStatistics.value = false
+                _isShowingSearch.value = false
+                _isShowingClassManagement.value = false
                 _stagedUploads.value = emptyList()
                 _stagedSubjectOverride.value = null
                 _stagedTargetDeckId.value = null
@@ -368,6 +440,9 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectSubject(subject: String?) {
         viewModelScope.launch {
+            _isShowingStatistics.value = false
+            _isShowingSearch.value = false
+            _isShowingClassManagement.value = false
             if (subject == null) {
                 preferences.setSelectedSubject(null)
                 _isShowingSubjectsOverview.value = true
@@ -392,6 +467,9 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectDeck(deckId: Long, subject: String? = null) {
         viewModelScope.launch {
+            _isShowingStatistics.value = false
+            _isShowingSearch.value = false
+            _isShowingClassManagement.value = false
             _isShowingSubjectsOverview.value = false
             if (!subject.isNullOrBlank()) {
                 preferences.setSelectedSubject(subject)
@@ -406,6 +484,201 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun closeSubjectsOverview() {
         _isShowingSubjectsOverview.value = false
+    }
+
+    fun openStatistics() {
+        _selectedBrickId.value = null
+        _topicQuizState.value = TopicQuizUiState.Closed
+        _isShowingSearch.value = false
+        _isShowingClassManagement.value = false
+        _isShowingStatistics.value = true
+    }
+
+    fun closeStatistics() {
+        _isShowingStatistics.value = false
+    }
+
+    fun openSearch() {
+        _selectedBrickId.value = null
+        _topicQuizState.value = TopicQuizUiState.Closed
+        _isShowingStatistics.value = false
+        _isShowingSubjectsOverview.value = false
+        _isShowingClassManagement.value = false
+        _isShowingSearch.value = true
+    }
+
+    fun closeSearch() {
+        _isShowingSearch.value = false
+    }
+
+    fun openRoleSheet() {
+        _isRoleSheetOpen.value = true
+    }
+
+    fun closeRoleSheet() {
+        _isRoleSheetOpen.value = false
+    }
+
+    fun setUserRole(role: UserRole) {
+        viewModelScope.launch {
+            preferences.setUserRole(role)
+            if (role == UserRole.STUDENT) {
+                _isShowingClassManagement.value = false
+            }
+        }
+    }
+
+    fun updateProfileName(name: String) {
+        viewModelScope.launch {
+            preferences.setProfileName(name)
+        }
+    }
+
+    fun updateGradeLevel(gradeLevel: String) {
+        viewModelScope.launch {
+            preferences.setGradeLevel(gradeLevel)
+        }
+    }
+
+    fun setLearningFocus(focus: LearningFocusMode) {
+        viewModelScope.launch {
+            preferences.setLearningFocus(focus)
+        }
+    }
+
+    fun openClassManagement() {
+        _isRoleSheetOpen.value = false
+        _selectedBrickId.value = null
+        _topicQuizState.value = TopicQuizUiState.Closed
+        _isShowingStatistics.value = false
+        _isShowingSearch.value = false
+        _isShowingSubjectsOverview.value = false
+        _isShowingClassManagement.value = true
+    }
+
+    fun closeClassManagement() {
+        _isShowingClassManagement.value = false
+    }
+
+    fun createClassRoom(name: String, subject: String, notes: String) {
+        viewModelScope.launch {
+            repository.createClassRoom(name = name, subject = subject, notes = notes)
+        }
+    }
+
+    fun deleteClassRoom(classRoomId: Long) {
+        viewModelScope.launch {
+            repository.deleteClassRoom(classRoomId)
+        }
+    }
+
+    fun assignDeckToClassRoom(deckId: Long, classRoomId: Long?) {
+        viewModelScope.launch {
+            repository.assignDeckToClassRoom(deckId = deckId, classRoomId = classRoomId)
+        }
+    }
+
+    fun addStudentToClass(classRoomId: Long, name: String, note: String) {
+        viewModelScope.launch {
+            repository.addStudentToClass(classRoomId = classRoomId, name = name, note = note)
+        }
+    }
+
+    fun updateStudentProgress(studentId: Long, progressPercent: Int) {
+        viewModelScope.launch {
+            repository.updateStudentProgress(studentId = studentId, progressPercent = progressPercent)
+        }
+    }
+
+    fun deleteStudentFromClass(studentId: Long) {
+        viewModelScope.launch {
+            repository.deleteStudentFromClass(studentId)
+        }
+    }
+
+    fun addManualBrickToActiveDeck(
+        title: String,
+        learningGoal: String,
+        difficulty: Int,
+        brickType: BrickType,
+        taskContext: String?
+    ) {
+        val deckId = uiState.value.activeDeck?.deck?.id ?: return
+        viewModelScope.launch {
+            repository.addManualBrickToDeck(
+                deckId = deckId,
+                title = title,
+                learningGoal = learningGoal,
+                difficulty = difficulty,
+                brickType = brickType,
+                taskContext = taskContext
+            )
+        }
+    }
+
+    fun updateBrickDetails(
+        brickId: Long,
+        title: String,
+        learningGoal: String,
+        difficulty: Int,
+        brickType: BrickType,
+        taskContext: String?
+    ) {
+        viewModelScope.launch {
+            repository.updateBrickDetails(
+                brickId = brickId,
+                title = title,
+                learningGoal = learningGoal,
+                difficulty = difficulty,
+                brickType = brickType,
+                taskContext = taskContext
+            )
+        }
+    }
+
+    fun notifyMessage(message: String) {
+        viewModelScope.launch {
+            _backupEvents.send(message)
+        }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchFilter.update { it.copy(query = query) }
+    }
+
+    fun setSearchSubjectFilter(subject: String?) {
+        _searchFilter.update { current ->
+            val cleanDeckId = if (subject == null) {
+                current.deckId
+            } else {
+                val deckSubject = uiState.value.allDecks
+                    .firstOrNull { it.deck.id == current.deckId }
+                    ?.deck
+                    ?.subject
+                if (deckSubject != null && deckSubject.equals(subject, ignoreCase = true)) {
+                    current.deckId
+                } else {
+                    null
+                }
+            }
+            current.copy(subject = subject, deckId = cleanDeckId)
+        }
+    }
+
+    fun setSearchDeckFilter(deckId: Long?) {
+        _searchFilter.update { it.copy(deckId = deckId) }
+    }
+
+    fun setSearchStatusFilter(status: BrickStatus?) {
+        _searchFilter.update { it.copy(status = status) }
+    }
+
+    fun setSearchTypeFilter(brickType: BrickType?) {
+        _searchFilter.update { it.copy(brickType = brickType) }
+    }
+
+    fun resetSearchFilters() {
+        _searchFilter.value = BrickFilterState()
     }
 
     fun updateActiveDeckMetadata(subject: String, title: String) {
@@ -478,14 +751,17 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun generateBrickHelp(brick: LearningBrickEntity, forceRefresh: Boolean = false) {
-        val deck = uiState.value.activeDeck?.deck ?: return
+        val deck = uiState.value.allDecks.firstOrNull { it.deck.id == brick.deckId }?.deck
+            ?: uiState.value.activeDeck?.deck
+            ?: return
         viewModelScope.launch {
             _helpState.value = HelpUiState.Loading
             try {
                 val help = repository.getOrGenerateBrickHelp(
                     deck = deck,
                     brick = brick,
-                    forceRefresh = forceRefresh
+                    forceRefresh = forceRefresh,
+                    profile = uiState.value.userProfile
                 )
                 if (_selectedBrickId.value == brick.id) {
                     _helpState.value = HelpUiState.Ready(help)
@@ -511,7 +787,9 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun loadBrickQuiz(brick: LearningBrickEntity, forceRefresh: Boolean = false) {
-        val deck = uiState.value.activeDeck?.deck ?: return
+        val deck = uiState.value.allDecks.firstOrNull { it.deck.id == brick.deckId }?.deck
+            ?: uiState.value.activeDeck?.deck
+            ?: return
         viewModelScope.launch {
             _quizState.value = QuizUiState.Loading
             try {

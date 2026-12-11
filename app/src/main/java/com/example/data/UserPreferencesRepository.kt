@@ -10,11 +10,22 @@ import kotlinx.coroutines.flow.map
 
 private val Context.lernsteinDataStore by preferencesDataStore(name = "lernstein_prefs")
 
+data class UserProfileConfig(
+    val role: UserRole = UserRole.STUDENT,
+    val profileName: String = "",
+    val gradeLevel: String = "",
+    val focusMode: LearningFocusMode = LearningFocusMode.BALANCED
+)
+
 class UserPreferencesRepository(private val context: Context) {
     private object Keys {
         val SELECTED_DECK_ID = longPreferencesKey("selected_deck_id")
         val SELECTED_SUBJECT = stringPreferencesKey("selected_subject")
         val LAYOUT_MODE = stringPreferencesKey("layout_mode")
+        val USER_ROLE = stringPreferencesKey("user_role")
+        val PROFILE_NAME = stringPreferencesKey("profile_name")
+        val GRADE_LEVEL = stringPreferencesKey("grade_level")
+        val LEARNING_FOCUS = stringPreferencesKey("learning_focus")
     }
 
     val selectedDeckId: Flow<Long?> = context.lernsteinDataStore.data.map { prefs ->
@@ -28,6 +39,21 @@ class UserPreferencesRepository(private val context: Context) {
     val layoutMode: Flow<BrickLayoutMode> = context.lernsteinDataStore.data.map { prefs ->
         val raw = prefs[Keys.LAYOUT_MODE] ?: BrickLayoutMode.PATH.name
         runCatching { BrickLayoutMode.valueOf(raw) }.getOrDefault(BrickLayoutMode.PATH)
+    }
+
+    val userProfile: Flow<UserProfileConfig> = context.lernsteinDataStore.data.map { prefs ->
+        val role = runCatching {
+            UserRole.valueOf(prefs[Keys.USER_ROLE] ?: UserRole.STUDENT.name)
+        }.getOrDefault(UserRole.STUDENT)
+        val focus = runCatching {
+            LearningFocusMode.valueOf(prefs[Keys.LEARNING_FOCUS] ?: LearningFocusMode.BALANCED.name)
+        }.getOrDefault(LearningFocusMode.BALANCED)
+        UserProfileConfig(
+            role = role,
+            profileName = prefs[Keys.PROFILE_NAME].orEmpty(),
+            gradeLevel = prefs[Keys.GRADE_LEVEL].orEmpty(),
+            focusMode = focus
+        )
     }
 
     suspend fun setSelectedDeckId(deckId: Long?) {
@@ -53,6 +79,30 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setLayoutMode(mode: BrickLayoutMode) {
         context.lernsteinDataStore.edit { prefs ->
             prefs[Keys.LAYOUT_MODE] = mode.name
+        }
+    }
+
+    suspend fun setUserRole(role: UserRole) {
+        context.lernsteinDataStore.edit { prefs ->
+            prefs[Keys.USER_ROLE] = role.name
+        }
+    }
+
+    suspend fun setProfileName(name: String) {
+        context.lernsteinDataStore.edit { prefs ->
+            prefs[Keys.PROFILE_NAME] = name.trim()
+        }
+    }
+
+    suspend fun setGradeLevel(gradeLevel: String) {
+        context.lernsteinDataStore.edit { prefs ->
+            prefs[Keys.GRADE_LEVEL] = gradeLevel.trim()
+        }
+    }
+
+    suspend fun setLearningFocus(focus: LearningFocusMode) {
+        context.lernsteinDataStore.edit { prefs ->
+            prefs[Keys.LEARNING_FOCUS] = focus.name
         }
     }
 }
