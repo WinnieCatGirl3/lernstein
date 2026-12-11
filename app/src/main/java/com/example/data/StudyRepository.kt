@@ -274,6 +274,22 @@ class StudyRepository(
         studyDao.deleteClassStudentById(studentId)
     }
 
+    suspend fun joinClassByCode(joinCode: String, studentName: String): String? {
+        val cleanCode = joinCode.trim()
+        val cleanName = studentName.trim()
+        if (cleanCode.isBlank() || cleanName.isBlank()) return null
+        val classRoom = studyDao.getClassRoomByJoinCode(cleanCode) ?: return null
+        studyDao.insertClassStudent(
+            ClassStudentEntity(
+                classRoomId = classRoom.id,
+                name = cleanName,
+                progressPercent = 0,
+                note = ""
+            )
+        )
+        return classRoom.name
+    }
+
     suspend fun getOrGenerateBrickHelp(
         deck: StudyDeckEntity,
         brick: LearningBrickEntity,

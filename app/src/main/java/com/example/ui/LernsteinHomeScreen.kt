@@ -931,6 +931,7 @@ fun LernsteinHomeScreen(
                 onGradeLevelChange = viewModel::updateGradeLevel,
                 onSelectFocusMode = viewModel::setLearningFocus,
                 onOpenClassManagement = { viewModel.openClassManagement() },
+                onJoinClass = { code, name -> viewModel.joinClassByCode(code, name) },
                 onClose = { viewModel.closeRoleSheet() }
             )
         }

@@ -159,6 +159,11 @@
     <string name="teacher_no_classes_title">Noch keine Klasse angelegt</string>
     <string name="teacher_no_classes_subtitle">Erstelle deine erste Klasse mit Klassen-Code, ordne Themen zu und verwalte deine Schüler.</string>
     <string name="teacher_no_students">Noch keine Schüler eingetragen.</string>
+    <string name="teacher_join_class">Klasse beitreten</string>
+    <string name="teacher_join_class_dialog_title">Der Klasse beitreten</string>
+    <string name="teacher_join_class_code_hint">Klassen-Code (z. B. INF-7K2)</string>
+    <string name="teacher_join_class_success">Erfolgreich der Klasse „%1$s“ beigetreten!</string>
+    <string name="teacher_join_class_not_found">Keine Klasse mit diesem Code gefunden. Bitte prüfe den Code.</string>
     <string name="teacher_delete_class">Klasse löschen</string>
     <string name="teacher_assign_to_class">Klasse</string>
     <string name="teacher_unassigned_class">Keine Klasse</string>

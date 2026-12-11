@@ -105,6 +105,9 @@ interface StudyDao {
     @Query("DELETE FROM class_rooms WHERE id = :classRoomId")
     suspend fun deleteClassRoomById(classRoomId: Long)
 
+    @Query("SELECT * FROM class_rooms WHERE joinCode = :joinCode COLLATE NOCASE LIMIT 1")
+    suspend fun getClassRoomByJoinCode(joinCode: String): ClassRoomEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertClassStudent(student: ClassStudentEntity): Long
 

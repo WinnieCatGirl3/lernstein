@@ -9,6 +9,7 @@ import com.example.ai.BrickHelpContent
 import com.example.ai.BrickQuizSet
 import com.example.ai.LernsteinAiService
 import com.example.ai.QuizQuestion
+import com.example.R
 import com.example.data.BrickLayoutMode
 import com.example.data.BrickStatus
 import com.example.data.BrickType
@@ -593,6 +594,22 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
     fun deleteStudentFromClass(studentId: Long) {
         viewModelScope.launch {
             repository.deleteStudentFromClass(studentId)
+        }
+    }
+
+    fun joinClassByCode(joinCode: String, studentName: String) {
+        viewModelScope.launch {
+            val className = repository.joinClassByCode(joinCode, studentName)
+            if (className != null) {
+                _backupEvents.send(
+                    getApplication<Application>().getString(R.string.teacher_join_class_success, className)
+                )
+                _isRoleSheetOpen.value = false
+            } else {
+                _backupEvents.send(
+                    getApplication<Application>().getString(R.string.teacher_join_class_not_found)
+                )
+            }
         }
     }
 
