@@ -169,6 +169,10 @@ class StudyRepository(
         studyDao.deleteDeckById(deckId)
     }
 
+    suspend fun getBricksForDeckSnapshot(deckId: Long): List<LearningBrickEntity> {
+        return studyDao.getBricksForDeck(deckId)
+    }
+
     suspend fun getOrGenerateBrickHelp(
         deck: StudyDeckEntity,
         brick: LearningBrickEntity,

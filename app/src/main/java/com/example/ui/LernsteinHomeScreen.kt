@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PostAdd
+import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -119,6 +120,7 @@ import com.example.data.DeckWithBricks
 import com.example.data.UploadMaterialKind
 import com.example.ui.components.BrickDetailContent
 import com.example.ui.components.BrickStructureView
+import com.example.ui.components.TopicQuizSheetContent
 import com.example.ui.components.UploadSourceSheetContent
 import com.example.ui.theme.LocalBrickColors
 import kotlinx.coroutines.launch
@@ -212,7 +214,9 @@ fun LernsteinHomeScreen(
         documentPickerLauncher.launch(arrayOf("application/pdf", "image/*"))
     }
 
-    if (uiState.selectedBrick != null) {
+    if (uiState.topicQuizState !is TopicQuizUiState.Closed) {
+        BackHandler { viewModel.closeTopicQuiz() }
+    } else if (uiState.selectedBrick != null) {
         BackHandler { viewModel.closeBrick() }
     } else if (uiState.isShowingAllSubjectsOverview) {
         BackHandler { viewModel.closeSubjectsOverview() }
@@ -459,6 +463,7 @@ fun LernsteinHomeScreen(
                                     DeckProgressHeader(
                                         deckWithBricks = activeDeck,
                                         onEditMetadata = { showEditDeckDialog = true },
+                                        onStartTopicQuiz = { viewModel.startTopicQuiz() },
                                         onAddWorksheet = {
                                             viewModel.openUploadSheet(
                                                 targetDeckId = activeDeck.deck.id,
@@ -467,7 +472,7 @@ fun LernsteinHomeScreen(
                                         }
                                     )
 
-                                    // Layout Mode Switcher: Mauer / Turm / Pfad
+                                    // Layout Mode Switcher: Pfad / Mauer / Turm
                                     LayoutModeSwitcher(
                                         selectedMode = uiState.layoutMode,
                                         onModeSelected = viewModel::setLayoutMode
@@ -603,6 +608,24 @@ fun LernsteinHomeScreen(
                     )
                 }
             }
+        }
+    }
+
+    if (uiState.topicQuizState !is TopicQuizUiState.Closed && uiState.activeDeck != null) {
+        val topicQuizSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { viewModel.closeTopicQuiz() },
+            sheetState = topicQuizSheetState,
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            TopicQuizSheetContent(
+                deckTitle = uiState.activeDeck!!.deck.title,
+                quizState = uiState.topicQuizState,
+                onRetry = { viewModel.startTopicQuiz() },
+                onStartNewRound = { viewModel.startTopicQuiz() },
+                onMarkSolvedBricksMastered = viewModel::markBricksMastered,
+                onClose = { viewModel.closeTopicQuiz() }
+            )
         }
     }
 
@@ -950,6 +973,7 @@ private fun EditDeckMetadataDialog(
 private fun DeckProgressHeader(
     deckWithBricks: DeckWithBricks,
     onEditMetadata: () -> Unit,
+    onStartTopicQuiz: () -> Unit,
     onAddWorksheet: () -> Unit
 ) {
     val brickColors = LocalBrickColors.current
@@ -1063,37 +1087,59 @@ private fun DeckProgressHeader(
                 }
             }
 
+            if (allDone) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Celebration,
+                        contentDescription = null,
+                        tint = brickColors.masteredAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.progress_complete_banner),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = brickColors.masteredText
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (allDone) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Celebration,
-                            contentDescription = null,
-                            tint = brickColors.masteredAccent,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.progress_complete_banner),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = brickColors.masteredText
-                        )
-                    }
-                } else {
-                    Spacer(modifier = Modifier.weight(1f))
+                Button(
+                    onClick = onStartTopicQuiz,
+                    enabled = deckWithBricks.bricks.isNotEmpty(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("topic_quiz_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Quiz,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.action_topic_quiz),
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 FilledTonalButton(
                     onClick = onAddWorksheet,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     modifier = Modifier
+                        .weight(1f)
                         .minimumInteractiveComponentSize()
                         .testTag("add_worksheet_button")
                 ) {
@@ -1105,7 +1151,9 @@ private fun DeckProgressHeader(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = stringResource(R.string.action_add_worksheet),
-                        style = MaterialTheme.typography.labelMedium
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -1120,9 +1168,9 @@ private fun LayoutModeSwitcher(
     onModeSelected: (BrickLayoutMode) -> Unit
 ) {
     val options = listOf(
+        Triple(BrickLayoutMode.PATH, stringResource(R.string.view_mode_path), Icons.Rounded.Route),
         Triple(BrickLayoutMode.WALL, stringResource(R.string.view_mode_wall), Icons.Rounded.GridView),
-        Triple(BrickLayoutMode.TOWER, stringResource(R.string.view_mode_tower), Icons.Rounded.Layers),
-        Triple(BrickLayoutMode.PATH, stringResource(R.string.view_mode_path), Icons.Rounded.Route)
+        Triple(BrickLayoutMode.TOWER, stringResource(R.string.view_mode_tower), Icons.Rounded.Layers)
     )
 
     SingleChoiceSegmentedButtonRow(

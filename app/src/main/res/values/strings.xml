@@ -81,4 +81,16 @@
     <string name="action_more_options">Backup &amp; Optionen</string>
     <string name="action_export_backup">Backup exportieren</string>
     <string name="action_import_backup">Backup importieren</string>
+    <string name="action_topic_quiz">Themen-Quiz</string>
+    <string name="topic_quiz_title">Themen-Quiz</string>
+    <string name="topic_quiz_loading">Quiz-Mix wird vorbereitet…</string>
+    <string name="topic_quiz_question_counter">Frage %1$d von %2$d</string>
+    <string name="topic_quiz_brick_source">Baustein: %1$s</string>
+    <string name="topic_quiz_next">Nächste Frage</string>
+    <string name="topic_quiz_finish">Auswertung anzeigen</string>
+    <string name="topic_quiz_result_title">Runde abgeschlossen!</string>
+    <string name="topic_quiz_result_score">%1$d von %2$d Fragen richtig beantwortet</string>
+    <string name="topic_quiz_mark_solved_bricks">%1$d gelöste Bausteine auf Grün setzen</string>
+    <string name="topic_quiz_mark_solved_brick_one">1 gelösten Baustein auf Grün setzen</string>
+    <string name="topic_quiz_new_round">Neue Runde starten</string>
 </resources>

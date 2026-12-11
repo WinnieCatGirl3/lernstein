@@ -26,8 +26,8 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     val layoutMode: Flow<BrickLayoutMode> = context.lernsteinDataStore.data.map { prefs ->
-        val raw = prefs[Keys.LAYOUT_MODE] ?: BrickLayoutMode.WALL.name
-        runCatching { BrickLayoutMode.valueOf(raw) }.getOrDefault(BrickLayoutMode.WALL)
+        val raw = prefs[Keys.LAYOUT_MODE] ?: BrickLayoutMode.PATH.name
+        runCatching { BrickLayoutMode.valueOf(raw) }.getOrDefault(BrickLayoutMode.PATH)
     }
 
     suspend fun setSelectedDeckId(deckId: Long?) {

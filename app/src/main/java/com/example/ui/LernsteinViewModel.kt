@@ -8,8 +8,10 @@ import androidx.lifecycle.viewModelScope
 import com.example.ai.BrickHelpContent
 import com.example.ai.BrickQuizSet
 import com.example.ai.LernsteinAiService
+import com.example.ai.QuizQuestion
 import com.example.data.BrickLayoutMode
 import com.example.data.BrickStatus
+import com.example.data.BrickType
 import com.example.data.DeckWithBricks
 import com.example.data.LearningBrickEntity
 import com.example.data.StagedUploadItem
@@ -45,6 +47,21 @@ sealed interface QuizUiState {
     data class Error(val message: String) : QuizUiState
 }
 
+data class TopicQuizItem(
+    val brickId: Long,
+    val brickTitle: String,
+    val brickType: BrickType,
+    val alreadyMastered: Boolean,
+    val question: QuizQuestion
+)
+
+sealed interface TopicQuizUiState {
+    data object Closed : TopicQuizUiState
+    data object Loading : TopicQuizUiState
+    data class Ready(val items: List<TopicQuizItem>) : TopicQuizUiState
+    data class Error(val message: String) : TopicQuizUiState
+}
+
 data class SubjectSummary(
     val name: String,
     val topicCount: Int,
@@ -59,7 +76,7 @@ data class LernsteinUiState(
     val visibleDecks: List<DeckWithBricks> = emptyList(),
     val activeDeck: DeckWithBricks? = null,
     val isShowingAllSubjectsOverview: Boolean = false,
-    val layoutMode: BrickLayoutMode = BrickLayoutMode.WALL,
+    val layoutMode: BrickLayoutMode = BrickLayoutMode.PATH,
     val stagedUploads: List<StagedUploadItem> = emptyList(),
     val stagedSubjectOverride: String? = null,
     val stagedMaterialKind: UploadMaterialKind = UploadMaterialKind.THEORY_SHEET,
@@ -69,7 +86,8 @@ data class LernsteinUiState(
     val analysisError: String? = null,
     val selectedBrickId: Long? = null,
     val helpState: HelpUiState = HelpUiState.Idle,
-    val quizState: QuizUiState = QuizUiState.Idle
+    val quizState: QuizUiState = QuizUiState.Idle,
+    val topicQuizState: TopicQuizUiState = TopicQuizUiState.Closed
 ) {
     val selectedBrick: LearningBrickEntity?
         get() = activeDeck?.bricks?.firstOrNull { it.id == selectedBrickId }
@@ -91,6 +109,7 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
     private val _selectedBrickId = MutableStateFlow<Long?>(null)
     private val _helpState = MutableStateFlow<HelpUiState>(HelpUiState.Idle)
     private val _quizState = MutableStateFlow<QuizUiState>(QuizUiState.Idle)
+    private val _topicQuizState = MutableStateFlow<TopicQuizUiState>(TopicQuizUiState.Closed)
     private val _stagedUploads = MutableStateFlow<List<StagedUploadItem>>(emptyList())
     private val _stagedSubjectOverride = MutableStateFlow<String?>(null)
     private val _stagedMaterialKind = MutableStateFlow(UploadMaterialKind.THEORY_SHEET)
@@ -106,6 +125,7 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
         val selectedBrickId: Long?,
         val helpState: HelpUiState,
         val quizState: QuizUiState,
+        val topicQuizState: TopicQuizUiState,
         val isShowingSubjectsOverview: Boolean
     )
 
@@ -123,6 +143,7 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
         _selectedBrickId,
         _helpState,
         _quizState,
+        _topicQuizState,
         _isShowingSubjectsOverview
     ) { values ->
         TransientState(
@@ -131,7 +152,8 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
             selectedBrickId = values[2] as Long?,
             helpState = values[3] as HelpUiState,
             quizState = values[4] as QuizUiState,
-            isShowingSubjectsOverview = values[5] as Boolean
+            topicQuizState = values[5] as TopicQuizUiState,
+            isShowingSubjectsOverview = values[6] as Boolean
         )
     }
 
@@ -206,7 +228,8 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
             analysisError = transient.analysisError,
             selectedBrickId = transient.selectedBrickId,
             helpState = transient.helpState,
-            quizState = transient.quizState
+            quizState = transient.quizState,
+            topicQuizState = transient.topicQuizState
         )
     }.stateIn(
         scope = viewModelScope,
@@ -313,6 +336,7 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
                 _selectedBrickId.value = null
                 _helpState.value = HelpUiState.Idle
                 _quizState.value = QuizUiState.Idle
+                _topicQuizState.value = TopicQuizUiState.Closed
 
                 // Pre-generate quiz questions in the background so they are ready when bricks are opened
                 viewModelScope.launch {
@@ -350,6 +374,7 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
                 _selectedBrickId.value = null
                 _helpState.value = HelpUiState.Idle
                 _quizState.value = QuizUiState.Idle
+                _topicQuizState.value = TopicQuizUiState.Closed
                 return@launch
             }
             _isShowingSubjectsOverview.value = false
@@ -361,6 +386,7 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
             _selectedBrickId.value = null
             _helpState.value = HelpUiState.Idle
             _quizState.value = QuizUiState.Idle
+            _topicQuizState.value = TopicQuizUiState.Closed
         }
     }
 
@@ -374,6 +400,7 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
             _selectedBrickId.value = null
             _helpState.value = HelpUiState.Idle
             _quizState.value = QuizUiState.Idle
+            _topicQuizState.value = TopicQuizUiState.Closed
         }
     }
 
@@ -400,6 +427,7 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
             _selectedBrickId.value = null
             _helpState.value = HelpUiState.Idle
             _quizState.value = QuizUiState.Idle
+            _topicQuizState.value = TopicQuizUiState.Closed
         }
     }
 
@@ -511,6 +539,127 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
                         e.localizedMessage ?: "Die Quizfragen konnten nicht geladen werden."
                     )
                 }
+            }
+        }
+    }
+
+    fun startTopicQuiz() {
+        val activeDeck = uiState.value.activeDeck ?: return
+        if (activeDeck.bricks.isEmpty()) return
+        val requestedDeckId = activeDeck.deck.id
+
+        viewModelScope.launch {
+            _topicQuizState.value = TopicQuizUiState.Loading
+            try {
+                repository.prefetchMissingQuizzesForDeck(
+                    deckId = requestedDeckId,
+                    deckTitle = activeDeck.deck.title,
+                    subject = activeDeck.deck.subject
+                )
+                var latestBricks = repository.getBricksForDeckSnapshot(requestedDeckId)
+
+                fun extractQuiz(brick: LearningBrickEntity): BrickQuizSet? {
+                    return brick.cachedQuizJson?.let { raw ->
+                        runCatching { BrickQuizSet.fromJsonString(raw) }.getOrNull()
+                    } ?: brick.cachedHelpJson?.let { raw ->
+                        BrickQuizSet.fromLegacyHelpJsonOrNull(raw)
+                    }
+                }
+
+                var pairs = latestBricks.mapNotNull { brick ->
+                    extractQuiz(brick)?.takeIf { it.questions.isNotEmpty() }?.let { brick to it }
+                }
+
+                if (pairs.isEmpty()) {
+                    val prioritizedBricks = (
+                        latestBricks.filter { it.status != BrickStatus.MASTERED }.shuffled() +
+                            latestBricks.filter { it.status == BrickStatus.MASTERED }.shuffled()
+                        ).take(3)
+                    prioritizedBricks.forEach { brick ->
+                        repository.getOrGenerateBrickQuiz(
+                            deck = activeDeck.deck,
+                            brick = brick,
+                            forceRefresh = false
+                        )
+                    }
+                    latestBricks = repository.getBricksForDeckSnapshot(requestedDeckId)
+                    pairs = latestBricks.mapNotNull { brick ->
+                        extractQuiz(brick)?.takeIf { it.questions.isNotEmpty() }?.let { brick to it }
+                    }
+                }
+
+                if (pairs.isEmpty()) {
+                    if (uiState.value.activeDeck?.deck?.id == requestedDeckId) {
+                        _topicQuizState.value = TopicQuizUiState.Error(
+                            "Für dieses Thema konnten noch keine Quizfragen erstellt werden."
+                        )
+                    }
+                    return@launch
+                }
+
+                val unmasteredPairs = pairs.filter { it.first.status != BrickStatus.MASTERED }.shuffled()
+                val masteredPairs = pairs.filter { it.first.status == BrickStatus.MASTERED }.shuffled()
+                val orderedPairs = (unmasteredPairs + masteredPairs).map { (brick, quizSet) ->
+                    brick to quizSet.questions.shuffled().toMutableList()
+                }
+
+                val roundItems = mutableListOf<TopicQuizItem>()
+                val targetCount = 8
+                while (roundItems.size < targetCount) {
+                    var addedInPass = false
+                    for ((brick, remainingQuestions) in orderedPairs) {
+                        if (roundItems.size >= targetCount) break
+                        val nextQuestion = remainingQuestions.removeFirstOrNull() ?: continue
+                        roundItems.add(
+                            TopicQuizItem(
+                                brickId = brick.id,
+                                brickTitle = brick.title,
+                                brickType = brick.brickType,
+                                alreadyMastered = brick.status == BrickStatus.MASTERED,
+                                question = nextQuestion
+                            )
+                        )
+                        addedInPass = true
+                    }
+                    if (!addedInPass) break
+                }
+
+                if (uiState.value.activeDeck?.deck?.id == requestedDeckId) {
+                    _topicQuizState.value = if (roundItems.isEmpty()) {
+                        TopicQuizUiState.Error("Keine passenden Quizfragen gefunden.")
+                    } else {
+                        TopicQuizUiState.Ready(roundItems)
+                    }
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Topic quiz generation timed out", e)
+                if (uiState.value.activeDeck?.deck?.id == requestedDeckId) {
+                    _topicQuizState.value = TopicQuizUiState.Error(
+                        "Zeitüberschreitung beim Vorbereiten des Themen-Quiz. Bitte erneut versuchen."
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Topic quiz generation failed", e)
+                if (uiState.value.activeDeck?.deck?.id == requestedDeckId) {
+                    _topicQuizState.value = TopicQuizUiState.Error(
+                        e.localizedMessage ?: "Das Themen-Quiz konnte nicht erstellt werden."
+                    )
+                }
+            }
+        }
+    }
+
+    fun closeTopicQuiz() {
+        _topicQuizState.value = TopicQuizUiState.Closed
+    }
+
+    fun markBricksMastered(brickIds: Set<Long>) {
+        if (brickIds.isEmpty()) return
+        viewModelScope.launch {
+            brickIds.forEach { brickId ->
+                repository.updateBrickStatus(brickId = brickId, status = BrickStatus.MASTERED)
             }
         }
     }
