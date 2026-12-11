@@ -11,6 +11,7 @@ import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.UnknownException
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
@@ -121,13 +122,27 @@ sealed interface MultimodalInput {
 class LernsteinAiService {
 
     companion object {
-        const val SHEET_ANALYSIS_PROMPT = """
-Analysiere den hochgeladenen Lernzettel, das Arbeitsblatt oder das Dokument sorgfältig.
-Zerlege den gesamten Lernstoff in logische, aufeinander aufbauende Lern-Bausteine (4 bis 10 Bausteine), die ein Schüler oder Student Schritt für Schritt abhaken kann.
+        fun buildSheetAnalysisPrompt(
+            pageCount: Int,
+            existingSubjects: List<String>,
+            subjectOverride: String?
+        ): String {
+            val subjectInstruction = when {
+                !subjectOverride.isNullOrBlank() ->
+                    "Ordne diesen Lernzettel zwingend dem Fach \"$subjectOverride\" zu (subject = \"$subjectOverride\")."
+                existingSubjects.isNotEmpty() ->
+                    "Bereits vorhandene Fächer des Nutzers: ${existingSubjects.joinToString(", ")}. Wenn der Inhalt zu einem dieser Fächer passt, verwende exakt denselben Fachnamen in \"subject\"; erstelle nur dann einen neuen Fachnamen (z. B. \"Biologie\", \"Mathematik\", \"Informatik\", \"Geschichte\"), wenn keines passt."
+                else ->
+                    "Bestimme das passende Schulfach oder Themengebiet (z. B. \"Biologie\", \"Mathematik\", \"Geschichte\", \"Informatik\")."
+            }
+
+            return """
+Analysiere ${if (pageCount > 1) "alle $pageCount hochgeladenen Seiten des Lernzettels bzw. Arbeitsblatts" else "den hochgeladenen Lernzettel, das Arbeitsblatt oder das Dokument"} sorgfältig als zusammengehöriges Thema.
+Zerlege den gesamten Lernstoff über alle Seiten hinweg in logische, aufeinander aufbauende Lern-Bausteine (4 bis 12 Bausteine), die Schritt für Schritt abgehakt werden können.
 
 Regeln für die Extraktion:
-1. deckTitle: Ein kurzer, klarer Titel für das Gesamtthema (max. 5 Wörter, auf Deutsch).
-2. subject: Das passende Schulfach oder Themengebiet (z. B. "Biologie", "Mathematik", "Geschichte", "Informatik").
+1. deckTitle: Ein kurzer, prägnanter Themen-Titel für das Gesamtthema (max. 5 Wörter, auf Deutsch).
+2. subject: $subjectInstruction
 3. bricks: Eine geordnete Liste von Lern-Bausteinen vom Fundament bis zur Vertiefung:
    - title: Kurzer Baustein-Name (2 bis 5 Wörter).
    - learningGoal: Ein prägnanter Satz, der mit "Ich kann " beginnt und beschreibt, was beherrscht werden muss.
@@ -135,7 +150,8 @@ Regeln für die Extraktion:
    - orderIndex: Fortlaufende Nummerierung ab 1 in didaktisch sinnvoller Reihenfolge.
 
 Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
-"""
+""".trimIndent()
+        }
     }
 
     private val deckSchema = Schema.obj(
@@ -190,8 +206,8 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
     private fun studyAidConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = studyAidSchema
-        temperature = 0.4f
-        maxOutputTokens = 4096
+        temperature = 0.3f
+        maxOutputTokens = 6144
         thinkingConfig = thinkingConfig {
             thinkingLevel = level
         }
@@ -226,7 +242,7 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
     }
 
     private fun isTransientOrMalformedOutputFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException || e is JSONException) {
+        if (e is RequestTimeoutException || e is QuotaExceededException || e is JSONException || e is UnknownException) {
             return true
         }
         if (e is ServerException) {
@@ -238,6 +254,12 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
                 TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
         }
         return false
+    }
+
+    private fun formatErrorMessage(e: Exception): String {
+        val base = e.localizedMessage?.takeIf { it.isNotBlank() } ?: e::class.simpleName.orEmpty()
+        val causeMsg = e.cause?.localizedMessage?.takeIf { it.isNotBlank() && it != base }
+        return if (causeMsg != null) "$base ($causeMsg)" else base
     }
 
     private suspend fun <T> runWithFallback(
@@ -254,20 +276,45 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
             throw e
         } catch (e: Exception) {
             if (!isTransientOrMalformedOutputFailure(e)) {
-                throw e
+                throw IllegalStateException(formatErrorMessage(e), e)
             }
-            Log.w(TAG, "Primary model failed (${e::class.simpleName}); falling back to $FALLBACK_MODEL", e)
+            Log.w(TAG, "Primary model failed (${formatErrorMessage(e)}); falling back to $FALLBACK_MODEL", e)
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+        return try {
+            withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+        } catch (e: TimeoutCancellationException) {
+            throw e
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw IllegalStateException(formatErrorMessage(e), e)
+        }
     }
 
-    suspend fun analyzeStudyMaterial(input: MultimodalInput): ParsedStudyDeck {
+    suspend fun analyzeStudyMaterials(
+        inputs: List<MultimodalInput>,
+        existingSubjects: List<String>,
+        subjectOverride: String?
+    ): ParsedStudyDeck {
+        require(inputs.isNotEmpty()) { "Mindestens eine Seite ist erforderlich." }
+
         val prompt: Content = content {
-            when (input) {
-                is MultimodalInput.ImageBitmap -> image(input.bitmap)
-                is MultimodalInput.DocumentBytes -> inlineData(input.bytes, input.mimeType)
+            inputs.forEachIndexed { idx, input ->
+                if (inputs.size > 1) {
+                    text("Seite ${idx + 1}:")
+                }
+                when (input) {
+                    is MultimodalInput.ImageBitmap -> image(input.bitmap)
+                    is MultimodalInput.DocumentBytes -> inlineData(input.bytes, input.mimeType)
+                }
             }
-            text(SHEET_ANALYSIS_PROMPT.trimIndent())
+            text(
+                buildSheetAnalysisPrompt(
+                    pageCount = inputs.size,
+                    existingSubjects = existingSubjects,
+                    subjectOverride = subjectOverride
+                )
+            )
         }
 
         return runWithFallback(
@@ -285,7 +332,7 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
             if (jsonString.isBlank()) {
                 throw IllegalStateException("Die KI hat eine leere Antwort zurückgegeben.")
             }
-            parseDeckJson(jsonString)
+            parseDeckJson(jsonString, subjectOverride)
         }
     }
 
@@ -295,7 +342,9 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
         brickTitle: String,
         learningGoal: String
     ): BrickStudyAid {
-        val promptText = """
+        val promptContent: Content = content {
+            text(
+                """
 Du bist ein geduldiger, motivierender Lern-Coach.
 Erstelle für folgenden Lern-Baustein aus dem Lernzettel "$deckTitle" (Fach: $subject) eine maßgeschneiderte Lernhilfe auf Deutsch:
 
@@ -307,13 +356,15 @@ Liefere im definierten JSON-Schema:
 2. mnemonic: Eine kreative Eselsbrücke oder ein einprägsamer Merksatz.
 3. quizQuestions: Genau 3 kurze, eindeutige Multiple-Choice-Quizfragen (jeweils 3 bis 4 Antwortoptionen, korrekter 0-basierter Index und kurzes Feedback).
 """.trimIndent()
+            )
+        }
 
         return runWithFallback(
             primary = primaryAidModel,
             fallback = fallbackAidModel
         ) { model ->
             val buffer = StringBuilder()
-            model.generateContentStream(promptText).collect { chunk ->
+            model.generateContentStream(promptContent).collect { chunk ->
                 val delta = chunk.text
                 if (!delta.isNullOrEmpty()) {
                     buffer.append(delta)
@@ -327,10 +378,11 @@ Liefere im definierten JSON-Schema:
         }
     }
 
-    private fun parseDeckJson(jsonStr: String): ParsedStudyDeck {
+    private fun parseDeckJson(jsonStr: String, subjectOverride: String?): ParsedStudyDeck {
         val json = JSONObject(jsonStr)
-        val deckTitle = json.getString("deckTitle").ifBlank { "Neuer Lernzettel" }
-        val subject = json.optString("subject", "Allgemein").ifBlank { "Allgemein" }
+        val deckTitle = json.getString("deckTitle").trim().ifBlank { "Neuer Lernzettel" }
+        val rawSubject = json.optString("subject", "Allgemein").trim().ifBlank { "Allgemein" }
+        val finalSubject = subjectOverride?.trim()?.takeIf { it.isNotBlank() } ?: rawSubject
         val bricksArray = json.getJSONArray("bricks")
         val bricks = (0 until bricksArray.length()).map { idx ->
             val obj = bricksArray.getJSONObject(idx)
@@ -354,7 +406,7 @@ Liefere im definierten JSON-Schema:
 
         return ParsedStudyDeck(
             deckTitle = deckTitle,
-            subject = subject,
+            subject = finalSubject,
             bricks = bricks
         )
     }

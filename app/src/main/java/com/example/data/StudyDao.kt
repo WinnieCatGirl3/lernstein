@@ -29,6 +29,13 @@ interface StudyDao {
         return deckId
     }
 
+    @Query("UPDATE study_decks SET subject = :subject, title = :title WHERE id = :deckId")
+    suspend fun updateDeckMetadata(
+        deckId: Long,
+        subject: String,
+        title: String
+    )
+
     @Query("UPDATE learning_bricks SET status = :status, updatedAt = :updatedAt WHERE id = :brickId")
     suspend fun updateBrickStatus(
         brickId: Long,

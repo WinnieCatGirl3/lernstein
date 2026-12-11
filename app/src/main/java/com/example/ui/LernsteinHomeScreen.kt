@@ -40,13 +40,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddAPhoto
 import androidx.compose.material.icons.rounded.Celebration
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material3.AlertDialog
@@ -64,6 +66,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -83,7 +86,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -108,6 +110,7 @@ import com.example.ui.components.BrickDetailContent
 import com.example.ui.components.BrickStructureView
 import com.example.ui.components.UploadSourceSheetContent
 import com.example.ui.theme.LocalBrickColors
+import kotlinx.coroutines.launch
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -120,8 +123,8 @@ fun LernsteinHomeScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
-    var showUploadSheet by rememberSaveable { mutableStateOf(false) }
     var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
+    var showEditDeckDialog by rememberSaveable { mutableStateOf(false) }
     var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
 
     val noCameraMessage = stringResource(R.string.error_no_camera_app)
@@ -132,28 +135,27 @@ fun LernsteinHomeScreen(
         val uri = pendingCameraUri
         pendingCameraUri = null
         if (success && uri != null) {
-            viewModel.analyzeUploadedUri(uri)
+            viewModel.addStagedUris(listOf(uri))
         }
     }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            viewModel.analyzeUploadedUri(uri)
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.addStagedUris(uris)
         }
     }
 
     val documentPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            viewModel.analyzeUploadedUri(uri)
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.addStagedUris(uris)
         }
     }
 
     fun launchCamera() {
-        showUploadSheet = false
         val uri = createTempCameraUri(context)
         pendingCameraUri = uri
         runCatching {
@@ -167,14 +169,12 @@ fun LernsteinHomeScreen(
     }
 
     fun launchGallery() {
-        showUploadSheet = false
         photoPickerLauncher.launch(
             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
         )
     }
 
     fun launchPdfOrFile() {
-        showUploadSheet = false
         documentPickerLauncher.launch(arrayOf("application/pdf", "image/*"))
     }
 
@@ -208,6 +208,15 @@ fun LernsteinHomeScreen(
                 actions = {
                     if (uiState.activeDeck != null) {
                         IconButton(
+                            onClick = { showEditDeckDialog = true },
+                            modifier = Modifier.testTag("edit_deck_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = stringResource(R.string.action_edit_deck)
+                            )
+                        }
+                        IconButton(
                             onClick = { showDeleteConfirm = true },
                             modifier = Modifier.testTag("delete_deck_button")
                         ) {
@@ -223,7 +232,7 @@ fun LernsteinHomeScreen(
         floatingActionButton = {
             if (!uiState.isAnalyzingSheet) {
                 ExtendedFloatingActionButton(
-                    onClick = { showUploadSheet = true },
+                    onClick = { viewModel.openUploadSheet() },
                     icon = {
                         Icon(
                             imageVector = Icons.Rounded.AddAPhoto,
@@ -305,100 +314,113 @@ fun LernsteinHomeScreen(
                                 .padding(horizontal = 20.dp)
                         )
                     } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .widthIn(max = 680.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        // Deck selector strip
-                        if (uiState.decks.size > 1) {
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                contentPadding = PaddingValues(vertical = 2.dp),
-                                modifier = Modifier.testTag("deck_selector_row")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .widthIn(max = 680.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                items(uiState.decks, key = { it.deck.id }) { item ->
-                                    FilterChip(
-                                        selected = item.deck.id == activeDeck.deck.id,
-                                        onClick = { viewModel.selectDeck(item.deck.id) },
-                                        label = {
-                                            Text(
-                                                text = item.deck.title,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                // Level 1: Subjects (Fächer)
+                                if (uiState.subjects.isNotEmpty()) {
+                                    SubjectSelectorRow(
+                                        subjects = uiState.subjects,
+                                        selectedSubject = uiState.selectedSubject,
+                                        onSelectSubject = viewModel::selectSubject
+                                    )
+                                }
+
+                                // Level 2: Topics (Themen) inside selected subject
+                                if (uiState.visibleDecks.size > 1) {
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        contentPadding = PaddingValues(vertical = 2.dp),
+                                        modifier = Modifier.testTag("deck_selector_row")
+                                    ) {
+                                        items(uiState.visibleDecks, key = { it.deck.id }) { item ->
+                                            val doneCount = item.bricks.count { it.status == BrickStatus.MASTERED }
+                                            FilterChip(
+                                                selected = item.deck.id == activeDeck.deck.id,
+                                                onClick = { viewModel.selectDeck(item.deck.id) },
+                                                label = {
+                                                    Text(
+                                                        text = "${item.deck.title} ($doneCount/${item.bricks.size})",
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("deck_chip_${item.deck.id}")
                                             )
+                                        }
+                                    }
+                                }
+
+                                // Mastery Progress Header
+                                DeckProgressHeader(
+                                    deckWithBricks = activeDeck,
+                                    onEditMetadata = { showEditDeckDialog = true }
+                                )
+
+                                // Layout Mode Switcher: Mauer / Turm / Pfad
+                                LayoutModeSwitcher(
+                                    selectedMode = uiState.layoutMode,
+                                    onModeSelected = viewModel::setLayoutMode
+                                )
+
+                                // Interactive Brick Wall / Tower / Path
+                                BrickStructureView(
+                                    bricks = activeDeck.bricks,
+                                    layoutMode = uiState.layoutMode,
+                                    selectedBrickId = uiState.selectedBrickId,
+                                    onBrickClick = { brick -> viewModel.openBrick(brick) },
+                                    onStatusCycle = { brick -> viewModel.cycleBrickStatus(brick) },
+                                    onHelpClick = { brick ->
+                                        viewModel.openBrick(brick)
+                                        if (brick.cachedHelpJson.isNullOrBlank()) {
+                                            viewModel.generateStudyAid(brick)
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(bottom = 84.dp)
+                                )
+                            }
+
+                            // Supporting Pane on Tablet/Foldable Expanded Screens
+                            if (isExpandedScreen && uiState.selectedBrick != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(24.dp),
+                                    tonalElevation = 2.dp,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                                    ),
+                                    modifier = Modifier
+                                        .weight(0.95f)
+                                        .fillMaxHeight()
+                                        .padding(bottom = 16.dp)
+                                ) {
+                                    BrickDetailContent(
+                                        brick = uiState.selectedBrick!!,
+                                        studyAidState = uiState.studyAidState,
+                                        onStatusSelected = { status ->
+                                            viewModel.setBrickStatus(uiState.selectedBrick!!.id, status)
                                         },
-                                        modifier = Modifier.testTag("deck_chip_${item.deck.id}")
+                                        onRequestHelp = { force ->
+                                            viewModel.generateStudyAid(uiState.selectedBrick!!, force)
+                                        },
+                                        onClose = { viewModel.closeBrick() },
+                                        showCloseButton = true
                                     )
                                 }
                             }
                         }
-
-                        // Mastery Progress Header
-                        DeckProgressHeader(deckWithBricks = activeDeck)
-
-                        // Layout Mode Switcher: Mauer / Turm / Pfad
-                        LayoutModeSwitcher(
-                            selectedMode = uiState.layoutMode,
-                            onModeSelected = viewModel::setLayoutMode
-                        )
-
-                        // Interactive Brick Wall / Tower / Path
-                        BrickStructureView(
-                            bricks = activeDeck.bricks,
-                            layoutMode = uiState.layoutMode,
-                            selectedBrickId = uiState.selectedBrickId,
-                            onBrickClick = { brick -> viewModel.openBrick(brick) },
-                            onStatusCycle = { brick -> viewModel.cycleBrickStatus(brick) },
-                            onHelpClick = { brick ->
-                                viewModel.openBrick(brick)
-                                if (brick.cachedHelpJson.isNullOrBlank()) {
-                                    viewModel.generateStudyAid(brick)
-                                }
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(bottom = 84.dp)
-                        )
-                    }
-
-                    // Supporting Pane on Tablet/Foldable Expanded Screens
-                    if (isExpandedScreen && uiState.selectedBrick != null) {
-                        Surface(
-                            shape = RoundedCornerShape(24.dp),
-                            tonalElevation = 2.dp,
-                            border = BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-                            ),
-                            modifier = Modifier
-                                .weight(0.95f)
-                                .fillMaxHeight()
-                                .padding(bottom = 16.dp)
-                        ) {
-                            BrickDetailContent(
-                                brick = uiState.selectedBrick!!,
-                                studyAidState = uiState.studyAidState,
-                                onStatusSelected = { status ->
-                                    viewModel.setBrickStatus(uiState.selectedBrick!!.id, status)
-                                },
-                                onRequestHelp = { force ->
-                                    viewModel.generateStudyAid(uiState.selectedBrick!!, force)
-                                },
-                                onClose = { viewModel.closeBrick() },
-                                showCloseButton = true
-                            )
-                        }
-                    }
-                }
                     }
                 }
             }
@@ -475,19 +497,40 @@ fun LernsteinHomeScreen(
         }
     }
 
-    if (showUploadSheet) {
+    if (uiState.isUploadSheetOpen) {
         val uploadSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
-            onDismissRequest = { showUploadSheet = false },
+            onDismissRequest = { viewModel.closeUploadSheet() },
             sheetState = uploadSheetState,
             containerColor = MaterialTheme.colorScheme.surface
         ) {
             UploadSourceSheetContent(
+                stagedItems = uiState.stagedUploads,
+                existingSubjects = uiState.subjects.map { it.name },
+                selectedSubjectOverride = uiState.stagedSubjectOverride,
+                onSelectSubjectOverride = viewModel::setStagedSubjectOverride,
                 onCameraClick = { launchCamera() },
                 onGalleryClick = { launchGallery() },
-                onPdfClick = { launchPdfOrFile() }
+                onPdfClick = { launchPdfOrFile() },
+                onRemoveItem = viewModel::removeStagedUri,
+                onClearAll = viewModel::clearStagedUploads,
+                onAnalyzeClick = { viewModel.analyzeStagedUploads() }
             )
         }
+    }
+
+    if (showEditDeckDialog && uiState.activeDeck != null) {
+        val deck = uiState.activeDeck!!.deck
+        EditDeckMetadataDialog(
+            initialSubject = deck.subject,
+            initialTitle = deck.title,
+            existingSubjects = uiState.subjects.map { it.name },
+            onDismiss = { showEditDeckDialog = false },
+            onSave = { newSubject, newTitle ->
+                showEditDeckDialog = false
+                viewModel.updateActiveDeckMetadata(newSubject, newTitle)
+            }
+        )
     }
 
     if (showDeleteConfirm && uiState.activeDeck != null) {
@@ -520,7 +563,116 @@ fun LernsteinHomeScreen(
 }
 
 @Composable
-private fun DeckProgressHeader(deckWithBricks: DeckWithBricks) {
+private fun SubjectSelectorRow(
+    subjects: List<SubjectSummary>,
+    selectedSubject: String?,
+    onSelectSubject: (String?) -> Unit
+) {
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(vertical = 2.dp),
+        modifier = Modifier.testTag("subject_selector_row")
+    ) {
+        item {
+            FilterChip(
+                selected = selectedSubject == null,
+                onClick = { onSelectSubject(null) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Folder,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                label = { Text(stringResource(R.string.subject_all)) },
+                modifier = Modifier.testTag("subject_chip_all")
+            )
+        }
+        items(subjects, key = { it.name }) { subject ->
+            FilterChip(
+                selected = selectedSubject.equals(subject.name, ignoreCase = true),
+                onClick = { onSelectSubject(subject.name) },
+                label = {
+                    Text(
+                        text = "${subject.name} (${subject.topicCount})",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                modifier = Modifier.testTag("subject_chip_${subject.name}")
+            )
+        }
+    }
+}
+
+@Composable
+private fun EditDeckMetadataDialog(
+    initialSubject: String,
+    initialTitle: String,
+    existingSubjects: List<String>,
+    onDismiss: () -> Unit,
+    onSave: (subject: String, title: String) -> Unit
+) {
+    var subjectText by rememberSaveable { mutableStateOf(initialSubject) }
+    var titleText by rememberSaveable { mutableStateOf(initialTitle) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.edit_deck_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (existingSubjects.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(existingSubjects) { subj ->
+                            FilterChip(
+                                selected = subjectText.equals(subj, ignoreCase = true),
+                                onClick = { subjectText = subj },
+                                label = { Text(subj) }
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = subjectText,
+                    onValueChange = { subjectText = it },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.edit_deck_subject_label)) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_deck_subject_input")
+                )
+                OutlinedTextField(
+                    value = titleText,
+                    onValueChange = { titleText = it },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.edit_deck_topic_label)) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_deck_title_input")
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(subjectText, titleText) },
+                modifier = Modifier.testTag("save_deck_metadata_button")
+            ) {
+                Text(stringResource(R.string.action_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        }
+    )
+}
+
+@Composable
+private fun DeckProgressHeader(
+    deckWithBricks: DeckWithBricks,
+    onEditMetadata: () -> Unit
+) {
     val brickColors = LocalBrickColors.current
     val total = deckWithBricks.bricks.size.coerceAtLeast(1)
     val mastered = deckWithBricks.bricks.count { it.status == BrickStatus.MASTERED }
@@ -564,11 +716,19 @@ private fun DeckProgressHeader(deckWithBricks: DeckWithBricks) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = deckWithBricks.deck.subject.uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                        onClick = onEditMetadata
+                    ) {
+                        Text(
+                            text = deckWithBricks.deck.subject.uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = deckWithBricks.deck.title,
                         style = MaterialTheme.typography.titleLarge,

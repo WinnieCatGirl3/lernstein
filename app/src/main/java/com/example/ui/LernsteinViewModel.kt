@@ -11,6 +11,7 @@ import com.example.data.BrickLayoutMode
 import com.example.data.BrickStatus
 import com.example.data.DeckWithBricks
 import com.example.data.LearningBrickEntity
+import com.example.data.StagedUploadItem
 import com.example.data.StudyDatabase
 import com.example.data.StudyRepository
 import com.example.data.UserPreferencesRepository
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 private const val TAG = "LernsteinViewModel"
@@ -32,10 +34,23 @@ sealed interface StudyAidUiState {
     data class Error(val message: String) : StudyAidUiState
 }
 
+data class SubjectSummary(
+    val name: String,
+    val topicCount: Int,
+    val masteredBricks: Int,
+    val totalBricks: Int
+)
+
 data class LernsteinUiState(
-    val decks: List<DeckWithBricks> = emptyList(),
+    val allDecks: List<DeckWithBricks> = emptyList(),
+    val subjects: List<SubjectSummary> = emptyList(),
+    val selectedSubject: String? = null,
+    val visibleDecks: List<DeckWithBricks> = emptyList(),
     val activeDeck: DeckWithBricks? = null,
     val layoutMode: BrickLayoutMode = BrickLayoutMode.WALL,
+    val stagedUploads: List<StagedUploadItem> = emptyList(),
+    val stagedSubjectOverride: String? = null,
+    val isUploadSheetOpen: Boolean = false,
     val isAnalyzingSheet: Boolean = false,
     val analysisError: String? = null,
     val selectedBrickId: Long? = null,
@@ -60,12 +75,21 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
     private val _analysisError = MutableStateFlow<String?>(null)
     private val _selectedBrickId = MutableStateFlow<Long?>(null)
     private val _studyAidState = MutableStateFlow<StudyAidUiState>(StudyAidUiState.Idle)
+    private val _stagedUploads = MutableStateFlow<List<StagedUploadItem>>(emptyList())
+    private val _stagedSubjectOverride = MutableStateFlow<String?>(null)
+    private val _isUploadSheetOpen = MutableStateFlow(false)
 
     private data class TransientState(
         val isAnalyzing: Boolean,
         val analysisError: String?,
         val selectedBrickId: Long?,
         val studyAidState: StudyAidUiState
+    )
+
+    private data class StagingState(
+        val items: List<StagedUploadItem>,
+        val subjectOverride: String?,
+        val isOpen: Boolean
     )
 
     private val transientFlow = combine(
@@ -77,17 +101,68 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
         TransientState(isAnalyzing, error, brickId, aidState)
     }
 
+    private val stagingFlow = combine(
+        _stagedUploads,
+        _stagedSubjectOverride,
+        _isUploadSheetOpen
+    ) { items, subjectOverride, isOpen ->
+        StagingState(items, subjectOverride, isOpen)
+    }
+
     val uiState: StateFlow<LernsteinUiState> = combine(
         repository.decksWithBricks,
         preferences.selectedDeckId,
+        preferences.selectedSubject,
         preferences.layoutMode,
-        transientFlow
-    ) { decks, preferredDeckId, layoutMode, transient ->
-        val activeDeck = decks.firstOrNull { it.deck.id == preferredDeckId } ?: decks.firstOrNull()
+        transientFlow,
+        stagingFlow
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val decks = values[0] as List<DeckWithBricks>
+        val preferredDeckId = values[1] as Long?
+        val preferredSubject = values[2] as String?
+        val layoutMode = values[3] as BrickLayoutMode
+        val transient = values[4] as TransientState
+        val staging = values[5] as StagingState
+
+        val subjects = decks
+            .groupBy { it.deck.subject.trim().ifBlank { "Allgemein" } }
+            .entries
+            .sortedBy { it.key.lowercase() }
+            .map { (subjectName, subjectDecks) ->
+                val allBricks = subjectDecks.flatMap { it.bricks }
+                SubjectSummary(
+                    name = subjectName,
+                    topicCount = subjectDecks.size,
+                    masteredBricks = allBricks.count { it.status == BrickStatus.MASTERED },
+                    totalBricks = allBricks.size
+                )
+            }
+
+        val validSelectedSubject = preferredSubject?.takeIf { sel ->
+            subjects.any { it.name.equals(sel, ignoreCase = true) }
+        }
+
+        val visibleDecks = if (validSelectedSubject == null) {
+            decks
+        } else {
+            decks.filter { it.deck.subject.equals(validSelectedSubject, ignoreCase = true) }
+        }
+
+        val activeDeck = visibleDecks.firstOrNull { it.deck.id == preferredDeckId }
+            ?: visibleDecks.firstOrNull()
+            ?: decks.firstOrNull()
+
         LernsteinUiState(
-            decks = decks,
+            allDecks = decks,
+            subjects = subjects,
+            selectedSubject = validSelectedSubject,
+            visibleDecks = visibleDecks,
             activeDeck = activeDeck,
             layoutMode = layoutMode,
+            stagedUploads = staging.items,
+            stagedSubjectOverride = staging.subjectOverride,
+            isUploadSheetOpen = staging.isOpen,
             isAnalyzingSheet = transient.isAnalyzing,
             analysisError = transient.analysisError,
             selectedBrickId = transient.selectedBrickId,
@@ -99,14 +174,58 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
         initialValue = LernsteinUiState()
     )
 
-    fun analyzeUploadedUri(uri: Uri) {
-        if (_isAnalyzingSheet.value) return
+    fun openUploadSheet() {
+        _isUploadSheetOpen.value = true
+    }
+
+    fun closeUploadSheet() {
+        _isUploadSheetOpen.value = false
+    }
+
+    fun addStagedUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        _stagedUploads.update { current ->
+            val existingSet = current.map { it.uri }.toSet()
+            val additions = uris.filterNot { it in existingSet }.mapIndexed { idx, uri ->
+                repository.describeUri(uri, current.size + idx + 1)
+            }
+            current + additions
+        }
+        _isUploadSheetOpen.value = true
+    }
+
+    fun removeStagedUri(uri: Uri) {
+        _stagedUploads.update { current -> current.filterNot { it.uri == uri } }
+    }
+
+    fun clearStagedUploads() {
+        _stagedUploads.value = emptyList()
+    }
+
+    fun setStagedSubjectOverride(subject: String?) {
+        _stagedSubjectOverride.value = subject?.trim()?.takeIf { it.isNotBlank() }
+    }
+
+    fun analyzeStagedUploads() {
+        val items = _stagedUploads.value
+        if (items.isEmpty() || _isAnalyzingSheet.value) return
+        val existingSubjects = uiState.value.subjects.map { it.name }
+        val subjectOverride = _stagedSubjectOverride.value
+        _isUploadSheetOpen.value = false
+
         viewModelScope.launch {
             _isAnalyzingSheet.value = true
             _analysisError.value = null
             try {
-                val newDeckId = repository.analyzeAndSaveUri(uri)
-                preferences.setSelectedDeckId(newDeckId)
+                val saved = repository.analyzeAndSaveUris(
+                    uris = items.map { it.uri },
+                    existingSubjects = existingSubjects,
+                    subjectOverride = subjectOverride
+                )
+                preferences.setSelectedSubject(saved.subject)
+                preferences.setSelectedDeckId(saved.deckId)
+                _stagedUploads.value = emptyList()
+                _stagedSubjectOverride.value = null
                 _selectedBrickId.value = null
                 _studyAidState.value = StudyAidUiState.Idle
             } catch (e: TimeoutCancellationException) {
@@ -128,11 +247,38 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
         _analysisError.value = null
     }
 
+    fun selectSubject(subject: String?) {
+        viewModelScope.launch {
+            preferences.setSelectedSubject(subject)
+            val matchingDeck = if (subject == null) {
+                uiState.value.allDecks.firstOrNull()
+            } else {
+                uiState.value.allDecks.firstOrNull {
+                    it.deck.subject.equals(subject, ignoreCase = true)
+                }
+            }
+            preferences.setSelectedDeckId(matchingDeck?.deck?.id)
+            _selectedBrickId.value = null
+            _studyAidState.value = StudyAidUiState.Idle
+        }
+    }
+
     fun selectDeck(deckId: Long) {
         viewModelScope.launch {
             preferences.setSelectedDeckId(deckId)
             _selectedBrickId.value = null
             _studyAidState.value = StudyAidUiState.Idle
+        }
+    }
+
+    fun updateActiveDeckMetadata(subject: String, title: String) {
+        val deckId = uiState.value.activeDeck?.deck?.id ?: return
+        viewModelScope.launch {
+            val cleanSubject = subject.trim().ifBlank { "Allgemein" }
+            repository.updateDeckMetadata(deckId = deckId, subject = cleanSubject, title = title)
+            if (uiState.value.selectedSubject != null) {
+                preferences.setSelectedSubject(cleanSubject)
+            }
         }
     }
 

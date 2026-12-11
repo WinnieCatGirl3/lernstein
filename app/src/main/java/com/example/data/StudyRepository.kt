@@ -15,10 +15,21 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import kotlin.math.max
-import kotlin.math.roundToInt
 
 private const val MAX_INLINE_BYTES = 18 * 1024 * 1024 // Stay safely under Gemini's 20 MB inline limit
-private const val MAX_IMAGE_DIMENSION = 1600
+private const val MAX_IMAGE_DIMENSION_SINGLE = 1600
+private const val MAX_IMAGE_DIMENSION_MULTI = 1280
+
+data class StagedUploadItem(
+    val uri: Uri,
+    val label: String,
+    val isPdf: Boolean
+)
+
+data class SavedDeckInfo(
+    val deckId: Long,
+    val subject: String
+)
 
 class StudyRepository(
     private val context: Context,
@@ -33,20 +44,58 @@ class StudyRepository(
         }
     }
 
-    suspend fun analyzeAndSaveUri(uri: Uri): Long {
-        val input = withContext(Dispatchers.IO) {
-            loadMultimodalInput(uri)
+    fun describeUri(uri: Uri, fallbackIndex: Int): StagedUploadItem {
+        val resolver = context.contentResolver
+        val displayName = queryDisplayName(uri)
+        val rawMime = resolver.getType(uri).orEmpty()
+        val isPdf = rawMime.equals("application/pdf", ignoreCase = true) ||
+            displayName?.endsWith(".pdf", ignoreCase = true) == true
+        val label = when {
+            !displayName.isNullOrBlank() -> displayName
+            isPdf -> "Dokument $fallbackIndex.pdf"
+            else -> "Seite $fallbackIndex"
         }
-        val parsedDeck = aiService.analyzeStudyMaterial(input)
-        return studyDao.insertDeckWithBricks(
+        return StagedUploadItem(uri = uri, label = label, isPdf = isPdf)
+    }
+
+    suspend fun analyzeAndSaveUris(
+        uris: List<Uri>,
+        existingSubjects: List<String>,
+        subjectOverride: String?
+    ): SavedDeckInfo {
+        val maxDimension = if (uris.size > 3) MAX_IMAGE_DIMENSION_MULTI else MAX_IMAGE_DIMENSION_SINGLE
+        val inputs = withContext(Dispatchers.IO) {
+            var runningBytes = 0
+            uris.map { uri ->
+                val (input, approxBytes) = loadMultimodalInput(uri, maxDimension)
+                runningBytes += approxBytes
+                if (runningBytes > MAX_INLINE_BYTES) {
+                    throw IllegalArgumentException(
+                        "Die Dateien sind zusammen größer als 18 MB. Bitte wähle weniger oder kleinere Dateien."
+                    )
+                }
+                input
+            }
+        }
+
+        val parsedDeck = aiService.analyzeStudyMaterials(
+            inputs = inputs,
+            existingSubjects = existingSubjects,
+            subjectOverride = subjectOverride
+        )
+        val matchedSubject = existingSubjects.firstOrNull {
+            it.equals(parsedDeck.subject, ignoreCase = true)
+        } ?: parsedDeck.subject
+
+        val deckId = studyDao.insertDeckWithBricks(
             deck = StudyDeckEntity(
                 title = parsedDeck.deckTitle,
-                subject = parsedDeck.subject
+                subject = matchedSubject
             ),
-            bricksFactory = { deckId ->
+            bricksFactory = { createdDeckId ->
                 parsedDeck.bricks.map { brick ->
                     LearningBrickEntity(
-                        deckId = deckId,
+                        deckId = createdDeckId,
                         title = brick.title,
                         learningGoal = brick.learningGoal,
                         difficulty = brick.difficulty,
@@ -56,6 +105,13 @@ class StudyRepository(
                 }
             }
         )
+        return SavedDeckInfo(deckId = deckId, subject = matchedSubject)
+    }
+
+    suspend fun updateDeckMetadata(deckId: Long, subject: String, title: String) {
+        val cleanSubject = subject.trim().ifBlank { "Allgemein" }
+        val cleanTitle = title.trim().ifBlank { "Lernzettel" }
+        studyDao.updateDeckMetadata(deckId = deckId, subject = cleanSubject, title = cleanTitle)
     }
 
     suspend fun updateBrickStatus(brickId: Long, status: BrickStatus) {
@@ -87,7 +143,7 @@ class StudyRepository(
         return aid
     }
 
-    private fun loadMultimodalInput(uri: Uri): MultimodalInput {
+    private fun loadMultimodalInput(uri: Uri, maxDimension: Int): Pair<MultimodalInput, Int> {
         val resolver = context.contentResolver
         val rawMime = resolver.getType(uri)
         val mimeType = when {
@@ -97,9 +153,13 @@ class StudyRepository(
         }
 
         if (mimeType.startsWith("image/")) {
-            val bitmap = decodeScaledBitmap(uri)
+            val bitmap = decodeScaledBitmap(uri, maxDimension)
                 ?: throw IllegalStateException("Das Bild konnte nicht geladen werden.")
-            return MultimodalInput.ImageBitmap(bitmap)
+            val compressedSize = ByteArrayOutputStream().use { baos ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 85, baos)
+                baos.size()
+            }
+            return MultimodalInput.ImageBitmap(bitmap) to compressedSize
         }
 
         val bytes = resolver.openInputStream(uri)?.use { stream ->
@@ -111,7 +171,9 @@ class StudyRepository(
                 if (read <= 0) break
                 total += read
                 if (total > MAX_INLINE_BYTES) {
-                    throw IllegalArgumentException("Die Datei ist größer als 18 MB. Bitte wähle eine kleinere Datei.")
+                    throw IllegalArgumentException(
+                        "Die Datei ist größer als 18 MB. Bitte wähle eine kleinere Datei."
+                    )
                 }
                 buffer.write(chunk, 0, read)
             }
@@ -121,10 +183,10 @@ class StudyRepository(
         if (bytes.isEmpty()) {
             throw IllegalStateException("Die ausgewählte Datei ist leer.")
         }
-        return MultimodalInput.DocumentBytes(bytes = bytes, mimeType = mimeType)
+        return MultimodalInput.DocumentBytes(bytes = bytes, mimeType = mimeType) to bytes.size
     }
 
-    private fun decodeScaledBitmap(uri: Uri): Bitmap? {
+    private fun decodeScaledBitmap(uri: Uri, maxDimension: Int): Bitmap? {
         val resolver = context.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
@@ -132,7 +194,7 @@ class StudyRepository(
 
         val largest = max(bounds.outWidth, bounds.outHeight)
         var sampleSize = 1
-        while (largest / sampleSize > MAX_IMAGE_DIMENSION * 2) {
+        while (largest / sampleSize > maxDimension * 2) {
             sampleSize *= 2
         }
 
@@ -142,9 +204,9 @@ class StudyRepository(
         } ?: return null
 
         val maxSide = max(decoded.width, decoded.height)
-        if (maxSide <= MAX_IMAGE_DIMENSION) return decoded
+        if (maxSide <= maxDimension) return decoded
 
-        val scale = MAX_IMAGE_DIMENSION.toFloat() / maxSide.toFloat()
+        val scale = maxDimension.toFloat() / maxSide.toFloat()
         val matrix = Matrix().apply { postScale(scale, scale) }
         val scaled = Bitmap.createBitmap(
             decoded,
