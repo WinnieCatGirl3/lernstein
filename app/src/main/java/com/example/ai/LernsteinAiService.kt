@@ -20,6 +20,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 
 private const val TAG = "LernsteinAiService"
@@ -122,14 +123,14 @@ class LernsteinAiService {
     companion object {
         const val SHEET_ANALYSIS_PROMPT = """
 Analysiere den hochgeladenen Lernzettel, das Arbeitsblatt oder das Dokument sorgfältig.
-Zerlege den gesamten Lernstoff in logische, aufeinander aufbauende Lern-Bausteine (4 bis 12 Bausteine), die ein Schüler oder Student Schritt für Schritt abhaken kann.
+Zerlege den gesamten Lernstoff in logische, aufeinander aufbauende Lern-Bausteine (4 bis 10 Bausteine), die ein Schüler oder Student Schritt für Schritt abhaken kann.
 
 Regeln für die Extraktion:
 1. deckTitle: Ein kurzer, klarer Titel für das Gesamtthema (max. 5 Wörter, auf Deutsch).
 2. subject: Das passende Schulfach oder Themengebiet (z. B. "Biologie", "Mathematik", "Geschichte", "Informatik").
 3. bricks: Eine geordnete Liste von Lern-Bausteinen vom Fundament bis zur Vertiefung:
    - title: Kurzer Baustein-Name (2 bis 5 Wörter).
-   - learningGoal: Konkretes Lernziel, das zwingend mit "Ich kann " beginnt und verständlich beschreibt, was beherrscht werden muss.
+   - learningGoal: Ein prägnanter Satz, der mit "Ich kann " beginnt und beschreibt, was beherrscht werden muss.
    - difficulty: 1 = Grundlagen / Fundament, 2 = Aufbauwissen / Anwendung, 3 = Vertiefung / Transfer.
    - orderIndex: Fortlaufende Nummerierung ab 1 in didaktisch sinnvoller Reihenfolge.
 
@@ -179,6 +180,7 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
     private fun deckConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = deckSchema
+        temperature = 0.2f
         maxOutputTokens = 8192
         thinkingConfig = thinkingConfig {
             thinkingLevel = level
@@ -188,6 +190,7 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
     private fun studyAidConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = studyAidSchema
+        temperature = 0.4f
         maxOutputTokens = 4096
         thinkingConfig = thinkingConfig {
             thinkingLevel = level
@@ -222,8 +225,8 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
         )
     }
 
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) {
+    private fun isTransientOrMalformedOutputFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException || e is JSONException) {
             return true
         }
         if (e is ServerException) {
@@ -250,10 +253,10 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) {
+            if (!isTransientOrMalformedOutputFailure(e)) {
                 throw e
             }
-            Log.w(TAG, "Primary model hit transient error; falling back", e)
+            Log.w(TAG, "Primary model failed (${e::class.simpleName}); falling back to $FALLBACK_MODEL", e)
         }
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
     }
@@ -267,22 +270,23 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
             text(SHEET_ANALYSIS_PROMPT.trimIndent())
         }
 
-        val jsonString = runWithFallback(
+        return runWithFallback(
             primary = primaryDeckModel,
             fallback = fallbackDeckModel
         ) { model ->
             val buffer = StringBuilder()
             model.generateContentStream(prompt).collect { chunk ->
-                buffer.append(chunk.text.orEmpty())
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    buffer.append(delta)
+                }
             }
-            buffer.toString()
+            val jsonString = buffer.toString()
+            if (jsonString.isBlank()) {
+                throw IllegalStateException("Die KI hat eine leere Antwort zurückgegeben.")
+            }
+            parseDeckJson(jsonString)
         }
-
-        if (jsonString.isBlank()) {
-            throw IllegalStateException("Die KI hat eine leere Antwort zurückgegeben.")
-        }
-
-        return parseDeckJson(jsonString)
     }
 
     suspend fun generateStudyAid(
@@ -304,22 +308,23 @@ Liefere im definierten JSON-Schema:
 3. quizQuestions: Genau 3 kurze, eindeutige Multiple-Choice-Quizfragen (jeweils 3 bis 4 Antwortoptionen, korrekter 0-basierter Index und kurzes Feedback).
 """.trimIndent()
 
-        val jsonString = runWithFallback(
+        return runWithFallback(
             primary = primaryAidModel,
             fallback = fallbackAidModel
         ) { model ->
             val buffer = StringBuilder()
             model.generateContentStream(promptText).collect { chunk ->
-                buffer.append(chunk.text.orEmpty())
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    buffer.append(delta)
+                }
             }
-            buffer.toString()
+            val jsonString = buffer.toString()
+            if (jsonString.isBlank()) {
+                throw IllegalStateException("Die KI hat keine Lernhilfe zurückgegeben.")
+            }
+            BrickStudyAid.fromJsonString(jsonString)
         }
-
-        if (jsonString.isBlank()) {
-            throw IllegalStateException("Die KI hat keine Lernhilfe zurückgegeben.")
-        }
-
-        return BrickStudyAid.fromJsonString(jsonString)
     }
 
     private fun parseDeckJson(jsonStr: String): ParsedStudyDeck {
