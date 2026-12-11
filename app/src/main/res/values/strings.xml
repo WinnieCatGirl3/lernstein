@@ -34,6 +34,10 @@
     <string name="analyzing_title">Lernzettel wird analysiert…</string>
     <string name="analyzing_subtitle">Gemini liest alle Seiten, ordnet Fach &amp; Thema zu und formt deine Lern-Bausteine.</string>
     <string name="subject_all">Alle Fächer</string>
+    <string name="subjects_overview_title">Deine Fächer &amp; Themen</string>
+    <string name="subjects_overview_subtitle">Tippe auf ein Thema, um die Baustein-Ansicht zu öffnen.</string>
+    <string name="subjects_topic_count_one">1 Thema</string>
+    <string name="subjects_topic_count_many">%1$d Themen</string>
     <string name="edit_deck_title">Fach &amp; Thema bearbeiten</string>
     <string name="edit_deck_subject_label">Fach</string>
     <string name="edit_deck_topic_label">Thema</string>

@@ -561,18 +561,21 @@ private fun QuizQuestionCard(
                     else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
                 }
 
-                Box(
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = bgColor,
+                    border = BorderStroke(1.dp, borderColor),
                     modifier = Modifier
                         .fillMaxWidth()
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(bgColor)
                         .clickable(enabled = !isAnswered) { onSelectOption(optIdx) }
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
                         .testTag("quiz_${index}_option_$optIdx")
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -583,6 +586,7 @@ private fun QuizQuestionCard(
                             modifier = Modifier.weight(1f)
                         )
                         if (isAnswered && isCorrectOption) {
+                            Spacer(modifier = Modifier.width(8.dp))
                             Icon(
                                 imageVector = Icons.Rounded.CheckCircle,
                                 contentDescription = stringResource(R.string.quiz_correct),
@@ -591,19 +595,6 @@ private fun QuizQuestionCard(
                             )
                         }
                     }
-                    // Thin subtle border overlay
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.Transparent)
-                    )
-                    Surface(
-                        color = Color.Transparent,
-                        border = BorderStroke(1.dp, borderColor),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.matchParentSize()
-                    ) {}
                 }
             }
 

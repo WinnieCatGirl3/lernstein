@@ -32,12 +32,14 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AddAPhoto
 import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.Close
@@ -180,6 +182,8 @@ fun LernsteinHomeScreen(
 
     if (uiState.selectedBrick != null) {
         BackHandler { viewModel.closeBrick() }
+    } else if (uiState.isShowingAllSubjectsOverview) {
+        BackHandler { viewModel.closeSubjectsOverview() }
     }
 
     Scaffold(
@@ -206,7 +210,7 @@ fun LernsteinHomeScreen(
                     }
                 },
                 actions = {
-                    if (uiState.activeDeck != null) {
+                    if (uiState.activeDeck != null && !uiState.isShowingAllSubjectsOverview) {
                         IconButton(
                             onClick = { showEditDeckDialog = true },
                             modifier = Modifier.testTag("edit_deck_button")
@@ -331,65 +335,79 @@ fun LernsteinHomeScreen(
                                 if (uiState.subjects.isNotEmpty()) {
                                     SubjectSelectorRow(
                                         subjects = uiState.subjects,
-                                        selectedSubject = uiState.selectedSubject,
+                                        selectedSubject = if (uiState.isShowingAllSubjectsOverview) null else uiState.selectedSubject,
+                                        isOverviewActive = uiState.isShowingAllSubjectsOverview,
                                         onSelectSubject = viewModel::selectSubject
                                     )
                                 }
 
-                                // Level 2: Topics (Themen) inside selected subject
-                                if (uiState.visibleDecks.size > 1) {
-                                    LazyRow(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        contentPadding = PaddingValues(vertical = 2.dp),
-                                        modifier = Modifier.testTag("deck_selector_row")
-                                    ) {
-                                        items(uiState.visibleDecks, key = { it.deck.id }) { item ->
-                                            val doneCount = item.bricks.count { it.status == BrickStatus.MASTERED }
-                                            FilterChip(
-                                                selected = item.deck.id == activeDeck.deck.id,
-                                                onClick = { viewModel.selectDeck(item.deck.id) },
-                                                label = {
-                                                    Text(
-                                                        text = "${item.deck.title} ($doneCount/${item.bricks.size})",
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                },
-                                                modifier = Modifier.testTag("deck_chip_${item.deck.id}")
-                                            )
+                                if (uiState.isShowingAllSubjectsOverview) {
+                                    SubjectsOverviewContent(
+                                        subjects = uiState.subjects,
+                                        allDecks = uiState.allDecks,
+                                        onOpenDeck = { deck ->
+                                            viewModel.selectDeck(deck.deck.id, deck.deck.subject)
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(bottom = 84.dp)
+                                    )
+                                } else {
+                                    // Level 2: Topics (Themen) inside selected subject
+                                    if (uiState.visibleDecks.size > 1) {
+                                        LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            contentPadding = PaddingValues(vertical = 2.dp),
+                                            modifier = Modifier.testTag("deck_selector_row")
+                                        ) {
+                                            items(uiState.visibleDecks, key = { it.deck.id }) { item ->
+                                                val doneCount = item.bricks.count { it.status == BrickStatus.MASTERED }
+                                                FilterChip(
+                                                    selected = item.deck.id == activeDeck.deck.id,
+                                                    onClick = { viewModel.selectDeck(item.deck.id) },
+                                                    label = {
+                                                        Text(
+                                                            text = "${item.deck.title} ($doneCount/${item.bricks.size})",
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    },
+                                                    modifier = Modifier.testTag("deck_chip_${item.deck.id}")
+                                                )
+                                            }
                                         }
                                     }
+
+                                    // Mastery Progress Header
+                                    DeckProgressHeader(
+                                        deckWithBricks = activeDeck,
+                                        onEditMetadata = { showEditDeckDialog = true }
+                                    )
+
+                                    // Layout Mode Switcher: Mauer / Turm / Pfad
+                                    LayoutModeSwitcher(
+                                        selectedMode = uiState.layoutMode,
+                                        onModeSelected = viewModel::setLayoutMode
+                                    )
+
+                                    // Interactive Brick Wall / Tower / Path
+                                    BrickStructureView(
+                                        bricks = activeDeck.bricks,
+                                        layoutMode = uiState.layoutMode,
+                                        selectedBrickId = uiState.selectedBrickId,
+                                        onBrickClick = { brick -> viewModel.openBrick(brick) },
+                                        onStatusCycle = { brick -> viewModel.cycleBrickStatus(brick) },
+                                        onHelpClick = { brick ->
+                                            viewModel.openBrick(brick)
+                                            if (brick.cachedHelpJson.isNullOrBlank()) {
+                                                viewModel.generateStudyAid(brick)
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(bottom = 84.dp)
+                                    )
                                 }
-
-                                // Mastery Progress Header
-                                DeckProgressHeader(
-                                    deckWithBricks = activeDeck,
-                                    onEditMetadata = { showEditDeckDialog = true }
-                                )
-
-                                // Layout Mode Switcher: Mauer / Turm / Pfad
-                                LayoutModeSwitcher(
-                                    selectedMode = uiState.layoutMode,
-                                    onModeSelected = viewModel::setLayoutMode
-                                )
-
-                                // Interactive Brick Wall / Tower / Path
-                                BrickStructureView(
-                                    bricks = activeDeck.bricks,
-                                    layoutMode = uiState.layoutMode,
-                                    selectedBrickId = uiState.selectedBrickId,
-                                    onBrickClick = { brick -> viewModel.openBrick(brick) },
-                                    onStatusCycle = { brick -> viewModel.cycleBrickStatus(brick) },
-                                    onHelpClick = { brick ->
-                                        viewModel.openBrick(brick)
-                                        if (brick.cachedHelpJson.isNullOrBlank()) {
-                                            viewModel.generateStudyAid(brick)
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(bottom = 84.dp)
-                                )
                             }
 
                             // Supporting Pane on Tablet/Foldable Expanded Screens
@@ -566,6 +584,7 @@ fun LernsteinHomeScreen(
 private fun SubjectSelectorRow(
     subjects: List<SubjectSummary>,
     selectedSubject: String?,
+    isOverviewActive: Boolean,
     onSelectSubject: (String?) -> Unit
 ) {
     LazyRow(
@@ -575,7 +594,7 @@ private fun SubjectSelectorRow(
     ) {
         item {
             FilterChip(
-                selected = selectedSubject == null,
+                selected = isOverviewActive,
                 onClick = { onSelectSubject(null) },
                 leadingIcon = {
                     Icon(
@@ -590,7 +609,7 @@ private fun SubjectSelectorRow(
         }
         items(subjects, key = { it.name }) { subject ->
             FilterChip(
-                selected = selectedSubject.equals(subject.name, ignoreCase = true),
+                selected = !isOverviewActive && selectedSubject.equals(subject.name, ignoreCase = true),
                 onClick = { onSelectSubject(subject.name) },
                 label = {
                     Text(
@@ -601,6 +620,169 @@ private fun SubjectSelectorRow(
                 },
                 modifier = Modifier.testTag("subject_chip_${subject.name}")
             )
+        }
+    }
+}
+
+@Composable
+private fun SubjectsOverviewContent(
+    subjects: List<SubjectSummary>,
+    allDecks: List<DeckWithBricks>,
+    onOpenDeck: (DeckWithBricks) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val brickColors = LocalBrickColors.current
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("subjects_overview_list"),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(vertical = 4.dp)
+    ) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.subjects_overview_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = stringResource(R.string.subjects_overview_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        items(subjects, key = { it.name }) { subject ->
+            val subjectDecks = allDecks.filter {
+                it.deck.subject.trim().ifBlank { "Allgemein" }
+                    .equals(subject.name, ignoreCase = true)
+            }
+            val subjectProgress = if (subject.totalBricks > 0) {
+                subject.masteredBricks.toFloat() / subject.totalBricks.toFloat()
+            } else {
+                0f
+            }
+
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("subject_folder_card_${subject.name}")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Folder,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier
+                                        .padding(8.dp)
+                                        .size(20.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = subject.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (subject.topicCount == 1) {
+                                        stringResource(R.string.subjects_topic_count_one)
+                                    } else {
+                                        stringResource(R.string.subjects_topic_count_many, subject.topicCount)
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "${subject.masteredBricks}/${subject.totalBricks}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = brickColors.masteredAccent
+                        )
+                    }
+
+                    LinearProgressIndicator(
+                        progress = { subjectProgress },
+                        color = brickColors.masteredAccent,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(50))
+                    )
+
+                    subjectDecks.forEach { deckItem ->
+                        val mastered = deckItem.bricks.count { it.status == BrickStatus.MASTERED }
+                        val total = deckItem.bricks.size
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            onClick = { onOpenDeck(deckItem) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("overview_topic_${deckItem.deck.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = deckItem.deck.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            R.string.progress_bricks_count,
+                                            mastered,
+                                            total
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

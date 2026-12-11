@@ -47,6 +47,7 @@ data class LernsteinUiState(
     val selectedSubject: String? = null,
     val visibleDecks: List<DeckWithBricks> = emptyList(),
     val activeDeck: DeckWithBricks? = null,
+    val isShowingAllSubjectsOverview: Boolean = false,
     val layoutMode: BrickLayoutMode = BrickLayoutMode.WALL,
     val stagedUploads: List<StagedUploadItem> = emptyList(),
     val stagedSubjectOverride: String? = null,
@@ -78,12 +79,14 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
     private val _stagedUploads = MutableStateFlow<List<StagedUploadItem>>(emptyList())
     private val _stagedSubjectOverride = MutableStateFlow<String?>(null)
     private val _isUploadSheetOpen = MutableStateFlow(false)
+    private val _isShowingSubjectsOverview = MutableStateFlow(false)
 
     private data class TransientState(
         val isAnalyzing: Boolean,
         val analysisError: String?,
         val selectedBrickId: Long?,
-        val studyAidState: StudyAidUiState
+        val studyAidState: StudyAidUiState,
+        val isShowingSubjectsOverview: Boolean
     )
 
     private data class StagingState(
@@ -96,9 +99,10 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
         _isAnalyzingSheet,
         _analysisError,
         _selectedBrickId,
-        _studyAidState
-    ) { isAnalyzing, error, brickId, aidState ->
-        TransientState(isAnalyzing, error, brickId, aidState)
+        _studyAidState,
+        _isShowingSubjectsOverview
+    ) { isAnalyzing, error, brickId, aidState, showOverview ->
+        TransientState(isAnalyzing, error, brickId, aidState, showOverview)
     }
 
     private val stagingFlow = combine(
@@ -159,6 +163,7 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
             selectedSubject = validSelectedSubject,
             visibleDecks = visibleDecks,
             activeDeck = activeDeck,
+            isShowingAllSubjectsOverview = transient.isShowingSubjectsOverview && decks.isNotEmpty(),
             layoutMode = layoutMode,
             stagedUploads = staging.items,
             stagedSubjectOverride = staging.subjectOverride,
@@ -224,6 +229,7 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
                 )
                 preferences.setSelectedSubject(saved.subject)
                 preferences.setSelectedDeckId(saved.deckId)
+                _isShowingSubjectsOverview.value = false
                 _stagedUploads.value = emptyList()
                 _stagedSubjectOverride.value = null
                 _selectedBrickId.value = null
@@ -249,13 +255,17 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectSubject(subject: String?) {
         viewModelScope.launch {
+            if (subject == null) {
+                preferences.setSelectedSubject(null)
+                _isShowingSubjectsOverview.value = true
+                _selectedBrickId.value = null
+                _studyAidState.value = StudyAidUiState.Idle
+                return@launch
+            }
+            _isShowingSubjectsOverview.value = false
             preferences.setSelectedSubject(subject)
-            val matchingDeck = if (subject == null) {
-                uiState.value.allDecks.firstOrNull()
-            } else {
-                uiState.value.allDecks.firstOrNull {
-                    it.deck.subject.equals(subject, ignoreCase = true)
-                }
+            val matchingDeck = uiState.value.allDecks.firstOrNull {
+                it.deck.subject.equals(subject, ignoreCase = true)
             }
             preferences.setSelectedDeckId(matchingDeck?.deck?.id)
             _selectedBrickId.value = null
@@ -263,12 +273,20 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun selectDeck(deckId: Long) {
+    fun selectDeck(deckId: Long, subject: String? = null) {
         viewModelScope.launch {
+            _isShowingSubjectsOverview.value = false
+            if (!subject.isNullOrBlank()) {
+                preferences.setSelectedSubject(subject)
+            }
             preferences.setSelectedDeckId(deckId)
             _selectedBrickId.value = null
             _studyAidState.value = StudyAidUiState.Idle
         }
+    }
+
+    fun closeSubjectsOverview() {
+        _isShowingSubjectsOverview.value = false
     }
 
     fun updateActiveDeckMetadata(subject: String, title: String) {
