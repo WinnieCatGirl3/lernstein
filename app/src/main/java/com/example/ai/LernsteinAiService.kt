@@ -68,35 +68,66 @@ data class QuizQuestion(
     val feedback: String
 )
 
-data class BrickStudyAid(
+data class BrickHelpContent(
     val explanation: String,
-    val mnemonic: String,
-    val quizQuestions: List<QuizQuestion>
+    val mnemonic: String
 ) {
-    fun toJsonString(): String {
-        val root = JSONObject()
-        root.put("explanation", explanation)
-        root.put("mnemonic", mnemonic)
-        val quizArray = JSONArray()
-        quizQuestions.forEach { q ->
-            val qObj = JSONObject()
-            qObj.put("question", q.question)
-            qObj.put("options", JSONArray(q.options))
-            qObj.put("correctIndex", q.correctIndex)
-            qObj.put("feedback", q.feedback)
-            quizArray.put(qObj)
-        }
-        root.put("quizQuestions", quizArray)
-        return root.toString()
-    }
+    fun toJsonString(): String = JSONObject().apply {
+        put("explanation", explanation)
+        put("mnemonic", mnemonic)
+    }.toString()
 
     companion object {
-        fun fromJsonString(jsonStr: String): BrickStudyAid {
+        fun fromJsonString(jsonStr: String): BrickHelpContent {
             val json = JSONObject(jsonStr)
-            val explanation = json.getString("explanation")
-            val mnemonic = json.getString("mnemonic")
-            val quizArr = json.getJSONArray("quizQuestions")
-            val questions = (0 until quizArr.length()).map { idx ->
+            return BrickHelpContent(
+                explanation = json.getString("explanation"),
+                mnemonic = json.getString("mnemonic")
+            )
+        }
+    }
+}
+
+data class BrickQuizSet(
+    val questions: List<QuizQuestion>
+) {
+    fun toJsonString(): String = JSONObject().apply {
+        val quizArray = JSONArray()
+        questions.forEach { q ->
+            quizArray.put(
+                JSONObject().apply {
+                    put("question", q.question)
+                    put("options", JSONArray(q.options))
+                    put("correctIndex", q.correctIndex)
+                    put("feedback", q.feedback)
+                }
+            )
+        }
+        put("quizQuestions", quizArray)
+    }.toString()
+
+    companion object {
+        fun fromJsonString(jsonStr: String): BrickQuizSet {
+            val json = JSONObject(jsonStr)
+            val quizArr = json.optJSONArray("quizQuestions") ?: JSONArray()
+            val questions = parseQuizArray(quizArr)
+            if (questions.isEmpty()) {
+                throw IllegalStateException("Keine Quizfragen gefunden.")
+            }
+            return BrickQuizSet(questions = questions)
+        }
+
+        fun fromLegacyHelpJsonOrNull(jsonStr: String): BrickQuizSet? {
+            return runCatching {
+                val json = JSONObject(jsonStr)
+                val quizArr = json.optJSONArray("quizQuestions") ?: return@runCatching null
+                val questions = parseQuizArray(quizArr)
+                if (questions.isEmpty()) null else BrickQuizSet(questions)
+            }.getOrNull()
+        }
+
+        fun parseQuizArray(quizArr: JSONArray): List<QuizQuestion> =
+            (0 until quizArr.length()).map { idx ->
                 val obj = quizArr.getJSONObject(idx)
                 val optsArr = obj.getJSONArray("options")
                 val options = (0 until optsArr.length()).map { oIdx -> optsArr.getString(oIdx) }
@@ -109,14 +140,17 @@ data class BrickStudyAid(
                     feedback = obj.getString("feedback")
                 )
             }
-            return BrickStudyAid(
-                explanation = explanation,
-                mnemonic = mnemonic,
-                quizQuestions = questions
-            )
-        }
     }
 }
+
+data class BrickQuizInput(
+    val brickId: Long,
+    val orderIndex: Int,
+    val title: String,
+    val learningGoal: String,
+    val brickType: BrickType,
+    val taskContext: String?
+)
 
 sealed interface MultimodalInput {
     data class ImageBitmap(val bitmap: Bitmap) : MultimodalInput
@@ -235,23 +269,47 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
         )
     )
 
-    private val studyAidSchema = Schema.obj(
+    private val helpSchema = Schema.obj(
         properties = mapOf(
-            "explanation" to Schema.string(description = "Klare, alltagsnahe Kurzerklärung oder Lösungsweg in 3-5 Sätzen"),
-            "mnemonic" to Schema.string(description = "Einprägsame Eselsbrücke, Merkregel oder typische Stolperfalle"),
+            "explanation" to Schema.string(description = "Klare, alltagsnahe Kurzerklärung oder Schritt-für-Schritt-Hilfe in 3-5 Sätzen"),
+            "mnemonic" to Schema.string(description = "Einprägsame Eselsbrücke, Merkregel oder typische Stolperfalle")
+        )
+    )
+
+    private val quizQuestionSchema = Schema.obj(
+        properties = mapOf(
+            "question" to Schema.string(description = "Präzise Verständnisfrage zum Baustein"),
+            "options" to Schema.array(
+                items = Schema.string(),
+                description = "3 bis 4 kurze Antwortmöglichkeiten"
+            ),
+            "correctIndex" to Schema.integer(description = "0-basierter Index der richtigen Antwort"),
+            "feedback" to Schema.string(description = "Kurze Erklärung, warum die Antwort richtig ist")
+        )
+    )
+
+    private val quizSchema = Schema.obj(
+        properties = mapOf(
             "quizQuestions" to Schema.array(
+                items = quizQuestionSchema,
+                description = "Genau 3 kurze Multiple-Choice-Fragen zum Testen"
+            )
+        )
+    )
+
+    private val batchQuizSchema = Schema.obj(
+        properties = mapOf(
+            "items" to Schema.array(
                 items = Schema.obj(
                     properties = mapOf(
-                        "question" to Schema.string(description = "Präzise Verständnisfrage zum Thema"),
-                        "options" to Schema.array(
-                            items = Schema.string(),
-                            description = "3 bis 4 Antwortmöglichkeiten"
-                        ),
-                        "correctIndex" to Schema.integer(description = "0-basierter Index der richtigen Antwort"),
-                        "feedback" to Schema.string(description = "Kurze Erklärung, warum die Antwort richtig ist")
+                        "orderIndex" to Schema.integer(description = "orderIndex des zugehörigen Bausteins"),
+                        "quizQuestions" to Schema.array(
+                            items = quizQuestionSchema,
+                            description = "Genau 2 kurze Multiple-Choice-Fragen für diesen Baustein"
+                        )
                     )
                 ),
-                description = "Genau 3 schnelle Quizfragen zum Testen"
+                description = "Quizfragen je Baustein"
             )
         )
     )
@@ -266,10 +324,30 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
         }
     }
 
-    private fun studyAidConfig(level: ThinkingLevel) = generationConfig {
+    private fun helpConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
-        responseSchema = studyAidSchema
+        responseSchema = helpSchema
         temperature = 0.3f
+        maxOutputTokens = 4096
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private fun quizConfig(level: ThinkingLevel, maxTokens: Int = 4096) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = quizSchema
+        temperature = 0.25f
+        maxOutputTokens = maxTokens
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private fun batchQuizConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = batchQuizSchema
+        temperature = 0.25f
         maxOutputTokens = 6144
         thinkingConfig = thinkingConfig {
             thinkingLevel = level
@@ -290,17 +368,45 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
         )
     }
 
-    private val primaryAidModel: GenerativeModel by lazy {
+    private val primaryHelpModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = PRIMARY_MODEL,
-            generationConfig = studyAidConfig(ThinkingLevel.LOW)
+            modelName = FALLBACK_MODEL,
+            generationConfig = helpConfig(ThinkingLevel.MINIMAL)
         )
     }
 
-    private val fallbackAidModel: GenerativeModel by lazy {
+    private val fallbackHelpModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = helpConfig(ThinkingLevel.LOW)
+        )
+    }
+
+    private val primaryQuizModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = FALLBACK_MODEL,
-            generationConfig = studyAidConfig(ThinkingLevel.MINIMAL)
+            generationConfig = quizConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
+    private val fallbackQuizModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = quizConfig(ThinkingLevel.LOW)
+        )
+    }
+
+    private val primaryBatchQuizModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = batchQuizConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
+    private val fallbackBatchQuizModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = batchQuizConfig(ThinkingLevel.LOW)
         )
     }
 
@@ -308,13 +414,16 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
         if (e is RequestTimeoutException || e is QuotaExceededException || e is JSONException || e is UnknownException) {
             return true
         }
+        val combined = listOfNotNull(e.message, e.cause?.message).joinToString(" ").lowercase()
+        if ("app check" in combined || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(combined)) {
+            return false
+        }
+        if ("eof" in combined || "unexpected" in combined) {
+            return true
+        }
         if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
-            }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(combined) ||
+                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in combined }
         }
         return false
     }
@@ -422,34 +531,28 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
         primary = primaryDeckModel,
         fallback = fallbackDeckModel
     ) { model ->
-        val buffer = StringBuilder()
-        model.generateContentStream(prompt).collect { chunk ->
-            val delta = chunk.text
-            if (!delta.isNullOrEmpty()) {
-                buffer.append(delta)
-            }
-        }
-        val jsonString = buffer.toString()
+        val response = model.generateContent(prompt)
+        val jsonString = response.text.orEmpty()
         if (jsonString.isBlank()) {
             throw IllegalStateException("Die KI hat eine leere Antwort zurückgegeben.")
         }
         parseDeckJson(jsonString, subjectOverride, fallbackMaterialKind)
     }
 
-    suspend fun generateStudyAid(
+    suspend fun generateBrickHelp(
         deckTitle: String,
         subject: String,
         brickTitle: String,
         learningGoal: String,
         brickType: BrickType,
         taskContext: String?
-    ): BrickStudyAid {
+    ): BrickHelpContent {
         val worksheetBlock = if (brickType == BrickType.WORKSHEET) {
             val contextDetail = taskContext?.takeIf { it.isNotBlank() } ?: learningGoal
             """
 Hinweis: Dies ist ein Übungs-Baustein von einem Arbeitsblatt!
 Aufgabenstellung / Kontext: $contextDetail
-Erkläre in "explanation" einen klaren Schritt-für-Schritt-Lösungsweg bzw. Ansatz für diese Aufgabe (ohne nur das Endergebnis hinzuschreiben), nenne in "mnemonic" die wichtigste Regel oder typische Fehlerquelle/Stolperfalle und stelle 3 passende Kontrollfragen.
+Erkläre in "explanation" einen klaren Schritt-für-Schritt-Lösungsweg bzw. Ansatz für diese Aufgabe (ohne nur das Endergebnis hinzuschreiben) und nenne in "mnemonic" die wichtigste Regel oder typische Fehlerquelle/Stolperfalle.
 """.trimIndent()
         } else {
             ""
@@ -459,7 +562,7 @@ Erkläre in "explanation" einen klaren Schritt-für-Schritt-Lösungsweg bzw. Ans
             text(
                 """
 Du bist ein geduldiger, motivierender Lern-Coach.
-Erstelle für folgenden Lern-Baustein aus dem Thema "$deckTitle" (Fach: $subject) eine maßgeschneiderte Lernhilfe auf Deutsch:
+Erstelle für folgenden Lern-Baustein aus dem Thema "$deckTitle" (Fach: $subject) eine kurze, hilfreiche Erklärung auf Deutsch:
 
 Baustein: $brickTitle
 Lernziel: $learningGoal
@@ -468,27 +571,110 @@ $worksheetBlock
 Liefere im definierten JSON-Schema:
 1. explanation: Eine leicht verständliche, präzise Erklärung bzw. Schritt-für-Schritt-Hilfe (3 bis 5 Sätze) mit einem anschaulichen Beispiel.
 2. mnemonic: Eine kreative Eselsbrücke, Merkregel oder typische Stolperfalle.
-3. quizQuestions: Genau 3 kurze, eindeutige Multiple-Choice-Quizfragen (jeweils 3 bis 4 Antwortoptionen, korrekter 0-basierter Index und kurzes Feedback).
 """.trimIndent()
             )
         }
 
         return runWithFallback(
-            primary = primaryAidModel,
-            fallback = fallbackAidModel
+            primary = primaryHelpModel,
+            fallback = fallbackHelpModel
         ) { model ->
-            val buffer = StringBuilder()
-            model.generateContentStream(promptContent).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
-                }
-            }
-            val jsonString = buffer.toString()
+            val response = model.generateContent(promptContent)
+            val jsonString = response.text.orEmpty()
             if (jsonString.isBlank()) {
                 throw IllegalStateException("Die KI hat keine Lernhilfe zurückgegeben.")
             }
-            BrickStudyAid.fromJsonString(jsonString)
+            BrickHelpContent.fromJsonString(jsonString)
+        }
+    }
+
+    suspend fun generateBrickQuiz(
+        deckTitle: String,
+        subject: String,
+        brickTitle: String,
+        learningGoal: String,
+        brickType: BrickType,
+        taskContext: String?
+    ): BrickQuizSet {
+        val contextLine = if (brickType == BrickType.WORKSHEET && !taskContext.isNullOrBlank()) {
+            "Arbeitsblatt-Aufgabe: $taskContext\n"
+        } else {
+            ""
+        }
+
+        val promptContent: Content = content {
+            text(
+                """
+Erstelle genau 3 kurze, eindeutige Multiple-Choice-Quizfragen auf Deutsch für den Lern-Baustein "$brickTitle" (Thema: "$deckTitle", Fach: $subject).
+Lernziel: $learningGoal
+${contextLine}Jeweils 3 bis 4 knappe Antwortmöglichkeiten, korrekter 0-basierter Index und kurzes Feedback (1 Satz).
+""".trimIndent()
+            )
+        }
+
+        return runWithFallback(
+            primary = primaryQuizModel,
+            fallback = fallbackQuizModel
+        ) { model ->
+            val response = model.generateContent(promptContent)
+            val jsonString = response.text.orEmpty()
+            if (jsonString.isBlank()) {
+                throw IllegalStateException("Die KI hat keine Quizfragen zurückgegeben.")
+            }
+            BrickQuizSet.fromJsonString(jsonString)
+        }
+    }
+
+    suspend fun generateBatchDeckQuizzes(
+        deckTitle: String,
+        subject: String,
+        bricks: List<BrickQuizInput>
+    ): Map<Long, BrickQuizSet> {
+        if (bricks.isEmpty()) return emptyMap()
+        val bricksSummary = bricks.joinToString("\n") { b ->
+            val extra = if (b.brickType == BrickType.WORKSHEET && !b.taskContext.isNullOrBlank()) {
+                " | Arbeitsblatt-Aufgabe: ${b.taskContext}"
+            } else {
+                ""
+            }
+            "- orderIndex=${b.orderIndex}: ${b.title} (${b.learningGoal}$extra)"
+        }
+
+        val promptContent: Content = content {
+            text(
+                """
+Erstelle für diese Lern-Bausteine aus dem Thema "$deckTitle" (Fach: $subject) jeweils genau 2 kurze, knackige Multiple-Choice-Quizfragen auf Deutsch:
+$bricksSummary
+
+Liefere im definierten JSON-Schema für jeden Baustein den passenden orderIndex und quizQuestions (3-4 kurze Optionen, correctIndex, kurzes Feedback).
+""".trimIndent()
+            )
+        }
+
+        return runWithFallback(
+            primary = primaryBatchQuizModel,
+            fallback = fallbackBatchQuizModel
+        ) { model ->
+            val response = model.generateContent(promptContent)
+            val jsonString = response.text.orEmpty()
+            if (jsonString.isBlank()) {
+                throw IllegalStateException("Die KI hat keine Batch-Quizfragen zurückgegeben.")
+            }
+            val root = JSONObject(jsonString)
+            val itemsArr = root.optJSONArray("items") ?: JSONArray()
+            val byOrder = bricks.associateBy { it.orderIndex }
+            val result = mutableMapOf<Long, BrickQuizSet>()
+            for (i in 0 until itemsArr.length()) {
+                val itemObj = itemsArr.getJSONObject(i)
+                val orderIdx = itemObj.optInt("orderIndex", -1)
+                val targetBrick = byOrder[orderIdx] ?: continue
+                val quizArr = itemObj.optJSONArray("quizQuestions") ?: continue
+                val questions = BrickQuizSet.parseQuizArray(quizArr)
+                if (questions.isNotEmpty()) {
+                    result[targetBrick.brickId] = BrickQuizSet(questions)
+                }
+            }
+            result
         }
     }
 

@@ -54,20 +54,24 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.ai.BrickStudyAid
+import com.example.ai.BrickHelpContent
+import com.example.ai.BrickQuizSet
 import com.example.ai.QuizQuestion
 import com.example.data.BrickStatus
 import com.example.data.BrickType
 import com.example.data.LearningBrickEntity
-import com.example.ui.StudyAidUiState
+import com.example.ui.HelpUiState
+import com.example.ui.QuizUiState
 import com.example.ui.theme.LocalBrickColors
 
 @Composable
 fun BrickDetailContent(
     brick: LearningBrickEntity,
-    studyAidState: StudyAidUiState,
+    helpState: HelpUiState,
+    quizState: QuizUiState,
     onStatusSelected: (BrickStatus) -> Unit,
     onRequestHelp: (forceRefresh: Boolean) -> Unit,
+    onRetryQuiz: () -> Unit,
     onClose: () -> Unit,
     showCloseButton: Boolean,
     modifier: Modifier = Modifier
@@ -251,9 +255,9 @@ fun BrickDetailContent(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
 
-        // "Hilf mir dabei" Action & AI Study Aid Content
-        when (studyAidState) {
-            StudyAidUiState.Idle -> {
+        // 1. "Hilf mir dabei" — dedicated explanation & mnemonic help (no quiz mixed in)
+        when (helpState) {
+            HelpUiState.Idle -> {
                 Card(
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(
@@ -289,7 +293,7 @@ fun BrickDetailContent(
                 }
             }
 
-            StudyAidUiState.Loading -> {
+            HelpUiState.Loading -> {
                 Card(
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(
@@ -317,7 +321,7 @@ fun BrickDetailContent(
                 }
             }
 
-            is StudyAidUiState.Error -> {
+            is HelpUiState.Error -> {
                 Card(
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(
@@ -330,7 +334,7 @@ fun BrickDetailContent(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = studyAidState.message,
+                            text = helpState.message,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onErrorContainer
                         )
@@ -350,13 +354,88 @@ fun BrickDetailContent(
                 }
             }
 
-            is StudyAidUiState.Ready -> {
-                StudyAidSection(
-                    brickId = brick.id,
-                    aid = studyAidState.aid,
-                    isMastered = brick.status == BrickStatus.MASTERED,
-                    onMarkMastered = { onStatusSelected(BrickStatus.MASTERED) },
+            is HelpUiState.Ready -> {
+                BrickHelpSection(
+                    help = helpState.help,
                     onRegenerate = { onRequestHelp(true) }
+                )
+            }
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
+        // 2. Interactive Quiz — automatically loaded / pre-generated for every brick
+        when (quizState) {
+            QuizUiState.Idle,
+            QuizUiState.Loading -> {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("quiz_loading_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(24.dp),
+                            strokeWidth = 3.dp
+                        )
+                        Text(
+                            text = stringResource(R.string.quiz_loading),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+
+            is QuizUiState.Error -> {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = quizState.message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        OutlinedButton(
+                            onClick = onRetryQuiz,
+                            modifier = Modifier.testTag("retry_quiz_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.quiz_retry))
+                        }
+                    }
+                }
+            }
+
+            is QuizUiState.Ready -> {
+                BrickQuizSection(
+                    brickId = brick.id,
+                    quiz = quizState.quiz,
+                    isMastered = brick.status == BrickStatus.MASTERED,
+                    onMarkMastered = { onStatusSelected(BrickStatus.MASTERED) }
                 )
             }
         }
@@ -409,17 +488,13 @@ private fun StatusChoiceChip(
 }
 
 @Composable
-private fun StudyAidSection(
-    brickId: Long,
-    aid: BrickStudyAid,
-    isMastered: Boolean,
-    onMarkMastered: () -> Unit,
+private fun BrickHelpSection(
+    help: BrickHelpContent,
     onRegenerate: () -> Unit
 ) {
     val brickColors = LocalBrickColors.current
-    val selectedAnswers = remember(brickId, aid) { mutableStateMapOf<Int, Int>() }
 
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // 1. Explanation Card
         Card(
             shape = RoundedCornerShape(18.dp),
@@ -448,7 +523,7 @@ private fun StudyAidSection(
                     )
                 }
                 Text(
-                    text = aid.explanation,
+                    text = help.explanation,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -483,14 +558,42 @@ private fun StudyAidSection(
                     )
                 }
                 Text(
-                    text = aid.mnemonic,
+                    text = help.mnemonic,
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                     color = brickColors.inProgressText
                 )
             }
         }
 
-        // 3. Interactive 3-Question Quiz
+        FilledTonalButton(
+            onClick = onRegenerate,
+            modifier = Modifier
+                .fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .testTag("regenerate_study_aid_button")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Refresh,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(stringResource(R.string.action_regenerate_help))
+        }
+    }
+}
+
+@Composable
+private fun BrickQuizSection(
+    brickId: Long,
+    quiz: BrickQuizSet,
+    isMastered: Boolean,
+    onMarkMastered: () -> Unit
+) {
+    val brickColors = LocalBrickColors.current
+    val selectedAnswers = remember(brickId, quiz) { mutableStateMapOf<Int, Int>() }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -513,19 +616,19 @@ private fun StudyAidSection(
                 )
             }
 
-            if (selectedAnswers.size == aid.quizQuestions.size && aid.quizQuestions.isNotEmpty()) {
-                val correctCount = aid.quizQuestions.indices.count { qIdx ->
-                    selectedAnswers[qIdx] == aid.quizQuestions[qIdx].correctIndex
+            if (selectedAnswers.size == quiz.questions.size && quiz.questions.isNotEmpty()) {
+                val correctCount = quiz.questions.indices.count { qIdx ->
+                    selectedAnswers[qIdx] == quiz.questions[qIdx].correctIndex
                 }
                 Text(
-                    text = stringResource(R.string.quiz_score_summary, correctCount, aid.quizQuestions.size),
+                    text = stringResource(R.string.quiz_score_summary, correctCount, quiz.questions.size),
                     style = MaterialTheme.typography.labelLarge,
                     color = brickColors.masteredAccent
                 )
             }
         }
 
-        aid.quizQuestions.forEachIndexed { qIdx, question ->
+        quiz.questions.forEachIndexed { qIdx, question ->
             QuizQuestionCard(
                 index = qIdx,
                 question = question,
@@ -539,7 +642,7 @@ private fun StudyAidSection(
         }
 
         // Quick mastery reward button once quiz is attempted
-        if (selectedAnswers.size == aid.quizQuestions.size && !isMastered) {
+        if (selectedAnswers.size == quiz.questions.size && quiz.questions.isNotEmpty() && !isMastered) {
             Button(
                 onClick = onMarkMastered,
                 colors = ButtonDefaults.buttonColors(
@@ -559,22 +662,6 @@ private fun StudyAidSection(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(stringResource(R.string.action_mark_mastered_now))
             }
-        }
-
-        FilledTonalButton(
-            onClick = onRegenerate,
-            modifier = Modifier
-                .fillMaxWidth()
-                .minimumInteractiveComponentSize()
-                .testTag("regenerate_study_aid_button")
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Refresh,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(stringResource(R.string.action_regenerate_help))
         }
     }
 }

@@ -5,7 +5,8 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.ai.BrickStudyAid
+import com.example.ai.BrickHelpContent
+import com.example.ai.BrickQuizSet
 import com.example.ai.LernsteinAiService
 import com.example.data.BrickLayoutMode
 import com.example.data.BrickStatus
@@ -30,11 +31,18 @@ import kotlinx.coroutines.launch
 
 private const val TAG = "LernsteinViewModel"
 
-sealed interface StudyAidUiState {
-    data object Idle : StudyAidUiState
-    data object Loading : StudyAidUiState
-    data class Ready(val aid: BrickStudyAid) : StudyAidUiState
-    data class Error(val message: String) : StudyAidUiState
+sealed interface HelpUiState {
+    data object Idle : HelpUiState
+    data object Loading : HelpUiState
+    data class Ready(val help: BrickHelpContent) : HelpUiState
+    data class Error(val message: String) : HelpUiState
+}
+
+sealed interface QuizUiState {
+    data object Idle : QuizUiState
+    data object Loading : QuizUiState
+    data class Ready(val quiz: BrickQuizSet) : QuizUiState
+    data class Error(val message: String) : QuizUiState
 }
 
 data class SubjectSummary(
@@ -60,7 +68,8 @@ data class LernsteinUiState(
     val isAnalyzingSheet: Boolean = false,
     val analysisError: String? = null,
     val selectedBrickId: Long? = null,
-    val studyAidState: StudyAidUiState = StudyAidUiState.Idle
+    val helpState: HelpUiState = HelpUiState.Idle,
+    val quizState: QuizUiState = QuizUiState.Idle
 ) {
     val selectedBrick: LearningBrickEntity?
         get() = activeDeck?.bricks?.firstOrNull { it.id == selectedBrickId }
@@ -80,7 +89,8 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
     private val _isAnalyzingSheet = MutableStateFlow(false)
     private val _analysisError = MutableStateFlow<String?>(null)
     private val _selectedBrickId = MutableStateFlow<Long?>(null)
-    private val _studyAidState = MutableStateFlow<StudyAidUiState>(StudyAidUiState.Idle)
+    private val _helpState = MutableStateFlow<HelpUiState>(HelpUiState.Idle)
+    private val _quizState = MutableStateFlow<QuizUiState>(QuizUiState.Idle)
     private val _stagedUploads = MutableStateFlow<List<StagedUploadItem>>(emptyList())
     private val _stagedSubjectOverride = MutableStateFlow<String?>(null)
     private val _stagedMaterialKind = MutableStateFlow(UploadMaterialKind.THEORY_SHEET)
@@ -94,7 +104,8 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
         val isAnalyzing: Boolean,
         val analysisError: String?,
         val selectedBrickId: Long?,
-        val studyAidState: StudyAidUiState,
+        val helpState: HelpUiState,
+        val quizState: QuizUiState,
         val isShowingSubjectsOverview: Boolean
     )
 
@@ -110,10 +121,18 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
         _isAnalyzingSheet,
         _analysisError,
         _selectedBrickId,
-        _studyAidState,
+        _helpState,
+        _quizState,
         _isShowingSubjectsOverview
-    ) { isAnalyzing, error, brickId, aidState, showOverview ->
-        TransientState(isAnalyzing, error, brickId, aidState, showOverview)
+    ) { values ->
+        TransientState(
+            isAnalyzing = values[0] as Boolean,
+            analysisError = values[1] as String?,
+            selectedBrickId = values[2] as Long?,
+            helpState = values[3] as HelpUiState,
+            quizState = values[4] as QuizUiState,
+            isShowingSubjectsOverview = values[5] as Boolean
+        )
     }
 
     private val stagingFlow = combine(
@@ -186,7 +205,8 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
             isAnalyzingSheet = transient.isAnalyzing,
             analysisError = transient.analysisError,
             selectedBrickId = transient.selectedBrickId,
-            studyAidState = transient.studyAidState
+            helpState = transient.helpState,
+            quizState = transient.quizState
         )
     }.stateIn(
         scope = viewModelScope,
@@ -256,6 +276,9 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
             _isAnalyzingSheet.value = true
             _analysisError.value = null
             try {
+                val savedDeckId: Long
+                val savedSubject: String
+                val savedTitle: String
                 if (targetDeck != null) {
                     repository.appendMaterialsToExistingDeck(
                         deckId = targetDeck.deck.id,
@@ -265,8 +288,9 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
                         uris = items.map { it.uri },
                         materialKind = materialKind
                     )
-                    preferences.setSelectedSubject(targetDeck.deck.subject)
-                    preferences.setSelectedDeckId(targetDeck.deck.id)
+                    savedDeckId = targetDeck.deck.id
+                    savedSubject = targetDeck.deck.subject
+                    savedTitle = targetDeck.deck.title
                 } else {
                     val saved = repository.analyzeAndSaveUris(
                         uris = items.map { it.uri },
@@ -274,16 +298,31 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
                         subjectOverride = subjectOverride,
                         materialKind = materialKind
                     )
-                    preferences.setSelectedSubject(saved.subject)
-                    preferences.setSelectedDeckId(saved.deckId)
+                    savedDeckId = saved.deckId
+                    savedSubject = saved.subject
+                    savedTitle = uiState.value.allDecks.firstOrNull { it.deck.id == savedDeckId }?.deck?.title
+                        ?: savedSubject
                 }
+                preferences.setSelectedSubject(savedSubject)
+                preferences.setSelectedDeckId(savedDeckId)
                 _isShowingSubjectsOverview.value = false
                 _stagedUploads.value = emptyList()
                 _stagedSubjectOverride.value = null
                 _stagedTargetDeckId.value = null
                 _stagedMaterialKind.value = UploadMaterialKind.THEORY_SHEET
                 _selectedBrickId.value = null
-                _studyAidState.value = StudyAidUiState.Idle
+                _helpState.value = HelpUiState.Idle
+                _quizState.value = QuizUiState.Idle
+
+                // Pre-generate quiz questions in the background so they are ready when bricks are opened
+                viewModelScope.launch {
+                    val deckInfo = uiState.value.allDecks.firstOrNull { it.deck.id == savedDeckId }?.deck
+                    repository.prefetchMissingQuizzesForDeck(
+                        deckId = savedDeckId,
+                        deckTitle = deckInfo?.title ?: savedTitle,
+                        subject = deckInfo?.subject ?: savedSubject
+                    )
+                }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Sheet analysis timed out", e)
                 _analysisError.value = "Die Analyse hat zu lange gedauert. Bitte versuche es erneut."
@@ -309,7 +348,8 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
                 preferences.setSelectedSubject(null)
                 _isShowingSubjectsOverview.value = true
                 _selectedBrickId.value = null
-                _studyAidState.value = StudyAidUiState.Idle
+                _helpState.value = HelpUiState.Idle
+                _quizState.value = QuizUiState.Idle
                 return@launch
             }
             _isShowingSubjectsOverview.value = false
@@ -319,7 +359,8 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
             }
             preferences.setSelectedDeckId(matchingDeck?.deck?.id)
             _selectedBrickId.value = null
-            _studyAidState.value = StudyAidUiState.Idle
+            _helpState.value = HelpUiState.Idle
+            _quizState.value = QuizUiState.Idle
         }
     }
 
@@ -331,7 +372,8 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
             }
             preferences.setSelectedDeckId(deckId)
             _selectedBrickId.value = null
-            _studyAidState.value = StudyAidUiState.Idle
+            _helpState.value = HelpUiState.Idle
+            _quizState.value = QuizUiState.Idle
         }
     }
 
@@ -356,7 +398,8 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
             repository.deleteDeck(deckId)
             preferences.setSelectedDeckId(null)
             _selectedBrickId.value = null
-            _studyAidState.value = StudyAidUiState.Idle
+            _helpState.value = HelpUiState.Idle
+            _quizState.value = QuizUiState.Idle
         }
     }
 
@@ -368,19 +411,32 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun openBrick(brick: LearningBrickEntity) {
         _selectedBrickId.value = brick.id
-        val cached = brick.cachedHelpJson?.let { raw ->
-            runCatching { BrickStudyAid.fromJsonString(raw) }.getOrNull()
+        val cachedHelp = brick.cachedHelpJson?.let { raw ->
+            runCatching { BrickHelpContent.fromJsonString(raw) }.getOrNull()
         }
-        _studyAidState.value = if (cached != null) {
-            StudyAidUiState.Ready(cached)
+        _helpState.value = if (cachedHelp != null) {
+            HelpUiState.Ready(cachedHelp)
         } else {
-            StudyAidUiState.Idle
+            HelpUiState.Idle
+        }
+
+        val cachedQuiz = brick.cachedQuizJson?.let { raw ->
+            runCatching { BrickQuizSet.fromJsonString(raw) }.getOrNull()
+        } ?: brick.cachedHelpJson?.let { raw ->
+            BrickQuizSet.fromLegacyHelpJsonOrNull(raw)
+        }
+
+        if (cachedQuiz != null) {
+            _quizState.value = QuizUiState.Ready(cachedQuiz)
+        } else {
+            loadBrickQuiz(brick)
         }
     }
 
     fun closeBrick() {
         _selectedBrickId.value = null
-        _studyAidState.value = StudyAidUiState.Idle
+        _helpState.value = HelpUiState.Idle
+        _quizState.value = QuizUiState.Idle
     }
 
     fun cycleBrickStatus(brick: LearningBrickEntity) {
@@ -393,29 +449,68 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun generateStudyAid(brick: LearningBrickEntity, forceRefresh: Boolean = false) {
+    fun generateBrickHelp(brick: LearningBrickEntity, forceRefresh: Boolean = false) {
         val deck = uiState.value.activeDeck?.deck ?: return
         viewModelScope.launch {
-            _studyAidState.value = StudyAidUiState.Loading
+            _helpState.value = HelpUiState.Loading
             try {
-                val aid = repository.getOrGenerateStudyAid(
+                val help = repository.getOrGenerateBrickHelp(
                     deck = deck,
                     brick = brick,
                     forceRefresh = forceRefresh
                 )
-                _studyAidState.value = StudyAidUiState.Ready(aid)
+                if (_selectedBrickId.value == brick.id) {
+                    _helpState.value = HelpUiState.Ready(help)
+                }
             } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Study aid generation timed out", e)
-                _studyAidState.value = StudyAidUiState.Error(
-                    "Zeitüberschreitung bei der KI-Erklärung. Bitte erneut versuchen."
-                )
+                Log.e(TAG, "Brick help generation timed out", e)
+                if (_selectedBrickId.value == brick.id) {
+                    _helpState.value = HelpUiState.Error(
+                        "Zeitüberschreitung bei der KI-Erklärung. Bitte erneut versuchen."
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Study aid generation failed", e)
-                _studyAidState.value = StudyAidUiState.Error(
-                    e.localizedMessage ?: "Die Lernhilfe konnte nicht erstellt werden."
+                Log.e(TAG, "Brick help generation failed", e)
+                if (_selectedBrickId.value == brick.id) {
+                    _helpState.value = HelpUiState.Error(
+                        e.localizedMessage ?: "Die Lernhilfe konnte nicht erstellt werden."
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadBrickQuiz(brick: LearningBrickEntity, forceRefresh: Boolean = false) {
+        val deck = uiState.value.activeDeck?.deck ?: return
+        viewModelScope.launch {
+            _quizState.value = QuizUiState.Loading
+            try {
+                val quiz = repository.getOrGenerateBrickQuiz(
+                    deck = deck,
+                    brick = brick,
+                    forceRefresh = forceRefresh
                 )
+                if (_selectedBrickId.value == brick.id) {
+                    _quizState.value = QuizUiState.Ready(quiz)
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Brick quiz generation timed out", e)
+                if (_selectedBrickId.value == brick.id) {
+                    _quizState.value = QuizUiState.Error(
+                        "Zeitüberschreitung beim Laden der Quizfragen. Bitte erneut versuchen."
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Brick quiz generation failed", e)
+                if (_selectedBrickId.value == brick.id) {
+                    _quizState.value = QuizUiState.Error(
+                        e.localizedMessage ?: "Die Quizfragen konnten nicht geladen werden."
+                    )
+                }
             }
         }
     }

@@ -32,9 +32,15 @@ private val MIGRATION_1_2 = object : Migration(1, 2) {
     }
 }
 
+private val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE learning_bricks ADD COLUMN cachedQuizJson TEXT")
+    }
+}
+
 @Database(
     entities = [StudyDeckEntity::class, LearningBrickEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 @TypeConverters(StudyTypeConverters::class)
@@ -52,7 +58,7 @@ abstract class StudyDatabase : RoomDatabase() {
                     StudyDatabase::class.java,
                     "lernstein_db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

@@ -63,9 +63,11 @@
     <string name="progress_complete_banner">Stark! Alle Bausteine dieses Lernzettels sitzen fest.</string>
     <string name="help_section_explanation">Kurze Erklärung</string>
     <string name="help_section_mnemonic">Eselsbrücke</string>
-    <string name="help_section_quiz">3 schnelle Quizfragen</string>
-    <string name="help_loading">Lernhilfe &amp; Quiz werden erstellt…</string>
-    <string name="help_prompt_hint">Tippe auf „Hilf mir dabei“, um eine Erklärung, eine Eselsbrücke und 3 Testfragen für genau diesen Baustein zu generieren.</string>
+    <string name="help_section_quiz">Wissens-Check (Quiz)</string>
+    <string name="help_loading">Erklärung &amp; Eselsbrücke werden erstellt…</string>
+    <string name="help_prompt_hint">Unsicher bei diesem Baustein? Tippe auf „Hilf mir dabei“ für eine kurze Erklärung und eine Eselsbrücke.</string>
+    <string name="quiz_loading">Quizfragen werden geladen…</string>
+    <string name="quiz_retry">Quiz neu laden</string>
     <string name="quiz_correct">Richtig gelöst!</string>
     <string name="quiz_wrong">Fast – schau dir den Hinweis an:</string>
     <string name="quiz_score_summary">%1$d von %2$d richtig</string>

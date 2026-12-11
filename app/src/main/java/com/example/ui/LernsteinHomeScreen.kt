@@ -483,7 +483,7 @@ fun LernsteinHomeScreen(
                                         onHelpClick = { brick ->
                                             viewModel.openBrick(brick)
                                             if (brick.cachedHelpJson.isNullOrBlank()) {
-                                                viewModel.generateStudyAid(brick)
+                                                viewModel.generateBrickHelp(brick)
                                             }
                                         },
                                         modifier = Modifier
@@ -509,12 +509,16 @@ fun LernsteinHomeScreen(
                                 ) {
                                     BrickDetailContent(
                                         brick = uiState.selectedBrick!!,
-                                        studyAidState = uiState.studyAidState,
+                                        helpState = uiState.helpState,
+                                        quizState = uiState.quizState,
                                         onStatusSelected = { status ->
                                             viewModel.setBrickStatus(uiState.selectedBrick!!.id, status)
                                         },
                                         onRequestHelp = { force ->
-                                            viewModel.generateStudyAid(uiState.selectedBrick!!, force)
+                                            viewModel.generateBrickHelp(uiState.selectedBrick!!, force)
+                                        },
+                                        onRetryQuiz = {
+                                            viewModel.loadBrickQuiz(uiState.selectedBrick!!, forceRefresh = true)
                                         },
                                         onClose = { viewModel.closeBrick() },
                                         showCloseButton = true
@@ -583,12 +587,16 @@ fun LernsteinHomeScreen(
                 ) {
                     BrickDetailContent(
                         brick = brick,
-                        studyAidState = uiState.studyAidState,
+                        helpState = uiState.helpState,
+                        quizState = uiState.quizState,
                         onStatusSelected = { status ->
                             viewModel.setBrickStatus(brick.id, status)
                         },
                         onRequestHelp = { force ->
-                            viewModel.generateStudyAid(brick, force)
+                            viewModel.generateBrickHelp(brick, force)
+                        },
+                        onRetryQuiz = {
+                            viewModel.loadBrickQuiz(brick, forceRefresh = true)
                         },
                         onClose = { viewModel.closeBrick() },
                         showCloseButton = true

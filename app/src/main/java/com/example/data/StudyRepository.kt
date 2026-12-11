@@ -6,7 +6,9 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
 import android.provider.OpenableColumns
-import com.example.ai.BrickStudyAid
+import com.example.ai.BrickHelpContent
+import com.example.ai.BrickQuizInput
+import com.example.ai.BrickQuizSet
 import com.example.ai.LernsteinAiService
 import com.example.ai.MultimodalInput
 import kotlinx.coroutines.Dispatchers
@@ -167,18 +169,18 @@ class StudyRepository(
         studyDao.deleteDeckById(deckId)
     }
 
-    suspend fun getOrGenerateStudyAid(
+    suspend fun getOrGenerateBrickHelp(
         deck: StudyDeckEntity,
         brick: LearningBrickEntity,
         forceRefresh: Boolean = false
-    ): BrickStudyAid {
+    ): BrickHelpContent {
         if (!forceRefresh && !brick.cachedHelpJson.isNullOrBlank()) {
-            runCatching { BrickStudyAid.fromJsonString(brick.cachedHelpJson) }
+            runCatching { BrickHelpContent.fromJsonString(brick.cachedHelpJson) }
                 .getOrNull()
                 ?.let { return it }
         }
 
-        val aid = aiService.generateStudyAid(
+        val help = aiService.generateBrickHelp(
             deckTitle = deck.title,
             subject = deck.subject,
             brickTitle = brick.title,
@@ -186,8 +188,78 @@ class StudyRepository(
             brickType = brick.brickType,
             taskContext = brick.taskContext
         )
-        studyDao.updateBrickHelp(brickId = brick.id, helpJson = aid.toJsonString())
-        return aid
+        studyDao.updateBrickHelp(brickId = brick.id, helpJson = help.toJsonString())
+        return help
+    }
+
+    suspend fun getOrGenerateBrickQuiz(
+        deck: StudyDeckEntity,
+        brick: LearningBrickEntity,
+        forceRefresh: Boolean = false
+    ): BrickQuizSet {
+        if (!forceRefresh) {
+            if (!brick.cachedQuizJson.isNullOrBlank()) {
+                runCatching { BrickQuizSet.fromJsonString(brick.cachedQuizJson) }
+                    .getOrNull()
+                    ?.let { return it }
+            }
+            if (!brick.cachedHelpJson.isNullOrBlank()) {
+                BrickQuizSet.fromLegacyHelpJsonOrNull(brick.cachedHelpJson)?.let { legacyQuiz ->
+                    studyDao.updateBrickQuiz(brickId = brick.id, quizJson = legacyQuiz.toJsonString())
+                    return legacyQuiz
+                }
+            }
+        }
+
+        val quiz = aiService.generateBrickQuiz(
+            deckTitle = deck.title,
+            subject = deck.subject,
+            brickTitle = brick.title,
+            learningGoal = brick.learningGoal,
+            brickType = brick.brickType,
+            taskContext = brick.taskContext
+        )
+        studyDao.updateBrickQuiz(brickId = brick.id, quizJson = quiz.toJsonString())
+        return quiz
+    }
+
+    suspend fun prefetchMissingQuizzesForDeck(
+        deckId: Long,
+        deckTitle: String,
+        subject: String
+    ) {
+        val bricks = studyDao.getBricksForDeck(deckId)
+        val missing = bricks.filter { brick ->
+            val hasQuiz = !brick.cachedQuizJson.isNullOrBlank()
+            val hasLegacyQuiz = !brick.cachedHelpJson.isNullOrBlank() &&
+                BrickQuizSet.fromLegacyHelpJsonOrNull(brick.cachedHelpJson) != null
+            !hasQuiz && !hasLegacyQuiz
+        }
+        if (missing.isEmpty()) return
+
+        missing.chunked(4).forEach { chunk ->
+            val inputs = chunk.map { brick ->
+                BrickQuizInput(
+                    brickId = brick.id,
+                    orderIndex = brick.orderIndex,
+                    title = brick.title,
+                    learningGoal = brick.learningGoal,
+                    brickType = brick.brickType,
+                    taskContext = brick.taskContext
+                )
+            }
+            val generatedMap = runCatching {
+                aiService.generateBatchDeckQuizzes(
+                    deckTitle = deckTitle,
+                    subject = subject,
+                    bricks = inputs
+                )
+            }.getOrNull() ?: emptyMap()
+
+            generatedMap.forEach { (brickId, quizSet) ->
+                studyDao.updateBrickQuiz(brickId = brickId, quizJson = quizSet.toJsonString())
+            }
+        }
     }
 
     suspend fun exportBackupToUri(uri: Uri): Int {
@@ -216,6 +288,9 @@ class StudyRepository(
                                 }
                                 if (!brick.cachedHelpJson.isNullOrBlank()) {
                                     put("cachedHelpJson", brick.cachedHelpJson)
+                                }
+                                if (!brick.cachedQuizJson.isNullOrBlank()) {
+                                    put("cachedQuizJson", brick.cachedQuizJson)
                                 }
                             }
                         )
@@ -288,6 +363,9 @@ class StudyRepository(
                         val cachedHelp = bObj.optString("cachedHelpJson", "").trim().takeIf {
                             it.isNotBlank() && it != "null"
                         }
+                        val cachedQuiz = bObj.optString("cachedQuizJson", "").trim().takeIf {
+                            it.isNotBlank() && it != "null"
+                        }
                         LearningBrickEntity(
                             deckId = createdDeckId,
                             title = bObj.optString("title", "Baustein ${bIdx + 1}").trim(),
@@ -297,7 +375,8 @@ class StudyRepository(
                             status = status,
                             brickType = brickType,
                             taskContext = taskContext,
-                            cachedHelpJson = cachedHelp
+                            cachedHelpJson = cachedHelp,
+                            cachedQuizJson = cachedQuiz
                         )
                     }
                 }
