@@ -1,0 +1,48 @@
+package com.example.data
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface StudyDao {
+    @Transaction
+    @Query("SELECT * FROM study_decks ORDER BY createdAt DESC")
+    fun observeDecksWithBricks(): Flow<List<DeckWithBricks>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertDeck(deck: StudyDeckEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBricks(bricks: List<LearningBrickEntity>)
+
+    @Transaction
+    suspend fun insertDeckWithBricks(
+        deck: StudyDeckEntity,
+        bricksFactory: (deckId: Long) -> List<LearningBrickEntity>
+    ): Long {
+        val deckId = insertDeck(deck)
+        insertBricks(bricksFactory(deckId))
+        return deckId
+    }
+
+    @Query("UPDATE learning_bricks SET status = :status, updatedAt = :updatedAt WHERE id = :brickId")
+    suspend fun updateBrickStatus(
+        brickId: Long,
+        status: BrickStatus,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query("UPDATE learning_bricks SET cachedHelpJson = :helpJson, updatedAt = :updatedAt WHERE id = :brickId")
+    suspend fun updateBrickHelp(
+        brickId: Long,
+        helpJson: String,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query("DELETE FROM study_decks WHERE id = :deckId")
+    suspend fun deleteDeckById(deckId: Long)
+}

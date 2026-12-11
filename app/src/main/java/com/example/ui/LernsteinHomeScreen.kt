@@ -1,0 +1,747 @@
+package com.example.ui
+
+import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddAPhoto
+import androidx.compose.material.icons.rounded.Celebration
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.R
+import com.example.data.BrickLayoutMode
+import com.example.data.BrickStatus
+import com.example.data.DeckWithBricks
+import com.example.ui.components.BrickDetailContent
+import com.example.ui.components.BrickStructureView
+import com.example.ui.components.UploadSourceSheetContent
+import com.example.ui.theme.LocalBrickColors
+import java.io.File
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LernsteinHomeScreen(
+    viewModel: LernsteinViewModel = viewModel()
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+
+    var showUploadSheet by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+
+    val noCameraMessage = stringResource(R.string.error_no_camera_app)
+
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingCameraUri
+        pendingCameraUri = null
+        if (success && uri != null) {
+            viewModel.analyzeUploadedUri(uri)
+        }
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.analyzeUploadedUri(uri)
+        }
+    }
+
+    val documentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.analyzeUploadedUri(uri)
+        }
+    }
+
+    fun launchCamera() {
+        showUploadSheet = false
+        val uri = createTempCameraUri(context)
+        pendingCameraUri = uri
+        runCatching {
+            takePictureLauncher.launch(uri)
+        }.onFailure {
+            pendingCameraUri = null
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar(noCameraMessage)
+            }
+        }
+    }
+
+    fun launchGallery() {
+        showUploadSheet = false
+        photoPickerLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
+
+    fun launchPdfOrFile() {
+        showUploadSheet = false
+        documentPickerLauncher.launch(arrayOf("application/pdf", "image/*"))
+    }
+
+    LaunchedEffect(uiState.analysisError) {
+        val err = uiState.analysisError
+        if (!err.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(err)
+            viewModel.dismissAnalysisError()
+        }
+    }
+
+    if (uiState.selectedBrick != null) {
+        BackHandler { viewModel.closeBrick() }
+    }
+
+    Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        topBar = {
+            CenterAlignedTopAppBar(
+                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                ),
+                title = {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Text(
+                            text = stringResource(R.string.top_bar_subtitle),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                actions = {
+                    if (uiState.activeDeck != null) {
+                        IconButton(
+                            onClick = { showDeleteConfirm = true },
+                            modifier = Modifier.testTag("delete_deck_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = stringResource(R.string.action_delete_deck)
+                            )
+                        }
+                    }
+                }
+            )
+        },
+        floatingActionButton = {
+            if (!uiState.isAnalyzingSheet) {
+                ExtendedFloatingActionButton(
+                    onClick = { showUploadSheet = true },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Rounded.AddAPhoto,
+                            contentDescription = null
+                        )
+                    },
+                    text = { Text(stringResource(R.string.action_scan_sheet)) },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.testTag("scan_sheet_fab")
+                )
+            }
+        }
+    ) { innerPadding ->
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            val isExpandedScreen = maxWidth >= 840.dp
+            val activeDeck = uiState.activeDeck
+
+            if (activeDeck == null) {
+                EmptyStudyState(
+                    onCameraClick = { launchCamera() },
+                    onGalleryClick = { launchGallery() },
+                    onPdfClick = { launchPdfOrFile() },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 20.dp)
+                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .widthIn(max = 680.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // Deck selector strip
+                        if (uiState.decks.size > 1) {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                contentPadding = PaddingValues(vertical = 2.dp),
+                                modifier = Modifier.testTag("deck_selector_row")
+                            ) {
+                                items(uiState.decks, key = { it.deck.id }) { item ->
+                                    FilterChip(
+                                        selected = item.deck.id == activeDeck.deck.id,
+                                        onClick = { viewModel.selectDeck(item.deck.id) },
+                                        label = {
+                                            Text(
+                                                text = item.deck.title,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("deck_chip_${item.deck.id}")
+                                    )
+                                }
+                            }
+                        }
+
+                        // Mastery Progress Header
+                        DeckProgressHeader(deckWithBricks = activeDeck)
+
+                        // Layout Mode Switcher: Mauer / Turm / Pfad
+                        LayoutModeSwitcher(
+                            selectedMode = uiState.layoutMode,
+                            onModeSelected = viewModel::setLayoutMode
+                        )
+
+                        // Interactive Brick Wall / Tower / Path
+                        BrickStructureView(
+                            bricks = activeDeck.bricks,
+                            layoutMode = uiState.layoutMode,
+                            selectedBrickId = uiState.selectedBrickId,
+                            onBrickClick = { brick -> viewModel.openBrick(brick) },
+                            onStatusCycle = { brick -> viewModel.cycleBrickStatus(brick) },
+                            onHelpClick = { brick ->
+                                viewModel.openBrick(brick)
+                                if (brick.cachedHelpJson.isNullOrBlank()) {
+                                    viewModel.generateStudyAid(brick)
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(bottom = 84.dp)
+                        )
+                    }
+
+                    // Supporting Pane on Tablet/Foldable Expanded Screens
+                    if (isExpandedScreen && uiState.selectedBrick != null) {
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            tonalElevation = 2.dp,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                            ),
+                            modifier = Modifier
+                                .weight(0.95f)
+                                .fillMaxHeight()
+                                .padding(bottom = 16.dp)
+                        ) {
+                            BrickDetailContent(
+                                brick = uiState.selectedBrick!!,
+                                studyAidState = uiState.studyAidState,
+                                onStatusSelected = { status ->
+                                    viewModel.setBrickStatus(uiState.selectedBrick!!.id, status)
+                                },
+                                onRequestHelp = { force ->
+                                    viewModel.generateStudyAid(uiState.selectedBrick!!, force)
+                                },
+                                onClose = { viewModel.closeBrick() },
+                                showCloseButton = true
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Full-screen translucent scanning overlay while Gemini analyzes the sheet
+            AnimatedVisibility(
+                visible = uiState.isAnalyzingSheet,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background.copy(alpha = 0.88f))
+                        .testTag("analyzing_overlay"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Card(
+                        shape = RoundedCornerShape(24.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
+                        modifier = Modifier
+                            .padding(24.dp)
+                            .widthIn(max = 360.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(44.dp),
+                                strokeWidth = 4.dp
+                            )
+                            Text(
+                                text = stringResource(R.string.analyzing_title),
+                                style = MaterialTheme.typography.titleLarge,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = stringResource(R.string.analyzing_subtitle),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Compact-screen ModalBottomSheet for Brick Detail & "Hilf mir dabei"
+            if (!isExpandedScreen && uiState.selectedBrick != null) {
+                val brick = uiState.selectedBrick!!
+                val detailSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                ModalBottomSheet(
+                    onDismissRequest = { viewModel.closeBrick() },
+                    sheetState = detailSheetState,
+                    containerColor = MaterialTheme.colorScheme.surface
+                ) {
+                    BrickDetailContent(
+                        brick = brick,
+                        studyAidState = uiState.studyAidState,
+                        onStatusSelected = { status ->
+                            viewModel.setBrickStatus(brick.id, status)
+                        },
+                        onRequestHelp = { force ->
+                            viewModel.generateStudyAid(brick, force)
+                        },
+                        onClose = { viewModel.closeBrick() },
+                        showCloseButton = true
+                    )
+                }
+            }
+        }
+    }
+
+    if (showUploadSheet) {
+        val uploadSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showUploadSheet = false },
+            sheetState = uploadSheetState,
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            UploadSourceSheetContent(
+                onCameraClick = { launchCamera() },
+                onGalleryClick = { launchGallery() },
+                onPdfClick = { launchPdfOrFile() }
+            )
+        }
+    }
+
+    if (showDeleteConfirm && uiState.activeDeck != null) {
+        val deckTitle = uiState.activeDeck!!.deck.title
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text(stringResource(R.string.delete_deck_confirm_title)) },
+            text = { Text(stringResource(R.string.delete_deck_confirm_message, deckTitle)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        viewModel.deleteActiveDeck()
+                    },
+                    modifier = Modifier.testTag("confirm_delete_deck_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.confirm_delete),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun DeckProgressHeader(deckWithBricks: DeckWithBricks) {
+    val brickColors = LocalBrickColors.current
+    val total = deckWithBricks.bricks.size.coerceAtLeast(1)
+    val mastered = deckWithBricks.bricks.count { it.status == BrickStatus.MASTERED }
+    val inProgress = deckWithBricks.bricks.count { it.status == BrickStatus.IN_PROGRESS }
+    val progressTarget = mastered.toFloat() / total.toFloat()
+    val animatedProgress by animateFloatAsState(
+        targetValue = progressTarget,
+        animationSpec = tween(durationMillis = 450),
+        label = "deckProgress"
+    )
+    val allDone = mastered == deckWithBricks.bricks.size && deckWithBricks.bricks.isNotEmpty()
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (allDone) brickColors.masteredBevel else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("deck_progress_header")
+    ) {
+        Column(
+            modifier = Modifier
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.surface,
+                            if (allDone) brickColors.masteredFill.copy(alpha = 0.45f)
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                        )
+                    )
+                )
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = deckWithBricks.deck.subject.uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = deckWithBricks.deck.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (allDone) brickColors.masteredFill else MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Text(
+                        text = "${(progressTarget * 100).toInt()}%",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (allDone) brickColors.masteredAccent else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            LinearProgressIndicator(
+                progress = { animatedProgress },
+                color = brickColors.masteredAccent,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(50))
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(
+                        R.string.progress_bricks_count,
+                        mastered,
+                        deckWithBricks.bricks.size
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (inProgress > 0 && !allDone) {
+                    Text(
+                        text = "$inProgress ${stringResource(R.string.status_in_progress)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = brickColors.inProgressAccent
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = allDone) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Celebration,
+                        contentDescription = null,
+                        tint = brickColors.masteredAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.progress_complete_banner),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = brickColors.masteredText
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LayoutModeSwitcher(
+    selectedMode: BrickLayoutMode,
+    onModeSelected: (BrickLayoutMode) -> Unit
+) {
+    val options = listOf(
+        Triple(BrickLayoutMode.WALL, stringResource(R.string.view_mode_wall), Icons.Rounded.GridView),
+        Triple(BrickLayoutMode.TOWER, stringResource(R.string.view_mode_tower), Icons.Rounded.Layers),
+        Triple(BrickLayoutMode.PATH, stringResource(R.string.view_mode_path), Icons.Rounded.Route)
+    )
+
+    SingleChoiceSegmentedButtonRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("layout_mode_switcher")
+    ) {
+        options.forEachIndexed { idx, (mode, label, icon) ->
+            SegmentedButton(
+                selected = selectedMode == mode,
+                onClick = { onModeSelected(mode) },
+                shape = SegmentedButtonDefaults.itemShape(index = idx, count = options.size),
+                icon = {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp)
+                    )
+                },
+                label = { Text(label, maxLines = 1) },
+                modifier = Modifier.testTag("layout_mode_${mode.name.lowercase()}")
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmptyStudyState(
+    onCameraClick: () -> Unit,
+    onGalleryClick: () -> Unit,
+    onPdfClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.padding(bottom = 84.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Card(
+            shape = RoundedCornerShape(28.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+            modifier = Modifier.widthIn(max = 460.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.img_empty_tower_1796992991378),
+                    contentDescription = stringResource(R.string.empty_state_image_desc),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(190.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                )
+
+                Text(
+                    text = stringResource(R.string.empty_state_title),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = stringResource(R.string.empty_state_subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onCameraClick,
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("empty_camera_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhotoCamera,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.action_camera), maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onGalleryClick,
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("empty_gallery_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhotoLibrary,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.action_gallery), maxLines = 1)
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onPdfClick,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("empty_pdf_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PictureAsPdf,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.action_pdf))
+                }
+            }
+        }
+    }
+}
+
+private fun createTempCameraUri(context: Context): Uri {
+    val cameraDir = File(context.cacheDir, "camera").apply { mkdirs() }
+    val photoFile = File(cameraDir, "lernzettel_${System.currentTimeMillis()}.jpg")
+    return FileProvider.getUriForFile(
+        context,
+        "${context.packageName}.fileprovider",
+        photoFile
+    )
+}

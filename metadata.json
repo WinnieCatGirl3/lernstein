@@ -1,0 +1,6 @@
+{
+  "name": "Lernstein",
+  "description": "Interaktive Lern-Baustein-App: Lernzettel analysieren, Bausteine meistern und Lernhilfen generieren.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
