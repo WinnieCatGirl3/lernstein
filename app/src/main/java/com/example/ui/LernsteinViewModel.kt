@@ -18,10 +18,12 @@ import com.example.data.UploadMaterialKind
 import com.example.data.UserPreferencesRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -85,6 +87,8 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
     private val _stagedTargetDeckId = MutableStateFlow<Long?>(null)
     private val _isUploadSheetOpen = MutableStateFlow(false)
     private val _isShowingSubjectsOverview = MutableStateFlow(false)
+    private val _backupEvents = Channel<String>(Channel.BUFFERED)
+    val backupEvents = _backupEvents.receiveAsFlow()
 
     private data class TransientState(
         val isAnalyzing: Boolean,
@@ -412,6 +416,44 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
                 _studyAidState.value = StudyAidUiState.Error(
                     e.localizedMessage ?: "Die Lernhilfe konnte nicht erstellt werden."
                 )
+            }
+        }
+    }
+
+    fun exportBackup(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val deckCount = repository.exportBackupToUri(uri)
+                val msg = if (deckCount == 1) {
+                    "Backup gespeichert (1 Thema)"
+                } else {
+                    "Backup gespeichert ($deckCount Themen)"
+                }
+                _backupEvents.send(msg)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Backup export failed", e)
+                _backupEvents.send(e.localizedMessage ?: "Backup konnte nicht gespeichert werden.")
+            }
+        }
+    }
+
+    fun importBackup(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val importedCount = repository.importBackupFromUri(uri)
+                val msg = when (importedCount) {
+                    0 -> "Alle Themen aus dem Backup sind bereits vorhanden."
+                    1 -> "Backup importiert (1 Thema wiederhergestellt)"
+                    else -> "Backup importiert ($importedCount Themen wiederhergestellt)"
+                }
+                _backupEvents.send(msg)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Backup import failed", e)
+                _backupEvents.send(e.localizedMessage ?: "Backup konnte nicht importiert werden.")
             }
         }
     }

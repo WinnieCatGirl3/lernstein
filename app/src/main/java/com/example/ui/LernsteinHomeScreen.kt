@@ -44,11 +44,14 @@ import androidx.compose.material.icons.rounded.AddAPhoto
 import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -60,6 +63,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
@@ -84,6 +89,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -130,9 +136,32 @@ fun LernsteinHomeScreen(
 
     var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
     var showEditDeckDialog by rememberSaveable { mutableStateOf(false) }
+    var showBackupMenu by remember { mutableStateOf(false) }
     var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
 
     val noCameraMessage = stringResource(R.string.error_no_camera_app)
+
+    LaunchedEffect(Unit) {
+        viewModel.backupEvents.collect { message ->
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportBackup(uri)
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importBackup(uri)
+        }
+    }
 
     val takePictureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
@@ -230,6 +259,51 @@ fun LernsteinHomeScreen(
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
                                 contentDescription = stringResource(R.string.action_delete_deck)
+                            )
+                        }
+                    }
+                    Box {
+                        IconButton(
+                            onClick = { showBackupMenu = true },
+                            modifier = Modifier.testTag("backup_menu_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = stringResource(R.string.action_more_options)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showBackupMenu,
+                            onDismissRequest = { showBackupMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_export_backup)) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = null
+                                    )
+                                },
+                                enabled = uiState.allDecks.isNotEmpty(),
+                                onClick = {
+                                    showBackupMenu = false
+                                    exportBackupLauncher.launch("lernstein_backup.json")
+                                },
+                                modifier = Modifier.testTag("menu_export_backup")
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_import_backup)) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.FileOpen,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = {
+                                    showBackupMenu = false
+                                    importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                },
+                                modifier = Modifier.testTag("menu_import_backup")
                             )
                         }
                     }

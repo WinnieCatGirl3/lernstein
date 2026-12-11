@@ -76,4 +76,7 @@
     <string name="error_no_camera_app">Keine Kamera-App auf diesem Gerät verfügbar.</string>
     <string name="error_empty_file">Die ausgewählte Datei konnte nicht gelesen werden.</string>
     <string name="error_file_too_large">Die Dateien sind zusammen größer als 18 MB. Bitte wähle weniger oder kleinere Dateien.</string>
+    <string name="action_more_options">Backup &amp; Optionen</string>
+    <string name="action_export_backup">Backup exportieren</string>
+    <string name="action_import_backup">Backup importieren</string>
 </resources>

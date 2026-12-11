@@ -13,6 +13,10 @@ interface StudyDao {
     @Query("SELECT * FROM study_decks ORDER BY createdAt DESC")
     fun observeDecksWithBricks(): Flow<List<DeckWithBricks>>
 
+    @Transaction
+    @Query("SELECT * FROM study_decks ORDER BY createdAt DESC")
+    suspend fun getAllDecksWithBricksSnapshot(): List<DeckWithBricks>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertDeck(deck: StudyDeckEntity): Long
 

@@ -13,6 +13,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import kotlin.math.max
 
@@ -186,6 +188,123 @@ class StudyRepository(
         )
         studyDao.updateBrickHelp(brickId = brick.id, helpJson = aid.toJsonString())
         return aid
+    }
+
+    suspend fun exportBackupToUri(uri: Uri): Int {
+        val decks = studyDao.getAllDecksWithBricksSnapshot()
+        val root = JSONObject().apply {
+            put("formatVersion", 1)
+            put("exportedAt", System.currentTimeMillis())
+            val decksArray = JSONArray()
+            decks.forEach { deckWithBricks ->
+                val deckObj = JSONObject().apply {
+                    put("title", deckWithBricks.deck.title)
+                    put("subject", deckWithBricks.deck.subject)
+                    put("createdAt", deckWithBricks.deck.createdAt)
+                    val bricksArray = JSONArray()
+                    deckWithBricks.bricks.sortedBy { it.orderIndex }.forEach { brick ->
+                        bricksArray.put(
+                            JSONObject().apply {
+                                put("title", brick.title)
+                                put("learningGoal", brick.learningGoal)
+                                put("difficulty", brick.difficulty)
+                                put("orderIndex", brick.orderIndex)
+                                put("status", brick.status.name)
+                                put("brickType", brick.brickType.name)
+                                if (!brick.taskContext.isNullOrBlank()) {
+                                    put("taskContext", brick.taskContext)
+                                }
+                                if (!brick.cachedHelpJson.isNullOrBlank()) {
+                                    put("cachedHelpJson", brick.cachedHelpJson)
+                                }
+                            }
+                        )
+                    }
+                    put("bricks", bricksArray)
+                }
+                decksArray.put(deckObj)
+            }
+            put("decks", decksArray)
+        }
+
+        withContext(Dispatchers.IO) {
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(root.toString(2).toByteArray(Charsets.UTF_8))
+                out.flush()
+            } ?: throw IllegalStateException("Die Backup-Datei konnte nicht geschrieben werden.")
+        }
+        return decks.size
+    }
+
+    suspend fun importBackupFromUri(uri: Uri): Int {
+        val rawJson = withContext(Dispatchers.IO) {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                stream.bufferedReader(Charsets.UTF_8).readText()
+            } ?: throw IllegalStateException("Die Backup-Datei konnte nicht gelesen werden.")
+        }
+        if (rawJson.isBlank()) {
+            throw IllegalStateException("Die ausgewählte Backup-Datei ist leer.")
+        }
+
+        val root = JSONObject(rawJson)
+        val decksArray = root.optJSONArray("decks")
+            ?: throw IllegalStateException("Ungültiges Lernstein-Backup-Format.")
+
+        val existingKeys = studyDao.getAllDecksWithBricksSnapshot()
+            .map { Triple(it.deck.title.trim().lowercase(), it.deck.subject.trim().lowercase(), it.deck.createdAt) }
+            .toMutableSet()
+
+        var importedCount = 0
+        for (i in 0 until decksArray.length()) {
+            val deckObj = decksArray.getJSONObject(i)
+            val title = deckObj.optString("title", "").trim().ifBlank { "Lernzettel" }
+            val subject = deckObj.optString("subject", "").trim().ifBlank { "Allgemein" }
+            val createdAt = deckObj.optLong("createdAt", System.currentTimeMillis())
+            val key = Triple(title.lowercase(), subject.lowercase(), createdAt)
+            if (key in existingKeys) {
+                continue
+            }
+            existingKeys.add(key)
+
+            val bricksArray = deckObj.optJSONArray("bricks") ?: JSONArray()
+            studyDao.insertDeckWithBricks(
+                deck = StudyDeckEntity(
+                    title = title,
+                    subject = subject,
+                    createdAt = createdAt
+                ),
+                bricksFactory = { createdDeckId ->
+                    (0 until bricksArray.length()).map { bIdx ->
+                        val bObj = bricksArray.getJSONObject(bIdx)
+                        val status = runCatching {
+                            BrickStatus.valueOf(bObj.optString("status", BrickStatus.NOT_LEARNED.name))
+                        }.getOrDefault(BrickStatus.NOT_LEARNED)
+                        val brickType = runCatching {
+                            BrickType.valueOf(bObj.optString("brickType", BrickType.THEORY.name))
+                        }.getOrDefault(BrickType.THEORY)
+                        val taskContext = bObj.optString("taskContext", "").trim().takeIf {
+                            it.isNotBlank() && it != "null"
+                        }
+                        val cachedHelp = bObj.optString("cachedHelpJson", "").trim().takeIf {
+                            it.isNotBlank() && it != "null"
+                        }
+                        LearningBrickEntity(
+                            deckId = createdDeckId,
+                            title = bObj.optString("title", "Baustein ${bIdx + 1}").trim(),
+                            learningGoal = bObj.optString("learningGoal", "").trim(),
+                            difficulty = bObj.optInt("difficulty", 1).coerceIn(1, 3),
+                            orderIndex = bObj.optInt("orderIndex", bIdx + 1),
+                            status = status,
+                            brickType = brickType,
+                            taskContext = taskContext,
+                            cachedHelpJson = cachedHelp
+                        )
+                    }
+                }
+            )
+            importedCount += 1
+        }
+        return importedCount
     }
 
     private fun loadMultimodalInput(uri: Uri, maxDimension: Int): Pair<MultimodalInput, Int> {
