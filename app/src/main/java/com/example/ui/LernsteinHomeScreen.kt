@@ -42,6 +42,8 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material3.AlertDialog
@@ -72,11 +74,11 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
@@ -115,9 +117,9 @@ fun LernsteinHomeScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
-    var showUploadSheet by remember { mutableStateOf(false) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var showUploadSheet by rememberSaveable { mutableStateOf(false) }
+    var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
+    var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
 
     val noCameraMessage = stringResource(R.string.error_no_camera_app)
 
@@ -171,14 +173,6 @@ fun LernsteinHomeScreen(
     fun launchPdfOrFile() {
         showUploadSheet = false
         documentPickerLauncher.launch(arrayOf("application/pdf", "image/*"))
-    }
-
-    LaunchedEffect(uiState.analysisError) {
-        val err = uiState.analysisError
-        if (!err.isNullOrBlank()) {
-            snackbarHostState.showSnackbar(err)
-            viewModel.dismissAnalysisError()
-        }
     }
 
     if (uiState.selectedBrick != null) {
@@ -249,16 +243,62 @@ fun LernsteinHomeScreen(
             val isExpandedScreen = maxWidth >= 840.dp
             val activeDeck = uiState.activeDeck
 
-            if (activeDeck == null) {
-                EmptyStudyState(
-                    onCameraClick = { launchCamera() },
-                    onGalleryClick = { launchGallery() },
-                    onPdfClick = { launchPdfOrFile() },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 20.dp)
-                )
-            } else {
+            Column(modifier = Modifier.fillMaxSize()) {
+                val analysisError = uiState.analysisError
+                if (!analysisError.isNullOrBlank()) {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .testTag("analysis_error_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Text(
+                                text = analysisError,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { viewModel.dismissAnalysisError() },
+                                modifier = Modifier.testTag("dismiss_analysis_error_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.action_close),
+                                    tint = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    if (activeDeck == null) {
+                        EmptyStudyState(
+                            onCameraClick = { launchCamera() },
+                            onGalleryClick = { launchGallery() },
+                            onPdfClick = { launchPdfOrFile() },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 20.dp)
+                        )
+                    } else {
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
@@ -351,6 +391,8 @@ fun LernsteinHomeScreen(
                                 showCloseButton = true
                             )
                         }
+                    }
+                }
                     }
                 }
             }
