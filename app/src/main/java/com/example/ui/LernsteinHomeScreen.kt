@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -432,19 +433,35 @@ fun LernsteinHomeScreen(
                 !uiState.isShowingSearch &&
                 !uiState.isShowingClassManagement
             ) {
-                ExtendedFloatingActionButton(
-                    onClick = { viewModel.openUploadSheet() },
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Rounded.AddAPhoto,
-                            contentDescription = null
-                        )
-                    },
-                    text = { Text(stringResource(R.string.action_scan_sheet)) },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.testTag("scan_sheet_fab")
-                )
+                if (uiState.userProfile.role == UserRole.TEACHER) {
+                    ExtendedFloatingActionButton(
+                        onClick = { viewModel.openClassManagement() },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Groups,
+                                contentDescription = null
+                            )
+                        },
+                        text = { Text(stringResource(R.string.teacher_classes_title)) },
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.testTag("teacher_classes_fab")
+                    )
+                } else {
+                    ExtendedFloatingActionButton(
+                        onClick = { viewModel.openUploadSheet() },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Rounded.AddAPhoto,
+                                contentDescription = null
+                            )
+                        },
+                        text = { Text(stringResource(R.string.action_scan_sheet)) },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.testTag("scan_sheet_fab")
+                    )
+                }
             }
         }
     ) { innerPadding ->
@@ -1784,6 +1801,24 @@ private fun EmptyStudyState(
             onOpenClassManagement = onOpenClassManagement,
             modifier = Modifier.widthIn(max = 460.dp)
         )
+        if (userProfile.role == UserRole.STUDENT) {
+            Button(
+                onClick = onOpenRoleSheet,
+                modifier = Modifier
+                    .widthIn(max = 460.dp)
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("empty_join_class_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PersonAdd,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.teacher_join_class))
+            }
+        }
         Card(
             shape = RoundedCornerShape(28.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
