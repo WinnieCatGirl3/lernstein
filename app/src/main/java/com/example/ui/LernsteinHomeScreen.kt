@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -82,6 +83,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -127,7 +130,7 @@ import com.example.data.BrickType
 import com.example.data.ClassRoomWithDetails
 import com.example.data.DeckWithBricks
 import com.example.data.LearningFocusMode
-import com.example.data.StudentTab
+import com.example.data.MainNavTab
 import com.example.data.UploadMaterialKind
 import com.example.data.UserProfileConfig
 import com.example.data.UserRole
@@ -248,6 +251,8 @@ fun LernsteinHomeScreen(
         BackHandler { viewModel.closeSearch() }
     } else if (uiState.isShowingAllSubjectsOverview) {
         BackHandler { viewModel.closeSubjectsOverview() }
+    } else if (uiState.mainNavTab != MainNavTab.LEARN) {
+        BackHandler { viewModel.setMainNavTab(MainNavTab.LEARN) }
     }
 
     Scaffold(
@@ -260,17 +265,7 @@ fun LernsteinHomeScreen(
                     containerColor = MaterialTheme.colorScheme.background
                 ),
                 navigationIcon = {
-                    if (uiState.isShowingClassManagement) {
-                        IconButton(
-                            onClick = { viewModel.closeClassManagement() },
-                            modifier = Modifier.testTag("close_class_management_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = stringResource(R.string.action_back)
-                            )
-                        }
-                    } else if (uiState.isShowingStatistics) {
+                    if (uiState.isShowingStatistics) {
                         IconButton(
                             onClick = { viewModel.closeStatistics() },
                             modifier = Modifier.testTag("close_stats_button")
@@ -284,6 +279,16 @@ fun LernsteinHomeScreen(
                         IconButton(
                             onClick = { viewModel.closeSearch() },
                             modifier = Modifier.testTag("close_search_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = stringResource(R.string.action_back)
+                            )
+                        }
+                    } else if (uiState.mainNavTab != MainNavTab.LEARN) {
+                        IconButton(
+                            onClick = { viewModel.setMainNavTab(MainNavTab.LEARN) },
+                            modifier = Modifier.testTag("back_to_learn_button")
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -306,8 +311,16 @@ fun LernsteinHomeScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             text = when {
-                                uiState.isShowingClassManagement -> stringResource(R.string.teacher_classes_title)
+                                uiState.isShowingStatistics -> stringResource(R.string.stats_title)
                                 uiState.isShowingSearch -> stringResource(R.string.search_screen_title)
+                                uiState.mainNavTab == MainNavTab.CLASSES -> {
+                                    if (uiState.userProfile.role == UserRole.TEACHER) {
+                                        stringResource(R.string.teacher_classes_title)
+                                    } else {
+                                        stringResource(R.string.student_classes_title)
+                                    }
+                                }
+                                uiState.mainNavTab == MainNavTab.PROFILE -> stringResource(R.string.nav_profile)
                                 else -> stringResource(R.string.app_name)
                             },
                             style = MaterialTheme.typography.titleLarge,
@@ -322,6 +335,7 @@ fun LernsteinHomeScreen(
                 },
                 actions = {
                     if (uiState.activeDeck != null &&
+                        uiState.mainNavTab == MainNavTab.LEARN &&
                         !uiState.isShowingAllSubjectsOverview &&
                         !uiState.isShowingStatistics &&
                         !uiState.isShowingSearch &&
@@ -361,40 +375,6 @@ fun LernsteinHomeScreen(
                             onDismissRequest = { showBackupMenu = false }
                         ) {
                             DropdownMenuItem(
-                                text = { Text(stringResource(R.string.role_sheet_title)) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = if (uiState.userProfile.role == UserRole.TEACHER) {
-                                            Icons.Rounded.Groups
-                                        } else {
-                                            Icons.Rounded.School
-                                        },
-                                        contentDescription = null
-                                    )
-                                },
-                                onClick = {
-                                    showBackupMenu = false
-                                    viewModel.openRoleSheet()
-                                },
-                                modifier = Modifier.testTag("menu_open_role_sheet")
-                            )
-                            if (uiState.userProfile.role == UserRole.TEACHER) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.teacher_classes_title)) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Groups,
-                                            contentDescription = null
-                                        )
-                                    },
-                                    onClick = {
-                                        showBackupMenu = false
-                                        viewModel.openClassManagement()
-                                    },
-                                    modifier = Modifier.testTag("menu_open_class_management")
-                                )
-                            }
-                            DropdownMenuItem(
                                 text = { Text(stringResource(R.string.action_export_backup)) },
                                 leadingIcon = {
                                     Icon(
@@ -428,41 +408,68 @@ fun LernsteinHomeScreen(
                 }
             )
         },
-        floatingActionButton = {
-            if (!uiState.isAnalyzingSheet &&
-                !uiState.isShowingStatistics &&
-                !uiState.isShowingSearch &&
-                !uiState.isShowingClassManagement
+        bottomBar = {
+            NavigationBar(
+                modifier = Modifier.testTag("main_bottom_nav_bar")
             ) {
-                if (uiState.userProfile.role == UserRole.TEACHER) {
-                    ExtendedFloatingActionButton(
-                        onClick = { viewModel.openClassManagement() },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Groups,
-                                contentDescription = null
-                            )
-                        },
-                        text = { Text(stringResource(R.string.teacher_classes_title)) },
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                        modifier = Modifier.testTag("teacher_classes_fab")
-                    )
-                } else {
-                    ExtendedFloatingActionButton(
-                        onClick = { viewModel.openUploadSheet() },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Rounded.AddAPhoto,
-                                contentDescription = null
-                            )
-                        },
-                        text = { Text(stringResource(R.string.action_scan_sheet)) },
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.testTag("scan_sheet_fab")
-                    )
-                }
+                NavigationBarItem(
+                    selected = uiState.mainNavTab == MainNavTab.CLASSES,
+                    onClick = { viewModel.setMainNavTab(MainNavTab.CLASSES) },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Groups,
+                            contentDescription = stringResource(R.string.nav_classes)
+                        )
+                    },
+                    label = { Text(stringResource(R.string.nav_classes)) },
+                    modifier = Modifier.testTag("nav_item_classes")
+                )
+                NavigationBarItem(
+                    selected = uiState.mainNavTab == MainNavTab.LEARN,
+                    onClick = { viewModel.setMainNavTab(MainNavTab.LEARN) },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Rounded.School,
+                            contentDescription = stringResource(R.string.nav_learn)
+                        )
+                    },
+                    label = { Text(stringResource(R.string.nav_learn)) },
+                    modifier = Modifier.testTag("nav_item_learn")
+                )
+                NavigationBarItem(
+                    selected = uiState.mainNavTab == MainNavTab.PROFILE,
+                    onClick = { viewModel.setMainNavTab(MainNavTab.PROFILE) },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Person,
+                            contentDescription = stringResource(R.string.nav_profile)
+                        )
+                    },
+                    label = { Text(stringResource(R.string.nav_profile)) },
+                    modifier = Modifier.testTag("nav_item_profile")
+                )
+            }
+        },
+        floatingActionButton = {
+            if (uiState.mainNavTab == MainNavTab.LEARN &&
+                uiState.userProfile.role == UserRole.STUDENT &&
+                !uiState.isAnalyzingSheet &&
+                !uiState.isShowingStatistics &&
+                !uiState.isShowingSearch
+            ) {
+                ExtendedFloatingActionButton(
+                    onClick = { viewModel.openUploadSheet() },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Rounded.AddAPhoto,
+                            contentDescription = null
+                        )
+                    },
+                    text = { Text(stringResource(R.string.action_scan_sheet)) },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.testTag("scan_sheet_fab")
+                )
             }
         }
     ) { innerPadding ->
@@ -541,116 +548,141 @@ fun LernsteinHomeScreen(
                                     .widthIn(max = 760.dp)
                             )
                         }
-                    } else if (uiState.userProfile.role == UserRole.TEACHER || uiState.isShowingClassManagement) {
+                    } else if (uiState.isShowingSearch) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(horizontal = 16.dp),
                             contentAlignment = Alignment.TopCenter
                         ) {
-                            ClassManagementView(
-                                classRooms = uiState.classRooms,
+                            SearchAndFilterView(
                                 allDecks = uiState.allDecks,
-                                onCreateClass = viewModel::createClassRoom,
-                                onDeleteClass = viewModel::deleteClassRoom,
-                                onAssignDeckToClass = viewModel::assignDeckToClassRoom,
-                                onAddStudent = viewModel::addStudentToClass,
-                                onUpdateStudentProgress = viewModel::updateStudentProgress,
-                                onDeleteStudent = viewModel::deleteStudentFromClass,
-                                onOpenDeck = { deckId, subject ->
-                                    viewModel.selectDeck(deckId, subject)
+                                subjects = uiState.subjects,
+                                filter = uiState.searchFilter,
+                                selectedBrickId = uiState.selectedBrickId,
+                                onQueryChange = viewModel::updateSearchQuery,
+                                onSubjectFilterSelect = viewModel::setSearchSubjectFilter,
+                                onDeckFilterSelect = viewModel::setSearchDeckFilter,
+                                onStatusFilterSelect = viewModel::setSearchStatusFilter,
+                                onTypeFilterSelect = viewModel::setSearchTypeFilter,
+                                onResetFilters = viewModel::resetSearchFilters,
+                                onOpenDeck = { deck ->
+                                    viewModel.selectDeck(deck.deck.id, deck.deck.subject)
+                                    viewModel.closeSearch()
+                                    viewModel.setMainNavTab(MainNavTab.LEARN)
                                 },
-                                onCodeCopied = { code ->
-                                    viewModel.notifyMessage(
-                                        context.getString(R.string.teacher_code_copied, code)
-                                    )
+                                onBrickClick = { brick -> viewModel.openBrick(brick) },
+                                onStatusCycle = { brick -> viewModel.cycleBrickStatus(brick) },
+                                onHelpClick = { brick ->
+                                    viewModel.openBrick(brick)
+                                    if (brick.cachedHelpJson.isNullOrBlank()) {
+                                        viewModel.generateBrickHelp(brick)
+                                    }
                                 },
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .widthIn(max = 760.dp)
+                                    .widthIn(max = 680.dp)
                             )
                         }
                     } else {
-                        // Student Mode
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .widthIn(max = 680.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                if (uiState.isShowingSearch) {
-                                    SearchAndFilterView(
-                                        allDecks = uiState.allDecks,
-                                        subjects = uiState.subjects,
-                                        filter = uiState.searchFilter,
-                                        selectedBrickId = uiState.selectedBrickId,
-                                        onQueryChange = viewModel::updateSearchQuery,
-                                        onSubjectFilterSelect = viewModel::setSearchSubjectFilter,
-                                        onDeckFilterSelect = viewModel::setSearchDeckFilter,
-                                        onStatusFilterSelect = viewModel::setSearchStatusFilter,
-                                        onTypeFilterSelect = viewModel::setSearchTypeFilter,
-                                        onResetFilters = viewModel::resetSearchFilters,
-                                        onOpenDeck = { deck ->
-                                            viewModel.selectDeck(deck.deck.id, deck.deck.subject)
-                                        },
-                                        onBrickClick = { brick -> viewModel.openBrick(brick) },
-                                        onStatusCycle = { brick -> viewModel.cycleBrickStatus(brick) },
-                                        onHelpClick = { brick ->
-                                            viewModel.openBrick(brick)
-                                            if (brick.cachedHelpJson.isNullOrBlank()) {
-                                                viewModel.generateBrickHelp(brick)
-                                            }
-                                        },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                } else {
-                                    RoleProfileStrip(
-                                        profile = uiState.userProfile,
-                                        classCount = uiState.classRooms.size,
-                                        onOpenRoleSheet = { viewModel.openRoleSheet() },
-                                        onOpenClassManagement = { viewModel.openClassManagement() }
-                                    )
-
-                                    StudentTabRow(
-                                        selectedTab = uiState.studentTab,
-                                        onTabSelected = viewModel::setStudentTab
-                                    )
-
-                                    if (uiState.studentTab == StudentTab.CLASSES) {
+                        when (uiState.mainNavTab) {
+                            MainNavTab.CLASSES -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 16.dp),
+                                    contentAlignment = Alignment.TopCenter
+                                ) {
+                                    if (uiState.userProfile.role == UserRole.TEACHER) {
+                                        ClassManagementView(
+                                            classRooms = uiState.classRooms,
+                                            allDecks = uiState.allDecks,
+                                            onCreateClass = viewModel::createClassRoom,
+                                            onDeleteClass = viewModel::deleteClassRoom,
+                                            onAssignDeckToClass = viewModel::assignDeckToClassRoom,
+                                            onAddStudent = viewModel::addStudentToClass,
+                                            onUpdateStudentProgress = viewModel::updateStudentProgress,
+                                            onDeleteStudent = viewModel::deleteStudentFromClass,
+                                            onOpenDeck = { deckId, subject ->
+                                                viewModel.selectDeck(deckId, subject)
+                                                viewModel.setMainNavTab(MainNavTab.LEARN)
+                                            },
+                                            onCodeCopied = { code ->
+                                                viewModel.notifyMessage(
+                                                    context.getString(R.string.teacher_code_copied, code)
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .widthIn(max = 760.dp)
+                                        )
+                                    } else {
                                         StudentClassesView(
                                             classRooms = uiState.classRooms,
                                             allDecks = uiState.allDecks,
                                             onOpenDeck = { deckId, subject ->
                                                 viewModel.selectDeck(deckId, subject)
-                                                viewModel.setStudentTab(StudentTab.DECKS)
+                                                viewModel.setMainNavTab(MainNavTab.LEARN)
                                             },
-                                            onJoinClassClick = { viewModel.openRoleSheet() },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    } else if (activeDeck == null) {
-                                        EmptyStudyState(
-                                            userProfile = uiState.userProfile,
-                                            classCount = uiState.classRooms.size,
-                                            onOpenRoleSheet = { viewModel.openRoleSheet() },
-                                            onOpenClassManagement = { viewModel.openClassManagement() },
-                                            onCameraClick = { launchCamera() },
-                                            onGalleryClick = { launchGallery() },
-                                            onPdfClick = { launchPdfOrFile() },
+                                            onJoinClass = { code, name ->
+                                                viewModel.joinClassByCode(code, name)
+                                            },
                                             modifier = Modifier
-                                                .weight(1f)
-                                                .fillMaxWidth()
+                                                .fillMaxSize()
+                                                .widthIn(max = 680.dp)
                                         )
-                                    } else {
-                                        BrickSearchLauncherBar(
-                                            onClick = { viewModel.openSearch() }
-                                        )
+                                    }
+                                }
+                            }
+                            MainNavTab.PROFILE -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 16.dp),
+                                    contentAlignment = Alignment.TopCenter
+                                ) {
+                                    RoleProfileSheetContent(
+                                        profile = uiState.userProfile,
+                                        onSelectRole = viewModel::setUserRole,
+                                        onProfileNameChange = viewModel::updateProfileName,
+                                        onGradeLevelChange = viewModel::updateGradeLevel,
+                                        onSelectFocusMode = viewModel::setLearningFocus,
+                                        onOpenClassManagement = { viewModel.openClassManagement() },
+                                        onJoinClass = { code, name -> viewModel.joinClassByCode(code, name) },
+                                        onClose = null,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .widthIn(max = 680.dp)
+                                    )
+                                }
+                            }
+                            MainNavTab.LEARN -> {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .widthIn(max = 680.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        if (activeDeck == null) {
+                                            EmptyStudyState(
+                                                onCameraClick = { launchCamera() },
+                                                onGalleryClick = { launchGallery() },
+                                                onPdfClick = { launchPdfOrFile() },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .fillMaxWidth()
+                                            )
+                                        } else {
+                                            BrickSearchLauncherBar(
+                                                onClick = { viewModel.openSearch() }
+                                            )
 
                                         // Level 1: Subjects (Fächer)
                                         if (uiState.subjects.isNotEmpty()) {
@@ -747,7 +779,6 @@ fun LernsteinHomeScreen(
                                         }
                                     }
                                 }
-                            }
 
                             // Supporting Pane on Tablet/Foldable Expanded Screens
                             if (isExpandedScreen && uiState.selectedBrick != null) {
@@ -788,6 +819,8 @@ fun LernsteinHomeScreen(
                     }
                 }
             }
+        }
+    }
 
             // Full-screen translucent scanning overlay while Gemini analyzes the sheet
             AnimatedVisibility(
@@ -1046,122 +1079,7 @@ fun LernsteinHomeScreen(
     }
 }
 
-@Composable
-private fun RoleProfileStrip(
-    profile: UserProfileConfig,
-    classCount: Int,
-    onOpenRoleSheet: () -> Unit,
-    onOpenClassManagement: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val isTeacher = profile.role == UserRole.TEACHER
-    val roleLabel = stringResource(
-        if (isTeacher) R.string.role_teacher else R.string.role_student
-    )
-    val focusLabel = stringResource(
-        when (profile.focusMode) {
-            LearningFocusMode.BALANCED -> R.string.focus_balanced
-            LearningFocusMode.EXAM_PREP -> R.string.focus_exam_prep
-            LearningFocusMode.STEP_BY_STEP -> R.string.focus_step_by_step
-        }
-    )
-    val displayTitle = profile.profileName.takeIf { it.isNotBlank() }?.let { "$roleLabel · $it" } ?: roleLabel
-    val detailParts = buildList {
-        if (profile.gradeLevel.isNotBlank()) add(profile.gradeLevel)
-        add(focusLabel)
-    }.joinToString(" · ")
 
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Surface(
-            onClick = onOpenRoleSheet,
-            shape = RoundedCornerShape(14.dp),
-            color = if (isTeacher) {
-                MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f)
-            } else {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-            },
-            border = BorderStroke(
-                1.dp,
-                if (isTeacher) {
-                    MaterialTheme.colorScheme.tertiary.copy(alpha = 0.4f)
-                } else {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                }
-            ),
-            modifier = Modifier
-                .weight(1f)
-                .minimumInteractiveComponentSize()
-                .testTag("role_profile_strip")
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    imageVector = if (isTeacher) Icons.Rounded.Groups else Icons.Rounded.School,
-                    contentDescription = stringResource(R.string.role_switch_desc),
-                    tint = if (isTeacher) {
-                        MaterialTheme.colorScheme.onTertiaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    },
-                    modifier = Modifier.size(18.dp)
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = displayTitle,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = detailParts,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Icon(
-                    imageVector = Icons.Rounded.Tune,
-                    contentDescription = stringResource(R.string.role_switch_desc),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
-
-        if (isTeacher) {
-            FilledTonalButton(
-                onClick = onOpenClassManagement,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("open_class_management_chip")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Groups,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = if (classCount > 0) "$classCount" else stringResource(R.string.teacher_assign_to_class),
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1
-                )
-            }
-        }
-    }
-}
 
 @Composable
 private fun AssignDeckToClassDialog(
@@ -1798,10 +1716,6 @@ private fun LayoutModeSwitcher(
 
 @Composable
 private fun EmptyStudyState(
-    userProfile: UserProfileConfig,
-    classCount: Int,
-    onOpenRoleSheet: () -> Unit,
-    onOpenClassManagement: () -> Unit,
     onCameraClick: () -> Unit,
     onGalleryClick: () -> Unit,
     onPdfClick: () -> Unit,
@@ -1814,31 +1728,6 @@ private fun EmptyStudyState(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
     ) {
-        RoleProfileStrip(
-            profile = userProfile,
-            classCount = classCount,
-            onOpenRoleSheet = onOpenRoleSheet,
-            onOpenClassManagement = onOpenClassManagement,
-            modifier = Modifier.widthIn(max = 460.dp)
-        )
-        if (userProfile.role == UserRole.STUDENT) {
-            Button(
-                onClick = onOpenRoleSheet,
-                modifier = Modifier
-                    .widthIn(max = 460.dp)
-                    .fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .testTag("empty_join_class_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PersonAdd,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(stringResource(R.string.teacher_join_class))
-            }
-        }
         Card(
             shape = RoundedCornerShape(28.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -1930,39 +1819,86 @@ private fun EmptyStudyState(
 }
 
 @Composable
-private fun StudentTabRow(
-    selectedTab: StudentTab,
-    onTabSelected: (StudentTab) -> Unit
-) {
-    val options = listOf(
-        StudentTab.DECKS to stringResource(R.string.student_tab_decks),
-        StudentTab.CLASSES to stringResource(R.string.student_tab_classes)
-    )
-    SingleChoiceSegmentedButtonRow(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("student_tab_switcher")
-    ) {
-        options.forEachIndexed { idx, (tab, label) ->
-            SegmentedButton(
-                selected = selectedTab == tab,
-                onClick = { onTabSelected(tab) },
-                shape = SegmentedButtonDefaults.itemShape(index = idx, count = options.size),
-                label = { Text(label, maxLines = 1) },
-                modifier = Modifier.testTag("student_tab_${tab.name.lowercase()}")
-            )
-        }
-    }
-}
-
-@Composable
 private fun StudentClassesView(
     classRooms: List<ClassRoomWithDetails>,
     allDecks: List<DeckWithBricks>,
     onOpenDeck: (deckId: Long, subject: String) -> Unit,
-    onJoinClassClick: () -> Unit,
+    onJoinClass: (code: String, name: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var showJoinDialog by rememberSaveable { mutableStateOf(false) }
+    var joinCodeInput by rememberSaveable { mutableStateOf("") }
+    var studentNameInput by rememberSaveable { mutableStateOf("") }
+
+    if (showJoinDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showJoinDialog = false
+                joinCodeInput = ""
+                studentNameInput = ""
+            },
+            title = { Text(stringResource(R.string.teacher_join_class_dialog_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = stringResource(R.string.student_classes_subtitle),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = joinCodeInput,
+                        onValueChange = { joinCodeInput = it.uppercase() },
+                        singleLine = true,
+                        label = { Text(stringResource(R.string.teacher_join_class_code_hint)) },
+                        placeholder = { Text("z. B. MATHE-9B") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("student_join_code_input")
+                    )
+                    OutlinedTextField(
+                        value = studentNameInput,
+                        onValueChange = { studentNameInput = it },
+                        singleLine = true,
+                        label = { Text(stringResource(R.string.teacher_student_name_label)) },
+                        placeholder = { Text("Dein Name") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("student_name_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val code = joinCodeInput.trim()
+                        val name = studentNameInput.trim()
+                        if (code.isNotBlank()) {
+                            onJoinClass(code, name)
+                            showJoinDialog = false
+                            joinCodeInput = ""
+                            studentNameInput = ""
+                        }
+                    },
+                    enabled = joinCodeInput.isNotBlank(),
+                    modifier = Modifier.testTag("student_confirm_join_button")
+                ) {
+                    Text(stringResource(R.string.action_join))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showJoinDialog = false
+                        joinCodeInput = ""
+                        studentNameInput = ""
+                    }
+                ) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
@@ -1989,8 +1925,10 @@ private fun StudentClassesView(
                     )
                 }
                 Button(
-                    onClick = onJoinClassClick,
-                    modifier = Modifier.minimumInteractiveComponentSize()
+                    onClick = { showJoinDialog = true },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("student_open_join_dialog_button")
                 ) {
                     Icon(imageVector = Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
@@ -2017,7 +1955,10 @@ private fun StudentClassesView(
                             style = MaterialTheme.typography.titleMedium,
                             textAlign = TextAlign.Center
                         )
-                        Button(onClick = onJoinClassClick) {
+                        Button(
+                            onClick = { showJoinDialog = true },
+                            modifier = Modifier.testTag("student_empty_join_button")
+                        ) {
                             Text(stringResource(R.string.teacher_join_class))
                         }
                     }

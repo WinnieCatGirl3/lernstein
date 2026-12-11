@@ -17,7 +17,7 @@ import com.example.data.ClassRoomWithDetails
 import com.example.data.DeckWithBricks
 import com.example.data.LearningBrickEntity
 import com.example.data.LearningFocusMode
-import com.example.data.StudentTab
+import com.example.data.MainNavTab
 import com.example.data.StagedUploadItem
 import com.example.data.StudyDatabase
 import com.example.data.StudyRepository
@@ -112,7 +112,7 @@ data class LernsteinUiState(
     val helpState: HelpUiState = HelpUiState.Idle,
     val quizState: QuizUiState = QuizUiState.Idle,
     val topicQuizState: TopicQuizUiState = TopicQuizUiState.Closed,
-    val studentTab: StudentTab = StudentTab.DECKS
+    val mainNavTab: MainNavTab = MainNavTab.LEARN
 ) {
     val selectedBrick: LearningBrickEntity?
         get() = allDecks
@@ -148,7 +148,7 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
     private val _isShowingSearch = MutableStateFlow(false)
     private val _isShowingClassManagement = MutableStateFlow(false)
     private val _isRoleSheetOpen = MutableStateFlow(false)
-    private val _studentTab = MutableStateFlow(StudentTab.DECKS)
+    private val _mainNavTab = MutableStateFlow(MainNavTab.LEARN)
     private val _searchFilter = MutableStateFlow(BrickFilterState())
     private val _backupEvents = Channel<String>(Channel.BUFFERED)
     val backupEvents = _backupEvents.receiveAsFlow()
@@ -234,7 +234,7 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
         stagingFlow,
         searchFlow,
         roleFlow,
-        _studentTab
+        _mainNavTab
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val decks = values[0] as List<DeckWithBricks>
@@ -246,7 +246,7 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
         @Suppress("UNCHECKED_CAST")
         val searchState = values[6] as Pair<Boolean, BrickFilterState>
         val roleState = values[7] as RoleState
-        val studentTab = values[8] as StudentTab
+        val mainNavTab = values[8] as MainNavTab
 
         val subjects = decks
             .groupBy { it.deck.subject.trim().ifBlank { "Allgemein" } }
@@ -302,7 +302,7 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
             helpState = transient.helpState,
             quizState = transient.quizState,
             topicQuizState = transient.topicQuizState,
-            studentTab = studentTab
+            mainNavTab = mainNavTab
         )
     }.stateIn(
         scope = viewModelScope,
@@ -310,8 +310,8 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
         initialValue = LernsteinUiState()
     )
 
-    fun setStudentTab(tab: StudentTab) {
-        _studentTab.value = tab
+    fun setMainNavTab(tab: MainNavTab) {
+        _mainNavTab.value = tab
     }
 
     fun openUploadSheet(
@@ -523,7 +523,11 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun openRoleSheet() {
-        _isRoleSheetOpen.value = true
+        _selectedBrickId.value = null
+        _topicQuizState.value = TopicQuizUiState.Closed
+        _isShowingStatistics.value = false
+        _isShowingSearch.value = false
+        _mainNavTab.value = MainNavTab.PROFILE
     }
 
     fun closeRoleSheet() {
@@ -533,8 +537,8 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
     fun setUserRole(role: UserRole) {
         viewModelScope.launch {
             preferences.setUserRole(role)
-            if (role == UserRole.STUDENT) {
-                _isShowingClassManagement.value = false
+            if (role == UserRole.TEACHER) {
+                _mainNavTab.value = MainNavTab.CLASSES
             }
         }
     }
@@ -564,7 +568,7 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
         _isShowingStatistics.value = false
         _isShowingSearch.value = false
         _isShowingSubjectsOverview.value = false
-        _isShowingClassManagement.value = true
+        _mainNavTab.value = MainNavTab.CLASSES
     }
 
     fun closeClassManagement() {

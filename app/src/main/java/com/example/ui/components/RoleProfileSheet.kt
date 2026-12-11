@@ -60,7 +60,7 @@ fun RoleProfileSheetContent(
     onSelectFocusMode: (LearningFocusMode) -> Unit,
     onOpenClassManagement: () -> Unit,
     onJoinClass: (code: String, name: String) -> Unit,
-    onClose: () -> Unit,
+    onClose: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var showJoinDialog by rememberSaveable { mutableStateOf(false) }
@@ -89,14 +89,16 @@ fun RoleProfileSheetContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            IconButton(
-                onClick = onClose,
-                modifier = Modifier.testTag("close_role_sheet_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = stringResource(R.string.action_close)
-                )
+            if (onClose != null) {
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.testTag("close_role_sheet_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.action_close)
+                    )
+                }
             }
         }
 

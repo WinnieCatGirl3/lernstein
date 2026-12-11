@@ -40,7 +40,8 @@ enum class LearningFocusMode {
     STEP_BY_STEP
 }
 
-enum class StudentTab {
-    DECKS,
-    CLASSES
+enum class MainNavTab {
+    CLASSES,
+    LEARN,
+    PROFILE
 }

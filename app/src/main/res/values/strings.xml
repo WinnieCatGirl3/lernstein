@@ -179,4 +179,8 @@
     <string name="student_tab_classes">Meine Klassen</string>
     <string name="student_classes_title">Deine Schulklassen &amp; Kurse</string>
     <string name="student_classes_subtitle">Tritt mit dem Code deiner Lehrkraft bei oder öffne zugewiesene Themen.</string>
+    <string name="nav_classes">Klasse</string>
+    <string name="nav_learn">Lernen</string>
+    <string name="nav_profile">Profil</string>
+    <string name="action_join">Beitreten</string>
 </resources>
