@@ -29,6 +29,9 @@ interface StudyDao {
         return deckId
     }
 
+    @Query("SELECT COALESCE(MAX(orderIndex), 0) FROM learning_bricks WHERE deckId = :deckId")
+    suspend fun getMaxOrderIndex(deckId: Long): Int
+
     @Query("UPDATE study_decks SET subject = :subject, title = :title WHERE id = :deckId")
     suspend fun updateDeckMetadata(
         deckId: Long,

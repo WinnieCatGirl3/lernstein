@@ -20,9 +20,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Assignment
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -50,7 +53,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.DeckWithBricks
 import com.example.data.StagedUploadItem
+import com.example.data.UploadMaterialKind
 
 @Composable
 fun UploadSourceSheetContent(
@@ -58,6 +63,11 @@ fun UploadSourceSheetContent(
     existingSubjects: List<String>,
     selectedSubjectOverride: String?,
     onSelectSubjectOverride: (String?) -> Unit,
+    selectedMaterialKind: UploadMaterialKind,
+    onSelectMaterialKind: (UploadMaterialKind) -> Unit,
+    existingDecks: List<DeckWithBricks>,
+    selectedTargetDeckId: Long?,
+    onSelectTargetDeckId: (Long?) -> Unit,
     onCameraClick: () -> Unit,
     onGalleryClick: () -> Unit,
     onPdfClick: () -> Unit,
@@ -177,56 +187,155 @@ fun UploadSourceSheetContent(
             )
         }
 
-        // Optional subject assignment
+        // Material type selector (Lernzettel / Arbeitsblatt / Beides)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                text = stringResource(R.string.upload_subject_label),
+                text = stringResource(R.string.upload_material_type_label),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurface
             )
             LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.testTag("material_kind_selector_row")
             ) {
                 item {
                     FilterChip(
-                        selected = selectedSubjectOverride == null && !showCustomSubjectField,
-                        onClick = {
-                            showCustomSubjectField = false
-                            onSelectSubjectOverride(null)
+                        selected = selectedMaterialKind == UploadMaterialKind.THEORY_SHEET,
+                        onClick = { onSelectMaterialKind(UploadMaterialKind.THEORY_SHEET) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Description,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
                         },
-                        label = { Text(stringResource(R.string.upload_subject_auto)) }
-                    )
-                }
-                items(existingSubjects) { subject ->
-                    FilterChip(
-                        selected = !showCustomSubjectField &&
-                            selectedSubjectOverride.equals(subject, ignoreCase = true),
-                        onClick = {
-                            showCustomSubjectField = false
-                            onSelectSubjectOverride(subject)
-                        },
-                        label = { Text(subject) }
+                        label = { Text(stringResource(R.string.material_type_theory)) },
+                        modifier = Modifier.testTag("material_type_theory")
                     )
                 }
                 item {
                     FilterChip(
-                        selected = showCustomSubjectField,
-                        onClick = { showCustomSubjectField = true },
-                        label = { Text(stringResource(R.string.upload_subject_custom)) }
+                        selected = selectedMaterialKind == UploadMaterialKind.WORKSHEET,
+                        onClick = { onSelectMaterialKind(UploadMaterialKind.WORKSHEET) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Assignment,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = { Text(stringResource(R.string.material_type_worksheet)) },
+                        modifier = Modifier.testTag("material_type_worksheet")
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = selectedMaterialKind == UploadMaterialKind.MIXED,
+                        onClick = { onSelectMaterialKind(UploadMaterialKind.MIXED) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.LibraryBooks,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = { Text(stringResource(R.string.material_type_mixed)) },
+                        modifier = Modifier.testTag("material_type_mixed")
                     )
                 }
             }
+        }
 
-            if (showCustomSubjectField) {
-                OutlinedTextField(
-                    value = selectedSubjectOverride.orEmpty(),
-                    onValueChange = { onSelectSubjectOverride(it) },
-                    singleLine = true,
-                    placeholder = { Text(stringResource(R.string.upload_subject_input_hint)) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("custom_subject_input")
+        // Target topic selector: create new topic vs append to an existing topic
+        if (existingDecks.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.upload_target_label),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.testTag("target_topic_selector_row")
+                ) {
+                    item {
+                        FilterChip(
+                            selected = selectedTargetDeckId == null,
+                            onClick = { onSelectTargetDeckId(null) },
+                            label = { Text(stringResource(R.string.upload_target_new_topic)) },
+                            modifier = Modifier.testTag("target_topic_new")
+                        )
+                    }
+                    items(existingDecks, key = { it.deck.id }) { deckItem ->
+                        FilterChip(
+                            selected = selectedTargetDeckId == deckItem.deck.id,
+                            onClick = { onSelectTargetDeckId(deckItem.deck.id) },
+                            label = {
+                                Text(
+                                    text = "${deckItem.deck.title} (${deckItem.deck.subject})",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            modifier = Modifier.testTag("target_topic_${deckItem.deck.id}")
+                        )
+                    }
+                }
+            }
+        }
+
+        // Optional subject assignment when creating a new topic
+        if (selectedTargetDeckId == null) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.upload_subject_label),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    item {
+                        FilterChip(
+                            selected = selectedSubjectOverride == null && !showCustomSubjectField,
+                            onClick = {
+                                showCustomSubjectField = false
+                                onSelectSubjectOverride(null)
+                            },
+                            label = { Text(stringResource(R.string.upload_subject_auto)) }
+                        )
+                    }
+                    items(existingSubjects) { subject ->
+                        FilterChip(
+                            selected = !showCustomSubjectField &&
+                                selectedSubjectOverride.equals(subject, ignoreCase = true),
+                            onClick = {
+                                showCustomSubjectField = false
+                                onSelectSubjectOverride(subject)
+                            },
+                            label = { Text(subject) }
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = showCustomSubjectField,
+                            onClick = { showCustomSubjectField = true },
+                            label = { Text(stringResource(R.string.upload_subject_custom)) }
+                        )
+                    }
+                }
+
+                if (showCustomSubjectField) {
+                    OutlinedTextField(
+                        value = selectedSubjectOverride.orEmpty(),
+                        onValueChange = { onSelectSubjectOverride(it) },
+                        singleLine = true,
+                        placeholder = { Text(stringResource(R.string.upload_subject_input_hint)) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("custom_subject_input")
+                    )
+                }
             }
         }
 

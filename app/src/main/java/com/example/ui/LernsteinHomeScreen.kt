@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.PostAdd
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -61,6 +62,7 @@ import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -108,6 +110,7 @@ import com.example.R
 import com.example.data.BrickLayoutMode
 import com.example.data.BrickStatus
 import com.example.data.DeckWithBricks
+import com.example.data.UploadMaterialKind
 import com.example.ui.components.BrickDetailContent
 import com.example.ui.components.BrickStructureView
 import com.example.ui.components.UploadSourceSheetContent
@@ -381,7 +384,13 @@ fun LernsteinHomeScreen(
                                     // Mastery Progress Header
                                     DeckProgressHeader(
                                         deckWithBricks = activeDeck,
-                                        onEditMetadata = { showEditDeckDialog = true }
+                                        onEditMetadata = { showEditDeckDialog = true },
+                                        onAddWorksheet = {
+                                            viewModel.openUploadSheet(
+                                                targetDeckId = activeDeck.deck.id,
+                                                initialKind = UploadMaterialKind.WORKSHEET
+                                            )
+                                        }
                                     )
 
                                     // Layout Mode Switcher: Mauer / Turm / Pfad
@@ -527,6 +536,11 @@ fun LernsteinHomeScreen(
                 existingSubjects = uiState.subjects.map { it.name },
                 selectedSubjectOverride = uiState.stagedSubjectOverride,
                 onSelectSubjectOverride = viewModel::setStagedSubjectOverride,
+                selectedMaterialKind = uiState.stagedMaterialKind,
+                onSelectMaterialKind = viewModel::setStagedMaterialKind,
+                existingDecks = uiState.allDecks,
+                selectedTargetDeckId = uiState.stagedTargetDeckId,
+                onSelectTargetDeckId = viewModel::setStagedTargetDeckId,
                 onCameraClick = { launchCamera() },
                 onGalleryClick = { launchGallery() },
                 onPdfClick = { launchPdfOrFile() },
@@ -853,7 +867,8 @@ private fun EditDeckMetadataDialog(
 @Composable
 private fun DeckProgressHeader(
     deckWithBricks: DeckWithBricks,
-    onEditMetadata: () -> Unit
+    onEditMetadata: () -> Unit,
+    onAddWorksheet: () -> Unit
 ) {
     val brickColors = LocalBrickColors.current
     val total = deckWithBricks.bricks.size.coerceAtLeast(1)
@@ -966,21 +981,49 @@ private fun DeckProgressHeader(
                 }
             }
 
-            AnimatedVisibility(visible = allDone) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (allDone) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Celebration,
+                            contentDescription = null,
+                            tint = brickColors.masteredAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.progress_complete_banner),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = brickColors.masteredText
+                        )
+                    }
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+
+                FilledTonalButton(
+                    onClick = onAddWorksheet,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("add_worksheet_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Celebration,
+                        imageVector = Icons.Rounded.PostAdd,
                         contentDescription = null,
-                        tint = brickColors.masteredAccent,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = stringResource(R.string.progress_complete_banner),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = brickColors.masteredText
+                        text = stringResource(R.string.action_add_worksheet),
+                        style = MaterialTheme.typography.labelMedium
                     )
                 }
             }

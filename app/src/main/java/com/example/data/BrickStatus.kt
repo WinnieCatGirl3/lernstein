@@ -12,6 +12,17 @@ enum class BrickStatus {
     }
 }
 
+enum class BrickType {
+    THEORY,
+    WORKSHEET
+}
+
+enum class UploadMaterialKind {
+    THEORY_SHEET,
+    WORKSHEET,
+    MIXED
+}
+
 enum class BrickLayoutMode {
     WALL,
     TOWER,

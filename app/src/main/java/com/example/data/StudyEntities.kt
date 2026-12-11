@@ -36,7 +36,9 @@ data class LearningBrickEntity(
     val orderIndex: Int,
     val status: BrickStatus = BrickStatus.NOT_LEARNED,
     val cachedHelpJson: String? = null,
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val brickType: BrickType = BrickType.THEORY,
+    val taskContext: String? = null
 )
 
 data class DeckWithBricks(

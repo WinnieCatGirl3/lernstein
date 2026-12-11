@@ -31,7 +31,16 @@
     <string name="upload_subject_input_hint">z. B. Informatik, Biologie, Mathe</string>
     <string name="upload_analyze_button">Analysieren (%1$d Seiten)</string>
     <string name="upload_analyze_single_button">1 Seite analysieren</string>
-    <string name="analyzing_title">Lernzettel wird analysiert…</string>
+    <string name="upload_material_type_label">Art des Materials</string>
+    <string name="material_type_theory">Lernzettel</string>
+    <string name="material_type_worksheet">Arbeitsblatt</string>
+    <string name="material_type_mixed">Beides</string>
+    <string name="upload_target_label">Wohin einordnen?</string>
+    <string name="upload_target_new_topic">Neues Thema</string>
+    <string name="action_add_worksheet">+ Arbeitsblatt</string>
+    <string name="brick_badge_worksheet">Arbeitsblatt</string>
+    <string name="brick_task_context_label">Aufgabe / Inhalt vom Arbeitsblatt</string>
+    <string name="analyzing_title">Material wird analysiert…</string>
     <string name="analyzing_subtitle">Gemini liest alle Seiten, ordnet Fach &amp; Thema zu und formt deine Lern-Bausteine.</string>
     <string name="subject_all">Alle Fächer</string>
     <string name="subjects_overview_title">Deine Fächer &amp; Themen</string>

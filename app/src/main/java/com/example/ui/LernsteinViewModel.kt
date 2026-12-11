@@ -14,6 +14,7 @@ import com.example.data.LearningBrickEntity
 import com.example.data.StagedUploadItem
 import com.example.data.StudyDatabase
 import com.example.data.StudyRepository
+import com.example.data.UploadMaterialKind
 import com.example.data.UserPreferencesRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -51,6 +52,8 @@ data class LernsteinUiState(
     val layoutMode: BrickLayoutMode = BrickLayoutMode.WALL,
     val stagedUploads: List<StagedUploadItem> = emptyList(),
     val stagedSubjectOverride: String? = null,
+    val stagedMaterialKind: UploadMaterialKind = UploadMaterialKind.THEORY_SHEET,
+    val stagedTargetDeckId: Long? = null,
     val isUploadSheetOpen: Boolean = false,
     val isAnalyzingSheet: Boolean = false,
     val analysisError: String? = null,
@@ -78,6 +81,8 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
     private val _studyAidState = MutableStateFlow<StudyAidUiState>(StudyAidUiState.Idle)
     private val _stagedUploads = MutableStateFlow<List<StagedUploadItem>>(emptyList())
     private val _stagedSubjectOverride = MutableStateFlow<String?>(null)
+    private val _stagedMaterialKind = MutableStateFlow(UploadMaterialKind.THEORY_SHEET)
+    private val _stagedTargetDeckId = MutableStateFlow<Long?>(null)
     private val _isUploadSheetOpen = MutableStateFlow(false)
     private val _isShowingSubjectsOverview = MutableStateFlow(false)
 
@@ -92,6 +97,8 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
     private data class StagingState(
         val items: List<StagedUploadItem>,
         val subjectOverride: String?,
+        val materialKind: UploadMaterialKind,
+        val targetDeckId: Long?,
         val isOpen: Boolean
     )
 
@@ -108,9 +115,11 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
     private val stagingFlow = combine(
         _stagedUploads,
         _stagedSubjectOverride,
+        _stagedMaterialKind,
+        _stagedTargetDeckId,
         _isUploadSheetOpen
-    ) { items, subjectOverride, isOpen ->
-        StagingState(items, subjectOverride, isOpen)
+    ) { items, subjectOverride, materialKind, targetDeckId, isOpen ->
+        StagingState(items, subjectOverride, materialKind, targetDeckId, isOpen)
     }
 
     val uiState: StateFlow<LernsteinUiState> = combine(
@@ -167,6 +176,8 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
             layoutMode = layoutMode,
             stagedUploads = staging.items,
             stagedSubjectOverride = staging.subjectOverride,
+            stagedMaterialKind = staging.materialKind,
+            stagedTargetDeckId = staging.targetDeckId,
             isUploadSheetOpen = staging.isOpen,
             isAnalyzingSheet = transient.isAnalyzing,
             analysisError = transient.analysisError,
@@ -179,7 +190,14 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
         initialValue = LernsteinUiState()
     )
 
-    fun openUploadSheet() {
+    fun openUploadSheet(
+        targetDeckId: Long? = null,
+        initialKind: UploadMaterialKind? = null
+    ) {
+        _stagedTargetDeckId.value = targetDeckId
+        if (initialKind != null) {
+            _stagedMaterialKind.value = initialKind
+        }
         _isUploadSheetOpen.value = true
     }
 
@@ -211,27 +229,55 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
         _stagedSubjectOverride.value = subject?.trim()?.takeIf { it.isNotBlank() }
     }
 
+    fun setStagedMaterialKind(kind: UploadMaterialKind) {
+        _stagedMaterialKind.value = kind
+    }
+
+    fun setStagedTargetDeckId(deckId: Long?) {
+        _stagedTargetDeckId.value = deckId
+    }
+
     fun analyzeStagedUploads() {
         val items = _stagedUploads.value
         if (items.isEmpty() || _isAnalyzingSheet.value) return
         val existingSubjects = uiState.value.subjects.map { it.name }
         val subjectOverride = _stagedSubjectOverride.value
+        val materialKind = _stagedMaterialKind.value
+        val targetDeck = _stagedTargetDeckId.value?.let { targetId ->
+            uiState.value.allDecks.firstOrNull { it.deck.id == targetId }
+        }
         _isUploadSheetOpen.value = false
 
         viewModelScope.launch {
             _isAnalyzingSheet.value = true
             _analysisError.value = null
             try {
-                val saved = repository.analyzeAndSaveUris(
-                    uris = items.map { it.uri },
-                    existingSubjects = existingSubjects,
-                    subjectOverride = subjectOverride
-                )
-                preferences.setSelectedSubject(saved.subject)
-                preferences.setSelectedDeckId(saved.deckId)
+                if (targetDeck != null) {
+                    repository.appendMaterialsToExistingDeck(
+                        deckId = targetDeck.deck.id,
+                        deckTitle = targetDeck.deck.title,
+                        subject = targetDeck.deck.subject,
+                        existingBricks = targetDeck.bricks,
+                        uris = items.map { it.uri },
+                        materialKind = materialKind
+                    )
+                    preferences.setSelectedSubject(targetDeck.deck.subject)
+                    preferences.setSelectedDeckId(targetDeck.deck.id)
+                } else {
+                    val saved = repository.analyzeAndSaveUris(
+                        uris = items.map { it.uri },
+                        existingSubjects = existingSubjects,
+                        subjectOverride = subjectOverride,
+                        materialKind = materialKind
+                    )
+                    preferences.setSelectedSubject(saved.subject)
+                    preferences.setSelectedDeckId(saved.deckId)
+                }
                 _isShowingSubjectsOverview.value = false
                 _stagedUploads.value = emptyList()
                 _stagedSubjectOverride.value = null
+                _stagedTargetDeckId.value = null
+                _stagedMaterialKind.value = UploadMaterialKind.THEORY_SHEET
                 _selectedBrickId.value = null
                 _studyAidState.value = StudyAidUiState.Idle
             } catch (e: TimeoutCancellationException) {
@@ -242,7 +288,7 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (e: Exception) {
                 Log.e(TAG, "Sheet analysis failed", e)
                 _analysisError.value = e.localizedMessage
-                    ?: "Der Lernzettel konnte nicht analysiert werden."
+                    ?: "Das Material konnte nicht analysiert werden."
             } finally {
                 _isAnalyzingSheet.value = false
             }

@@ -2,6 +2,8 @@ package com.example.ai
 
 import android.graphics.Bitmap
 import android.util.Log
+import com.example.data.BrickType
+import com.example.data.UploadMaterialKind
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -48,7 +50,9 @@ data class ParsedBrick(
     val title: String,
     val learningGoal: String,
     val difficulty: Int,
-    val orderIndex: Int
+    val orderIndex: Int,
+    val brickType: BrickType = BrickType.THEORY,
+    val taskContext: String? = null
 )
 
 data class ParsedStudyDeck(
@@ -125,20 +129,31 @@ class LernsteinAiService {
         fun buildSheetAnalysisPrompt(
             pageCount: Int,
             existingSubjects: List<String>,
-            subjectOverride: String?
+            subjectOverride: String?,
+            materialKind: UploadMaterialKind
         ): String {
             val subjectInstruction = when {
                 !subjectOverride.isNullOrBlank() ->
-                    "Ordne diesen Lernzettel zwingend dem Fach \"$subjectOverride\" zu (subject = \"$subjectOverride\")."
+                    "Ordne dieses Material zwingend dem Fach \"$subjectOverride\" zu (subject = \"$subjectOverride\")."
                 existingSubjects.isNotEmpty() ->
                     "Bereits vorhandene Fächer des Nutzers: ${existingSubjects.joinToString(", ")}. Wenn der Inhalt zu einem dieser Fächer passt, verwende exakt denselben Fachnamen in \"subject\"; erstelle nur dann einen neuen Fachnamen (z. B. \"Biologie\", \"Mathematik\", \"Informatik\", \"Geschichte\"), wenn keines passt."
                 else ->
                     "Bestimme das passende Schulfach oder Themengebiet (z. B. \"Biologie\", \"Mathematik\", \"Geschichte\", \"Informatik\")."
             }
 
+            val kindInstruction = when (materialKind) {
+                UploadMaterialKind.THEORY_SHEET ->
+                    "Es handelt sich um einen Lernzettel mit Lernstoff. Erzeuge Wissens-Bausteine mit brickType = \"THEORY\"."
+                UploadMaterialKind.WORKSHEET ->
+                    "Es handelt sich um ein Arbeitsblatt mit Aufgaben oder Übungen. Extrahiere die Aufgabenbereiche als konkrete Übungs-Bausteine mit brickType = \"WORKSHEET\", formuliere learningGoal als \"Ich kann ...\"-Kompetenz und speichere in taskContext eine knappe Zusammenfassung der konkreten Aufgabe vom Arbeitsblatt."
+                UploadMaterialKind.MIXED ->
+                    "Die Seiten enthalten sowohl Lernzettel-Theorie als auch Arbeitsblatt-Aufgaben. Kennzeichne Theorie-Bausteine mit brickType = \"THEORY\" und Übungs-/Aufgaben-Bausteine vom Arbeitsblatt mit brickType = \"WORKSHEET\" (inklusive taskContext mit der konkreten Aufgabe)."
+            }
+
             return """
-Analysiere ${if (pageCount > 1) "alle $pageCount hochgeladenen Seiten des Lernzettels bzw. Arbeitsblatts" else "den hochgeladenen Lernzettel, das Arbeitsblatt oder das Dokument"} sorgfältig als zusammengehöriges Thema.
-Zerlege den gesamten Lernstoff über alle Seiten hinweg in logische, aufeinander aufbauende Lern-Bausteine (4 bis 12 Bausteine), die Schritt für Schritt abgehakt werden können.
+Analysiere ${if (pageCount > 1) "alle $pageCount hochgeladenen Seiten" else "das hochgeladene Dokument bzw. Foto"} sorgfältig als zusammengehöriges Thema.
+$kindInstruction
+Zerlege den gesamten Stoff über alle Seiten hinweg in logische, aufeinander aufbauende Lern-Bausteine (4 bis 12 Bausteine).
 
 Regeln für die Extraktion:
 1. deckTitle: Ein kurzer, prägnanter Themen-Titel für das Gesamtthema (max. 5 Wörter, auf Deutsch).
@@ -148,6 +163,45 @@ Regeln für die Extraktion:
    - learningGoal: Ein prägnanter Satz, der mit "Ich kann " beginnt und beschreibt, was beherrscht werden muss.
    - difficulty: 1 = Grundlagen / Fundament, 2 = Aufbauwissen / Anwendung, 3 = Vertiefung / Transfer.
    - orderIndex: Fortlaufende Nummerierung ab 1 in didaktisch sinnvoller Reihenfolge.
+   - brickType: "THEORY" für Theorie/Wissen oder "WORKSHEET" für konkrete Arbeitsblatt-Übungen.
+   - taskContext: Optional (besonders bei WORKSHEET): knappe Zusammenfassung der zugehörigen Aufgabenstellung vom Blatt.
+
+Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
+""".trimIndent()
+        }
+
+        fun buildAppendWorksheetPrompt(
+            pageCount: Int,
+            deckTitle: String,
+            subject: String,
+            existingBrickTitles: List<String>,
+            materialKind: UploadMaterialKind
+        ): String {
+            val existingList = if (existingBrickTitles.isEmpty()) {
+                "Noch keine."
+            } else {
+                existingBrickTitles.joinToString("; ")
+            }
+            val kindHint = when (materialKind) {
+                UploadMaterialKind.THEORY_SHEET ->
+                    "Es handelt sich um ergänzende Lernzettel-Seiten (brickType = \"THEORY\")."
+                UploadMaterialKind.WORKSHEET ->
+                    "Es handelt sich um ein Arbeitsblatt mit Übungsaufgaben (brickType = \"WORKSHEET\"). Extrahiere die einzelnen Aufgaben/Aufgabengruppen als Übungs-Bausteine und halte in taskContext die jeweilige Aufgabenstellung fest."
+                UploadMaterialKind.MIXED ->
+                    "Die Seiten enthalten Theorie und Arbeitsblatt-Aufgaben. Nutze brickType = \"THEORY\" für Theorie und \"WORKSHEET\" für Aufgaben (mit taskContext)."
+            }
+
+            return """
+Der Nutzer erweitert das bestehende Lern-Thema "$deckTitle" (Fach: $subject) um ${if (pageCount > 1) "$pageCount neue Seiten" else "eine neue Seite"}.
+$kindHint
+
+Bereits vorhandene Bausteine in diesem Thema: $existingList
+
+Aufgabe:
+Extrahiere 2 bis 8 neue, ergänzende Lern- oder Übungs-Bausteine aus den hochgeladenen Seiten, sodass die Arbeitsblatt-Aufgaben bzw. neuen Inhalte direkt mitgelernt und abgehakt werden können. Vermeide exakte Duplikate der bereits vorhandenen Bausteine, sofern das Arbeitsblatt nicht gezielt neue Übungen dazu liefert.
+- deckTitle: "$deckTitle"
+- subject: "$subject"
+- bricks: Neue Bausteine mit orderIndex ab 1, brickType ("WORKSHEET" oder "THEORY") und taskContext (konkrete Aufgabe vom Arbeitsblatt, falls vorhanden).
 
 Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
 """.trimIndent()
@@ -164,8 +218,17 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
                         "title" to Schema.string(description = "Kurzer Name des Lern-Bausteins"),
                         "learningGoal" to Schema.string(description = "Lernziel im Format 'Ich kann ...'"),
                         "difficulty" to Schema.integer(description = "Schwierigkeitsgrad 1 (Fundament), 2 (Aufbau) oder 3 (Vertiefung)"),
-                        "orderIndex" to Schema.integer(description = "Didaktische Reihenfolge ab 1")
-                    )
+                        "orderIndex" to Schema.integer(description = "Didaktische Reihenfolge ab 1"),
+                        "brickType" to Schema.enumeration(
+                            values = listOf("THEORY", "WORKSHEET"),
+                            description = "THEORY für Lernstoff, WORKSHEET für Arbeitsblatt-Aufgaben"
+                        ),
+                        "taskContext" to Schema.string(
+                            description = "Konkrete Aufgabenstellung vom Arbeitsblatt",
+                            nullable = true
+                        )
+                    ),
+                    optionalProperties = listOf("taskContext")
                 ),
                 description = "Geordnete Liste der extrahierten Lern-Bausteine"
             )
@@ -174,8 +237,8 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
 
     private val studyAidSchema = Schema.obj(
         properties = mapOf(
-            "explanation" to Schema.string(description = "Klare, alltagsnahe Kurzerklärung des Unterthemas in 3-5 Sätzen"),
-            "mnemonic" to Schema.string(description = "Einprägsame Eselsbrücke oder kompakte Merkregel"),
+            "explanation" to Schema.string(description = "Klare, alltagsnahe Kurzerklärung oder Lösungsweg in 3-5 Sätzen"),
+            "mnemonic" to Schema.string(description = "Einprägsame Eselsbrücke, Merkregel oder typische Stolperfalle"),
             "quizQuestions" to Schema.array(
                 items = Schema.obj(
                     properties = mapOf(
@@ -294,66 +357,117 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
     suspend fun analyzeStudyMaterials(
         inputs: List<MultimodalInput>,
         existingSubjects: List<String>,
-        subjectOverride: String?
+        subjectOverride: String?,
+        materialKind: UploadMaterialKind
     ): ParsedStudyDeck {
         require(inputs.isNotEmpty()) { "Mindestens eine Seite ist erforderlich." }
 
-        val prompt: Content = content {
-            inputs.forEachIndexed { idx, input ->
-                if (inputs.size > 1) {
-                    text("Seite ${idx + 1}:")
-                }
-                when (input) {
-                    is MultimodalInput.ImageBitmap -> image(input.bitmap)
-                    is MultimodalInput.DocumentBytes -> inlineData(input.bytes, input.mimeType)
-                }
-            }
-            text(
-                buildSheetAnalysisPrompt(
-                    pageCount = inputs.size,
-                    existingSubjects = existingSubjects,
-                    subjectOverride = subjectOverride
-                )
+        val prompt = buildMultimodalContent(
+            inputs = inputs,
+            promptText = buildSheetAnalysisPrompt(
+                pageCount = inputs.size,
+                existingSubjects = existingSubjects,
+                subjectOverride = subjectOverride,
+                materialKind = materialKind
             )
-        }
+        )
 
-        return runWithFallback(
-            primary = primaryDeckModel,
-            fallback = fallbackDeckModel
-        ) { model ->
-            val buffer = StringBuilder()
-            model.generateContentStream(prompt).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
-                }
+        return executeDeckAnalysis(prompt, subjectOverride, materialKind)
+    }
+
+    suspend fun analyzeMaterialsForExistingDeck(
+        inputs: List<MultimodalInput>,
+        deckTitle: String,
+        subject: String,
+        existingBrickTitles: List<String>,
+        materialKind: UploadMaterialKind
+    ): List<ParsedBrick> {
+        require(inputs.isNotEmpty()) { "Mindestens eine Seite ist erforderlich." }
+
+        val prompt = buildMultimodalContent(
+            inputs = inputs,
+            promptText = buildAppendWorksheetPrompt(
+                pageCount = inputs.size,
+                deckTitle = deckTitle,
+                subject = subject,
+                existingBrickTitles = existingBrickTitles,
+                materialKind = materialKind
+            )
+        )
+
+        return executeDeckAnalysis(prompt, subjectOverride = subject, fallbackMaterialKind = materialKind).bricks
+    }
+
+    private fun buildMultimodalContent(
+        inputs: List<MultimodalInput>,
+        promptText: String
+    ): Content = content {
+        inputs.forEachIndexed { idx, input ->
+            if (inputs.size > 1) {
+                text("Seite ${idx + 1}:")
             }
-            val jsonString = buffer.toString()
-            if (jsonString.isBlank()) {
-                throw IllegalStateException("Die KI hat eine leere Antwort zurückgegeben.")
+            when (input) {
+                is MultimodalInput.ImageBitmap -> image(input.bitmap)
+                is MultimodalInput.DocumentBytes -> inlineData(input.bytes, input.mimeType)
             }
-            parseDeckJson(jsonString, subjectOverride)
         }
+        text(promptText)
+    }
+
+    private suspend fun executeDeckAnalysis(
+        prompt: Content,
+        subjectOverride: String?,
+        fallbackMaterialKind: UploadMaterialKind
+    ): ParsedStudyDeck = runWithFallback(
+        primary = primaryDeckModel,
+        fallback = fallbackDeckModel
+    ) { model ->
+        val buffer = StringBuilder()
+        model.generateContentStream(prompt).collect { chunk ->
+            val delta = chunk.text
+            if (!delta.isNullOrEmpty()) {
+                buffer.append(delta)
+            }
+        }
+        val jsonString = buffer.toString()
+        if (jsonString.isBlank()) {
+            throw IllegalStateException("Die KI hat eine leere Antwort zurückgegeben.")
+        }
+        parseDeckJson(jsonString, subjectOverride, fallbackMaterialKind)
     }
 
     suspend fun generateStudyAid(
         deckTitle: String,
         subject: String,
         brickTitle: String,
-        learningGoal: String
+        learningGoal: String,
+        brickType: BrickType,
+        taskContext: String?
     ): BrickStudyAid {
+        val worksheetBlock = if (brickType == BrickType.WORKSHEET) {
+            val contextDetail = taskContext?.takeIf { it.isNotBlank() } ?: learningGoal
+            """
+Hinweis: Dies ist ein Übungs-Baustein von einem Arbeitsblatt!
+Aufgabenstellung / Kontext: $contextDetail
+Erkläre in "explanation" einen klaren Schritt-für-Schritt-Lösungsweg bzw. Ansatz für diese Aufgabe (ohne nur das Endergebnis hinzuschreiben), nenne in "mnemonic" die wichtigste Regel oder typische Fehlerquelle/Stolperfalle und stelle 3 passende Kontrollfragen.
+""".trimIndent()
+        } else {
+            ""
+        }
+
         val promptContent: Content = content {
             text(
                 """
 Du bist ein geduldiger, motivierender Lern-Coach.
-Erstelle für folgenden Lern-Baustein aus dem Lernzettel "$deckTitle" (Fach: $subject) eine maßgeschneiderte Lernhilfe auf Deutsch:
+Erstelle für folgenden Lern-Baustein aus dem Thema "$deckTitle" (Fach: $subject) eine maßgeschneiderte Lernhilfe auf Deutsch:
 
 Baustein: $brickTitle
 Lernziel: $learningGoal
+$worksheetBlock
 
 Liefere im definierten JSON-Schema:
-1. explanation: Eine leicht verständliche, präzise Erklärung (3 bis 5 Sätze) mit einem anschaulichen Beispiel.
-2. mnemonic: Eine kreative Eselsbrücke oder ein einprägsamer Merksatz.
+1. explanation: Eine leicht verständliche, präzise Erklärung bzw. Schritt-für-Schritt-Hilfe (3 bis 5 Sätze) mit einem anschaulichen Beispiel.
+2. mnemonic: Eine kreative Eselsbrücke, Merkregel oder typische Stolperfalle.
 3. quizQuestions: Genau 3 kurze, eindeutige Multiple-Choice-Quizfragen (jeweils 3 bis 4 Antwortoptionen, korrekter 0-basierter Index und kurzes Feedback).
 """.trimIndent()
             )
@@ -378,12 +492,21 @@ Liefere im definierten JSON-Schema:
         }
     }
 
-    private fun parseDeckJson(jsonStr: String, subjectOverride: String?): ParsedStudyDeck {
+    private fun parseDeckJson(
+        jsonStr: String,
+        subjectOverride: String?,
+        fallbackMaterialKind: UploadMaterialKind
+    ): ParsedStudyDeck {
         val json = JSONObject(jsonStr)
         val deckTitle = json.getString("deckTitle").trim().ifBlank { "Neuer Lernzettel" }
         val rawSubject = json.optString("subject", "Allgemein").trim().ifBlank { "Allgemein" }
         val finalSubject = subjectOverride?.trim()?.takeIf { it.isNotBlank() } ?: rawSubject
         val bricksArray = json.getJSONArray("bricks")
+        val defaultType = if (fallbackMaterialKind == UploadMaterialKind.WORKSHEET) {
+            BrickType.WORKSHEET
+        } else {
+            BrickType.THEORY
+        }
         val bricks = (0 until bricksArray.length()).map { idx ->
             val obj = bricksArray.getJSONObject(idx)
             val rawGoal = obj.getString("learningGoal").trim()
@@ -392,11 +515,18 @@ Liefere im definierten JSON-Schema:
             } else {
                 "Ich kann $rawGoal"
             }
+            val rawType = obj.optString("brickType", defaultType.name)
+            val parsedType = runCatching { BrickType.valueOf(rawType) }.getOrDefault(defaultType)
+            val taskContext = obj.optString("taskContext", "").trim().takeIf {
+                it.isNotBlank() && it != "null"
+            }
             ParsedBrick(
                 title = obj.getString("title").trim(),
                 learningGoal = formattedGoal,
                 difficulty = obj.optInt("difficulty", 1).coerceIn(1, 3),
-                orderIndex = obj.optInt("orderIndex", idx + 1)
+                orderIndex = obj.optInt("orderIndex", idx + 1),
+                brickType = parsedType,
+                taskContext = taskContext
             )
         }.sortedBy { it.orderIndex }
 

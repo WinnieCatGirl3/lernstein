@@ -61,27 +61,16 @@ class StudyRepository(
     suspend fun analyzeAndSaveUris(
         uris: List<Uri>,
         existingSubjects: List<String>,
-        subjectOverride: String?
+        subjectOverride: String?,
+        materialKind: UploadMaterialKind
     ): SavedDeckInfo {
-        val maxDimension = if (uris.size > 3) MAX_IMAGE_DIMENSION_MULTI else MAX_IMAGE_DIMENSION_SINGLE
-        val inputs = withContext(Dispatchers.IO) {
-            var runningBytes = 0
-            uris.map { uri ->
-                val (input, approxBytes) = loadMultimodalInput(uri, maxDimension)
-                runningBytes += approxBytes
-                if (runningBytes > MAX_INLINE_BYTES) {
-                    throw IllegalArgumentException(
-                        "Die Dateien sind zusammen größer als 18 MB. Bitte wähle weniger oder kleinere Dateien."
-                    )
-                }
-                input
-            }
-        }
+        val inputs = loadInputsWithBudget(uris)
 
         val parsedDeck = aiService.analyzeStudyMaterials(
             inputs = inputs,
             existingSubjects = existingSubjects,
-            subjectOverride = subjectOverride
+            subjectOverride = subjectOverride,
+            materialKind = materialKind
         )
         val matchedSubject = existingSubjects.firstOrNull {
             it.equals(parsedDeck.subject, ignoreCase = true)
@@ -100,12 +89,66 @@ class StudyRepository(
                         learningGoal = brick.learningGoal,
                         difficulty = brick.difficulty,
                         orderIndex = brick.orderIndex,
-                        status = BrickStatus.NOT_LEARNED
+                        status = BrickStatus.NOT_LEARNED,
+                        brickType = brick.brickType,
+                        taskContext = brick.taskContext
                     )
                 }
             }
         )
         return SavedDeckInfo(deckId = deckId, subject = matchedSubject)
+    }
+
+    suspend fun appendMaterialsToExistingDeck(
+        deckId: Long,
+        deckTitle: String,
+        subject: String,
+        existingBricks: List<LearningBrickEntity>,
+        uris: List<Uri>,
+        materialKind: UploadMaterialKind
+    ): Int {
+        val inputs = loadInputsWithBudget(uris)
+        val newParsedBricks = aiService.analyzeMaterialsForExistingDeck(
+            inputs = inputs,
+            deckTitle = deckTitle,
+            subject = subject,
+            existingBrickTitles = existingBricks.map { it.title },
+            materialKind = materialKind
+        )
+        val baseOrder = studyDao.getMaxOrderIndex(deckId)
+        val entities = newParsedBricks.mapIndexed { idx, brick ->
+            LearningBrickEntity(
+                deckId = deckId,
+                title = brick.title,
+                learningGoal = brick.learningGoal,
+                difficulty = brick.difficulty,
+                orderIndex = baseOrder + idx + 1,
+                status = BrickStatus.NOT_LEARNED,
+                brickType = brick.brickType,
+                taskContext = brick.taskContext
+            )
+        }
+        if (entities.isNotEmpty()) {
+            studyDao.insertBricks(entities)
+        }
+        return entities.size
+    }
+
+    private suspend fun loadInputsWithBudget(uris: List<Uri>): List<MultimodalInput> {
+        val maxDimension = if (uris.size > 3) MAX_IMAGE_DIMENSION_MULTI else MAX_IMAGE_DIMENSION_SINGLE
+        return withContext(Dispatchers.IO) {
+            var runningBytes = 0
+            uris.map { uri ->
+                val (input, approxBytes) = loadMultimodalInput(uri, maxDimension)
+                runningBytes += approxBytes
+                if (runningBytes > MAX_INLINE_BYTES) {
+                    throw IllegalArgumentException(
+                        "Die Dateien sind zusammen größer als 18 MB. Bitte wähle weniger oder kleinere Dateien."
+                    )
+                }
+                input
+            }
+        }
     }
 
     suspend fun updateDeckMetadata(deckId: Long, subject: String, title: String) {
@@ -137,7 +180,9 @@ class StudyRepository(
             deckTitle = deck.title,
             subject = deck.subject,
             brickTitle = brick.title,
-            learningGoal = brick.learningGoal
+            learningGoal = brick.learningGoal,
+            brickType = brick.brickType,
+            taskContext = brick.taskContext
         )
         studyDao.updateBrickHelp(brickId = brick.id, helpJson = aid.toJsonString())
         return aid
