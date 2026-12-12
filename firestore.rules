@@ -1,0 +1,249 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 80 &&
+             data.email is string && data.email.size() > 0 && data.email.size() <= 120 &&
+             (data.role == 'student' || data.role == 'teacher') &&
+             (!('schoolDomain' in data) || (data.schoolDomain is string && data.schoolDomain.size() <= 120)) &&
+             (!('schoolClass' in data) || (data.schoolClass is string && data.schoolClass.size() <= 60)) &&
+             (!('learningFocus' in data) || (data.learningFocus in ['balanced', 'exam', 'step_by_step']));
+    }
+
+    function isValidClassroom(data) {
+      return data.classId is string && data.classId.size() > 0 && data.classId.size() <= 128 &&
+             data.teacherId is string && data.teacherId.size() > 0 && data.teacherId.size() <= 128 &&
+             (!('teacherName' in data) || (data.teacherName is string && data.teacherName.size() <= 80)) &&
+             data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+             data.subject is string && data.subject.size() > 0 && data.subject.size() <= 60 &&
+             data.joinCode is string && data.joinCode.size() >= 4 && data.joinCode.size() <= 10 &&
+             data.memberUids is list && data.memberUids.size() <= 50 &&
+             (data.memberUids.size() == 0 || data.memberUids[0] is string) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 500));
+    }
+
+    function isValidClassStudentProgress(data) {
+      return data.studentUid is string && data.studentUid.size() > 0 && data.studentUid.size() <= 128 &&
+             data.teacherId is string && data.teacherId.size() > 0 && data.teacherId.size() <= 128 &&
+             data.studentName is string && data.studentName.size() > 0 && data.studentName.size() <= 80 &&
+             data.progressPercent is int && data.progressPercent >= 0 && data.progressPercent <= 100 &&
+             data.completedOutsideApp is bool &&
+             (!('teacherNote' in data) || (data.teacherNote is string && data.teacherNote.size() <= 500));
+    }
+
+    function isValidClassroomCodeLookup(data) {
+      return data.joinCode is string && data.joinCode.size() >= 4 && data.joinCode.size() <= 10 &&
+             data.classId is string && data.classId.size() > 0 && data.classId.size() <= 128 &&
+             data.teacherId is string && data.teacherId.size() > 0 && data.teacherId.size() <= 128 &&
+             data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+             data.subject is string && data.subject.size() > 0 && data.subject.size() <= 60;
+    }
+
+    function isValidStudyDeck(data) {
+      return data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+             data.deckId is string && data.deckId.size() > 0 && data.deckId.size() <= 128 &&
+             data.title is string && data.title.size() > 0 && data.title.size() <= 120 &&
+             data.subject is string && data.subject.size() > 0 && data.subject.size() <= 60 &&
+             (!('sourceNote' in data) || (data.sourceNote is string && data.sourceNote.size() <= 1000)) &&
+             data.brickCount is int && data.brickCount >= 0 &&
+             data.masteredCount is int && data.masteredCount >= 0;
+    }
+
+    function isValidStudyBrick(data) {
+      return data.brickId is string && data.brickId.size() > 0 && data.brickId.size() <= 128 &&
+             data.deckId is string && data.deckId.size() > 0 && data.deckId.size() <= 128 &&
+             data.stepNumber is int && data.stepNumber >= 0 &&
+             data.title is string && data.title.size() > 0 && data.title.size() <= 150 &&
+             data.summary is string && data.summary.size() > 0 && data.summary.size() <= 1000 &&
+             data.mastered is bool &&
+             (data.difficulty in ['easy', 'medium', 'hard']) &&
+             (!('helpTip' in data) || (data.helpTip is string && data.helpTip.size() <= 1000));
+    }
+
+    // --- Users Collection ---
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'email', 'role', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'role', 'schoolDomain', 'schoolClass', 'learningFocus', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'schoolDomain', 'schoolClass', 'learningFocus', 'updatedAt']);
+
+      allow delete: if isOwner(userId);
+
+      // --- Nested User Decks ---
+      match /decks/{deckId} {
+        allow get, list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(deckId) &&
+                         incoming().userId == userId &&
+                         incoming().deckId == deckId &&
+                         incoming().keys().hasAll(['userId', 'deckId', 'title', 'subject', 'brickCount', 'masteredCount', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'deckId', 'title', 'subject', 'sourceNote', 'brickCount', 'masteredCount', 'createdAt', 'updatedAt']) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidStudyDeck(incoming());
+
+        allow update: if isOwner(userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().deckId == existing().deckId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidStudyDeck(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'sourceNote', 'brickCount', 'masteredCount', 'updatedAt']);
+
+        allow delete: if isOwner(userId);
+
+        // --- Nested Bricks in Deck ---
+        match /bricks/{brickId} {
+          allow get, list: if isOwner(userId);
+
+          allow create: if isOwner(userId) &&
+                           isValidId(brickId) &&
+                           incoming().deckId == deckId &&
+                           incoming().brickId == brickId &&
+                           incoming().keys().hasAll(['brickId', 'deckId', 'stepNumber', 'title', 'summary', 'mastered', 'difficulty', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['brickId', 'deckId', 'stepNumber', 'title', 'summary', 'mastered', 'difficulty', 'helpTip', 'createdAt', 'updatedAt']) &&
+                           incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                           incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                           isValidStudyBrick(incoming());
+
+          allow update: if isOwner(userId) &&
+                           incoming().brickId == existing().brickId &&
+                           incoming().deckId == existing().deckId &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                           isValidStudyBrick(incoming()) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['stepNumber', 'title', 'summary', 'mastered', 'difficulty', 'helpTip', 'updatedAt']);
+
+          allow delete: if isOwner(userId);
+        }
+      }
+    }
+
+    // --- Classroom Join Codes (direct get-only lookup, list blocked to prevent enumeration) ---
+    match /classroomCodes/{joinCode} {
+      allow get: if isSignedIn() && isValidId(joinCode);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(joinCode) &&
+                       incoming().teacherId == request.auth.uid &&
+                       incoming().joinCode == joinCode &&
+                       incoming().keys().hasAll(['joinCode', 'classId', 'teacherId', 'name', 'subject', 'createdAt']) &&
+                       incoming().keys().hasOnly(['joinCode', 'classId', 'teacherId', 'name', 'subject', 'createdAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       isValidClassroomCodeLookup(incoming());
+
+      allow delete: if isSignedIn() && existing().teacherId == request.auth.uid;
+    }
+
+    // --- Classrooms Collection ---
+    match /classrooms/{classId} {
+      allow get: if isSignedIn() && isValidId(classId) && (existing().teacherId == request.auth.uid || (request.auth.uid in existing().memberUids));
+      allow list: if isSignedIn() && (existing().teacherId == request.auth.uid || (request.auth.uid in existing().memberUids));
+
+      allow create: if isSignedIn() &&
+                       isValidId(classId) &&
+                       incoming().teacherId == request.auth.uid &&
+                       incoming().classId == classId &&
+                       incoming().keys().hasAll(['classId', 'teacherId', 'name', 'subject', 'joinCode', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['classId', 'teacherId', 'teacherName', 'name', 'subject', 'joinCode', 'memberUids', 'notes', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidClassroom(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(classId) &&
+                       incoming().classId == existing().classId &&
+                       incoming().teacherId == existing().teacherId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidClassroom(incoming()) &&
+                       (
+                         // Case 1: Teacher updates class metadata
+                         (existing().teacherId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'subject', 'teacherName', 'notes', 'memberUids', 'updatedAt'])) ||
+                         // Case 2: Student joins class by appending themselves to memberUids
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                          incoming().memberUids.hasAll(existing().memberUids) &&
+                          (incoming().memberUids.size() == existing().memberUids.size() + 1 ||
+                           (request.auth.uid in existing().memberUids && incoming().memberUids.size() == existing().memberUids.size())) &&
+                          request.auth.uid in incoming().memberUids)
+                       );
+
+      allow delete: if isSignedIn() && isValidId(classId) && existing().teacherId == request.auth.uid;
+
+      // --- Student Progress in Classroom ---
+      match /studentProgress/{studentUid} {
+        allow get: if isSignedIn() &&
+                      isValidId(studentUid) &&
+                      (existing().teacherId == request.auth.uid || request.auth.uid == studentUid);
+        allow list: if isSignedIn() &&
+                       (existing().teacherId == request.auth.uid || existing().studentUid == request.auth.uid);
+
+        allow create: if isSignedIn() &&
+                         isValidId(studentUid) &&
+                         incoming().studentUid == studentUid &&
+                         incoming().teacherId == get(/databases/$(database)/documents/classrooms/$(classId)).data.teacherId &&
+                         (incoming().teacherId == request.auth.uid || request.auth.uid == studentUid) &&
+                         incoming().keys().hasAll(['studentUid', 'teacherId', 'studentName', 'progressPercent', 'completedOutsideApp', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['studentUid', 'teacherId', 'studentName', 'progressPercent', 'completedOutsideApp', 'teacherNote', 'updatedAt']) &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidClassStudentProgress(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(studentUid) &&
+                         incoming().studentUid == existing().studentUid &&
+                         incoming().teacherId == existing().teacherId &&
+                         (existing().teacherId == request.auth.uid || request.auth.uid == studentUid) &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidClassStudentProgress(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['studentName', 'progressPercent', 'completedOutsideApp', 'teacherNote', 'updatedAt']);
+
+        allow delete: if isSignedIn() &&
+                         isValidId(studentUid) &&
+                         existing().teacherId == request.auth.uid;
+      }
+    }
+  }
+}

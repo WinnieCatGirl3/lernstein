@@ -1,0 +1,447 @@
+package com.example.data
+
+import android.content.Context
+import android.util.Log
+import androidx.annotation.Keep
+import com.example.R
+import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.tasks.await
+import org.json.JSONArray
+import org.json.JSONObject
+
+private const val TAG = "FirestoreRepository"
+
+enum class OperationType(val value: String) {
+    CREATE("create"),
+    UPDATE("update"),
+    DELETE("delete"),
+    LIST("list"),
+    GET("get"),
+    WRITE("write"),
+}
+
+fun handleFirestoreError(exception: Throwable, operationType: OperationType, path: String?): String {
+    val causes = generateSequence(exception) { it.cause }
+    val rootError = causes.firstOrNull { it is FirebaseFirestoreException }
+        ?: causes.firstOrNull { it !is CancellationException }
+        ?: exception
+
+    val auth = FirebaseAuth.getInstance()
+    val currentUser = auth.currentUser
+
+    val providerInfoList = currentUser?.providerData?.map { provider ->
+        JSONObject().apply {
+            put("providerId", provider.providerId)
+            put("email", provider.email)
+        }
+    } ?: emptyList()
+
+    val authInfoJson = JSONObject().apply {
+        put("userId", currentUser?.uid)
+        put("email", currentUser?.email)
+        put("emailVerified", currentUser?.isEmailVerified)
+        put("tenantId", currentUser?.tenantId)
+        put("providerInfo", JSONArray(providerInfoList))
+    }
+
+    val errorInfoJson = JSONObject().apply {
+        put("error", rootError.message ?: rootError.toString())
+        put("operationType", operationType.value)
+        put("path", path)
+        put("authInfo", authInfoJson)
+    }
+
+    val jsonString = errorInfoJson.toString()
+    Log.e("FirestoreError", "Firestore Error: $jsonString")
+    return jsonString
+}
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreUserProfile(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val email: String = "",
+    val role: String = "student",
+    val schoolDomain: String? = null,
+    val schoolClass: String? = null,
+    val learningFocus: String = "balanced",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreClassroom(
+    @DocumentId val id: String = "",
+    val classId: String = "",
+    val teacherId: String = "",
+    val teacherName: String = "",
+    val name: String = "",
+    val subject: String = "",
+    val joinCode: String = "",
+    val memberUids: List<String> = emptyList(),
+    val notes: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreClassStudentProgress(
+    @DocumentId val id: String = "",
+    val studentUid: String = "",
+    val teacherId: String = "",
+    val studentName: String = "",
+    val progressPercent: Int = 0,
+    val completedOutsideApp: Boolean = false,
+    val teacherNote: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+class FirestoreRepository(
+    private val db: FirebaseFirestore
+) {
+    companion object {
+        fun create(context: Context): FirestoreRepository {
+            val databaseId = context.applicationContext.getString(R.string.firestore_database_id)
+            val db = FirebaseFirestore.getInstance(databaseId)
+            return FirestoreRepository(db)
+        }
+    }
+
+    private val auth = Firebase.auth
+
+    private fun requireUserId(): String {
+        return auth.currentUser?.uid
+            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+    }
+
+    suspend fun fetchUserProfile(): Result<FirestoreUserProfile?> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val path = "users/$uid"
+        return try {
+            val snapshot = db.collection("users").document(uid).get().await()
+            if (!snapshot.exists()) {
+                Result.success(null)
+            } else {
+                val profile = snapshot.toObject(
+                    FirestoreUserProfile::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+                Result.success(profile)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveUserProfile(
+        displayName: String,
+        email: String,
+        role: String,
+        schoolDomain: String?,
+        schoolClass: String?,
+        learningFocus: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val docRef = db.collection("users").document(uid)
+        val path = docRef.path
+        return try {
+            val snapshot = docRef.get().await()
+            val cleanName = displayName.trim().ifBlank { "Lernstein Nutzer" }.take(80)
+            val cleanEmail = email.trim().ifBlank { "unknown@lernstein.app" }.take(120)
+            val cleanRole = if (role == "teacher") "teacher" else "student"
+            val cleanFocus = if (learningFocus in listOf("balanced", "exam", "step_by_step")) learningFocus else "balanced"
+
+            if (!snapshot.exists()) {
+                val createPayload = mutableMapOf<String, Any>(
+                    "userId" to uid,
+                    "displayName" to cleanName,
+                    "email" to cleanEmail,
+                    "role" to cleanRole,
+                    "learningFocus" to cleanFocus,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (!schoolDomain.isNullOrBlank()) {
+                    createPayload["schoolDomain"] = schoolDomain.trim().take(120)
+                }
+                if (!schoolClass.isNullOrBlank()) {
+                    createPayload["schoolClass"] = schoolClass.trim().take(60)
+                }
+                docRef.set(createPayload).await()
+            } else {
+                val updatePayload = mutableMapOf<String, Any>(
+                    "displayName" to cleanName,
+                    "role" to cleanRole,
+                    "learningFocus" to cleanFocus,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (!schoolDomain.isNullOrBlank()) {
+                    updatePayload["schoolDomain"] = schoolDomain.trim().take(120)
+                }
+                if (!schoolClass.isNullOrBlank()) {
+                    updatePayload["schoolClass"] = schoolClass.trim().take(60)
+                }
+                docRef.update(updatePayload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createClassroom(
+        classId: String,
+        name: String,
+        subject: String,
+        teacherName: String,
+        joinCode: String,
+        notes: String
+    ): Result<Unit> {
+        val cleanClassId = classId.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        val cleanJoinCode = joinCode.trim().uppercase().replace(Regex("[^a-zA-Z0-9_\\-]"), "-")
+        val path = "classrooms/$cleanClassId"
+        return try {
+            val uid = requireUserId()
+            val classRef = db.collection("classrooms").document(cleanClassId)
+            val codeRef = db.collection("classroomCodes").document(cleanJoinCode)
+
+            val classPayload = mapOf(
+                "classId" to cleanClassId,
+                "teacherId" to uid,
+                "teacherName" to teacherName.trim().ifBlank { "Lehrkraft" }.take(80),
+                "name" to name.trim().take(100),
+                "subject" to subject.trim().take(60),
+                "joinCode" to cleanJoinCode.take(10),
+                "memberUids" to emptyList<String>(),
+                "notes" to notes.trim().take(500),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val codePayload = mapOf(
+                "joinCode" to cleanJoinCode.take(10),
+                "classId" to cleanClassId,
+                "teacherId" to uid,
+                "name" to name.trim().take(100),
+                "subject" to subject.trim().take(60),
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            db.runBatch { batch ->
+                batch.set(classRef, classPayload)
+                batch.set(codeRef, codePayload)
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun joinClassroomByCode(
+        joinCode: String,
+        studentName: String
+    ): Result<FirestoreClassroom?> {
+        val cleanCode = joinCode.trim().uppercase().replace(Regex("[^a-zA-Z0-9_\\-]"), "-")
+        if (cleanCode.length < 4) return Result.success(null)
+        val lookupPath = "classroomCodes/$cleanCode"
+        return try {
+            val uid = requireUserId()
+            val codeSnapshot = db.collection("classroomCodes").document(cleanCode).get().await()
+            if (!codeSnapshot.exists()) {
+                return Result.success(null)
+            }
+            val classId = codeSnapshot.getString("classId") ?: return Result.success(null)
+            val teacherId = codeSnapshot.getString("teacherId") ?: return Result.success(null)
+            val className = codeSnapshot.getString("name") ?: "Klasse"
+            val subject = codeSnapshot.getString("subject") ?: "Allgemein"
+
+            val classRef = db.collection("classrooms").document(classId)
+            classRef.update(
+                mapOf(
+                    "memberUids" to FieldValue.arrayUnion(uid),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            val progressRef = classRef.collection("studentProgress").document(uid)
+            val progressSnap = progressRef.get().await()
+            if (!progressSnap.exists()) {
+                progressRef.set(
+                    mapOf(
+                        "studentUid" to uid,
+                        "teacherId" to teacherId,
+                        "studentName" to studentName.trim().ifBlank { "Schüler" }.take(80),
+                        "progressPercent" to 0,
+                        "completedOutsideApp" to false,
+                        "teacherNote" to "",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            Result.success(
+                FirestoreClassroom(
+                    id = classId,
+                    classId = classId,
+                    teacherId = teacherId,
+                    name = className,
+                    subject = subject,
+                    joinCode = cleanCode
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, lookupPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateStudentProgress(
+        classId: String,
+        studentUid: String,
+        studentName: String,
+        progressPercent: Int,
+        completedOutsideApp: Boolean,
+        teacherNote: String
+    ): Result<Unit> {
+        val cleanClassId = classId.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        val cleanStudentUid = studentUid.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        val path = "classrooms/$cleanClassId/studentProgress/$cleanStudentUid"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("classrooms")
+                .document(cleanClassId)
+                .collection("studentProgress")
+                .document(cleanStudentUid)
+
+            val snap = docRef.get().await()
+            if (!snap.exists()) {
+                val payload = mapOf(
+                    "studentUid" to cleanStudentUid,
+                    "teacherId" to uid,
+                    "studentName" to studentName.trim().ifBlank { "Schüler" }.take(80),
+                    "progressPercent" to progressPercent.coerceIn(0, 100),
+                    "completedOutsideApp" to completedOutsideApp,
+                    "teacherNote" to teacherNote.trim().take(500),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(payload).await()
+            } else {
+                val updatePayload = mapOf(
+                    "studentName" to studentName.trim().ifBlank { "Schüler" }.take(80),
+                    "progressPercent" to progressPercent.coerceIn(0, 100),
+                    "completedOutsideApp" to completedOutsideApp,
+                    "teacherNote" to teacherNote.trim().take(500),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.update(updatePayload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncDeckToCloud(deckWithBricks: DeckWithBricks): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val deckId = "deck_${deckWithBricks.deck.id}"
+        val deckRef = db.collection("users").document(uid).collection("decks").document(deckId)
+        val path = deckRef.path
+        return try {
+            val masteredCount = deckWithBricks.bricks.count { it.status == BrickStatus.MASTERED }
+            val snap = deckRef.get().await()
+            val sourceNote = "${deckWithBricks.deck.subject.trim()}: ${deckWithBricks.deck.title.trim()}".take(1000)
+            if (!snap.exists()) {
+                val createDeck = mapOf(
+                    "userId" to uid,
+                    "deckId" to deckId,
+                    "title" to deckWithBricks.deck.title.trim().take(120),
+                    "subject" to deckWithBricks.deck.subject.trim().take(60),
+                    "sourceNote" to sourceNote,
+                    "brickCount" to deckWithBricks.bricks.size,
+                    "masteredCount" to masteredCount,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                deckRef.set(createDeck).await()
+            } else {
+                val updateDeck = mapOf(
+                    "title" to deckWithBricks.deck.title.trim().take(120),
+                    "subject" to deckWithBricks.deck.subject.trim().take(60),
+                    "sourceNote" to sourceNote,
+                    "brickCount" to deckWithBricks.bricks.size,
+                    "masteredCount" to masteredCount,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                deckRef.update(updateDeck).await()
+            }
+
+            deckWithBricks.bricks.forEach { brick ->
+                val brickDocId = "brick_${brick.id}"
+                val brickRef = deckRef.collection("bricks").document(brickDocId)
+                val diffLabel = when (brick.difficulty) {
+                    1 -> "easy"
+                    3 -> "hard"
+                    else -> "medium"
+                }
+                val brickSnap = brickRef.get().await()
+                if (!brickSnap.exists()) {
+                    val createBrick = mapOf(
+                        "brickId" to brickDocId,
+                        "deckId" to deckId,
+                        "stepNumber" to brick.orderIndex,
+                        "title" to brick.title.trim().take(150),
+                        "summary" to brick.learningGoal.trim().ifBlank { brick.title }.take(1000),
+                        "mastered" to (brick.status == BrickStatus.MASTERED),
+                        "difficulty" to diffLabel,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    brickRef.set(createBrick).await()
+                } else {
+                    val updateBrick = mapOf(
+                        "stepNumber" to brick.orderIndex,
+                        "title" to brick.title.trim().take(150),
+                        "summary" to brick.learningGoal.trim().ifBlank { brick.title }.take(1000),
+                        "mastered" to (brick.status == BrickStatus.MASTERED),
+                        "difficulty" to diffLabel,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    brickRef.update(updateBrick).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+}

@@ -114,6 +114,16 @@ interface StudyDao {
     @Query("UPDATE class_students SET progressPercent = :progressPercent WHERE id = :studentId")
     suspend fun updateClassStudentProgress(studentId: Long, progressPercent: Int)
 
+    @Query("UPDATE class_students SET progressPercent = :progressPercent, note = :note WHERE id = :studentId")
+    suspend fun updateClassStudentDetails(studentId: Long, progressPercent: Int, note: String)
+
+    @Query("SELECT * FROM class_rooms WHERE id = :classRoomId LIMIT 1")
+    suspend fun getClassRoomById(classRoomId: Long): ClassRoomEntity?
+
+    @Transaction
+    @Query("SELECT * FROM study_decks WHERE id = :deckId LIMIT 1")
+    suspend fun getDeckWithBricksById(deckId: Long): DeckWithBricks?
+
     @Query("DELETE FROM class_students WHERE id = :studentId")
     suspend fun deleteClassStudentById(studentId: Long)
 }

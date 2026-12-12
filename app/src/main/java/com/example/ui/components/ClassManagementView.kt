@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,22 +20,28 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,12 +84,14 @@ fun ClassManagementView(
     onDeleteStudent: (Long) -> Unit,
     onOpenDeck: (deckId: Long, subject: String) -> Unit,
     onCodeCopied: (String) -> Unit,
+    onUpdateStudentDetails: ((studentId: Long, progressPercent: Int, note: String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var showCreateClassDialog by rememberSaveable { mutableStateOf(false) }
     var addStudentTargetClassId by rememberSaveable { mutableStateOf<Long?>(null) }
     var assignTopicsTargetClass by remember { mutableStateOf<ClassRoomWithDetails?>(null) }
+    var evaluatingStudent by remember { mutableStateOf<com.example.data.ClassStudentEntity?>(null) }
 
     Column(
         modifier = modifier
@@ -201,11 +210,27 @@ fun ClassManagementView(
                         onOpenDeck = { deckId ->
                             onOpenDeck(deckId, details.classRoom.subject)
                         },
-                        onDeleteClass = { onDeleteClass(details.classRoom.id) }
+                        onDeleteClass = { onDeleteClass(details.classRoom.id) },
+                        onEvaluateStudent = { evaluatingStudent = it }
                     )
                 }
             }
         }
+    }
+
+    evaluatingStudent?.let { student ->
+        TeacherEvaluationDialog(
+            student = student,
+            onDismiss = { evaluatingStudent = null },
+            onSave = { progress, note ->
+                evaluatingStudent = null
+                if (onUpdateStudentDetails != null) {
+                    onUpdateStudentDetails(student.id, progress, note)
+                } else {
+                    onUpdateStudentProgress(student.id, progress)
+                }
+            }
+        )
     }
 
     if (showCreateClassDialog) {
@@ -251,7 +276,8 @@ private fun ClassRoomCard(
     onUpdateStudentProgress: (Long, Int) -> Unit,
     onDeleteStudent: (Long) -> Unit,
     onOpenDeck: (Long) -> Unit,
-    onDeleteClass: () -> Unit
+    onDeleteClass: () -> Unit,
+    onEvaluateStudent: (com.example.data.ClassStudentEntity) -> Unit
 ) {
     val brickColors = LocalBrickColors.current
     val classRoom = details.classRoom
@@ -424,7 +450,11 @@ private fun ClassRoomCard(
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                            modifier = Modifier.fillMaxWidth()
+                            onClick = { onEvaluateStudent(student) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("student_row_${student.id}")
                         ) {
                             Row(
                                 modifier = Modifier
@@ -482,6 +512,17 @@ private fun ClassRoomCard(
                                             imageVector = Icons.Rounded.Add,
                                             contentDescription = null,
                                             modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onEvaluateStudent(student) },
+                                        modifier = Modifier.testTag("evaluate_student_button_${student.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Edit,
+                                            contentDescription = stringResource(R.string.teacher_evaluate_student_title),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
                                     IconButton(onClick = { onDeleteStudent(student.id) }) {
@@ -665,3 +706,149 @@ private fun AssignTopicsToClassDialog(
         }
     )
 }
+
+@Composable
+private fun TeacherEvaluationDialog(
+    student: com.example.data.ClassStudentEntity,
+    onDismiss: () -> Unit,
+    onSave: (progressPercent: Int, note: String) -> Unit
+) {
+    val context = LocalContext.current
+    var progress by rememberSaveable { mutableStateOf(student.progressPercent) }
+    var note by rememberSaveable { mutableStateOf(student.note) }
+    var outsideAppChecked by rememberSaveable {
+        mutableStateOf(student.note.contains("Außerhalb der App", ignoreCase = true) || student.progressPercent == 100)
+    }
+
+    val reportText = stringResource(
+        R.string.teacher_report_title,
+        student.name
+    ) + "\n" +
+        "Fortschritt: ${progress}%\n" +
+        (if (outsideAppChecked) "Status: Außerhalb der App erbracht / Mündlich bestanden\n" else "") +
+        (if (note.isNotBlank()) "Notiz: $note\n" else "")
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text(
+                    text = stringResource(R.string.teacher_evaluate_student_title),
+                    style = MaterialTheme.typography.titleLarge
+                )
+                Text(
+                    text = student.name,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.teacher_evaluate_student_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                FilterChip(
+                    selected = outsideAppChecked,
+                    onClick = {
+                        outsideAppChecked = !outsideAppChecked
+                        if (outsideAppChecked) {
+                            progress = 100
+                            if (!note.contains("Außerhalb der App")) {
+                                note = (note + " [Außerhalb der App erbracht]").trim()
+                            }
+                        }
+                    },
+                    leadingIcon = {
+                        if (outsideAppChecked) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.teacher_manual_pass_chip),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    },
+                    modifier = Modifier.testTag("outside_app_pass_chip")
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Lernstand: $progress%",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(0, 25, 50, 75, 100).forEach { p ->
+                            FilterChip(
+                                selected = progress == p,
+                                onClick = { progress = p },
+                                label = { Text("$p%") },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text(stringResource(R.string.teacher_student_note_label)) },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("student_eval_note_input")
+                )
+
+                OutlinedButton(
+                    onClick = {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "Lernstand · ${student.name}")
+                            putExtra(Intent.EXTRA_TEXT, reportText)
+                        }
+                        context.startActivity(Intent.createChooser(shareIntent, "Lernstandsbericht teilen"))
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.teacher_export_report_button))
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(progress, note) },
+                modifier = Modifier.testTag("save_student_eval_button")
+            ) {
+                Text(stringResource(R.string.action_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        }
+    )
+}
+

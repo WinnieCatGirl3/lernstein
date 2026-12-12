@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.speech.tts.TextToSpeech
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -29,6 +30,8 @@ import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -44,16 +47,22 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 import com.example.R
 import com.example.ai.BrickHelpContent
 import com.example.ai.BrickQuizSet
@@ -81,6 +90,36 @@ fun BrickDetailContent(
 ) {
     val brickColors = LocalBrickColors.current
     val scrollState = rememberScrollState()
+    val context = LocalContext.current
+    var tts by remember { mutableStateOf<TextToSpeech?>(null) }
+    var isSpeaking by remember { mutableStateOf(false) }
+
+    DisposableEffect(context) {
+        var localTts: TextToSpeech? = null
+        localTts = TextToSpeech(context) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                localTts?.language = Locale.GERMAN
+                tts = localTts
+            }
+        }
+        onDispose {
+            localTts?.stop()
+            localTts?.shutdown()
+        }
+    }
+
+    fun toggleSpeak(textToRead: String) {
+        val engine = tts ?: return
+        if (isSpeaking) {
+            engine.stop()
+            isSpeaking = false
+        } else {
+            engine.stop()
+            engine.language = Locale.GERMAN
+            engine.speak(textToRead, TextToSpeech.QUEUE_FLUSH, null, "brick_tts_${brick.id}")
+            isSpeaking = true
+        }
+    }
 
     Column(
         modifier = modifier
@@ -204,6 +243,27 @@ fun BrickDetailContent(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = {
+                        val toSpeak = buildString {
+                            append(brick.title)
+                            append(". ")
+                            append(brick.learningGoal)
+                            if (!brick.taskContext.isNullOrBlank()) {
+                                append(". ")
+                                append(brick.taskContext)
+                            }
+                        }
+                        toggleSpeak(toSpeak)
+                    },
+                    modifier = Modifier.testTag("speak_brick_button")
+                ) {
+                    Icon(
+                        imageVector = if (isSpeaking) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                        contentDescription = stringResource(if (isSpeaking) R.string.action_stop_speak else R.string.action_speak),
+                        tint = if (isSpeaking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 if (isTeacherMode && onEditBrickClick != null) {
                     IconButton(
                         onClick = onEditBrickClick,
@@ -217,7 +277,10 @@ fun BrickDetailContent(
                 }
                 if (showCloseButton) {
                     IconButton(
-                        onClick = onClose,
+                        onClick = {
+                            tts?.stop()
+                            onClose()
+                        },
                         modifier = Modifier.testTag("close_brick_detail_button")
                     ) {
                         Icon(

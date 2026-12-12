@@ -270,8 +270,26 @@ class StudyRepository(
         )
     }
 
+    suspend fun updateStudentDetails(studentId: Long, progressPercent: Int, note: String) {
+        studyDao.updateClassStudentDetails(
+            studentId = studentId,
+            progressPercent = progressPercent.coerceIn(0, 100),
+            note = note.trim()
+        )
+    }
+
     suspend fun deleteStudentFromClass(studentId: Long) {
         studyDao.deleteClassStudentById(studentId)
+    }
+
+    suspend fun getDeckWithBricksById(deckId: Long): DeckWithBricks? {
+        return studyDao.getDeckWithBricksById(deckId)?.let { deckWithBricks ->
+            deckWithBricks.copy(bricks = deckWithBricks.bricks.sortedBy { it.orderIndex })
+        }
+    }
+
+    suspend fun getClassRoomById(classRoomId: Long): ClassRoomEntity? {
+        return studyDao.getClassRoomById(classRoomId)
     }
 
     suspend fun joinClassByCode(joinCode: String, studentName: String): String? {
@@ -288,6 +306,34 @@ class StudyRepository(
             )
         )
         return classRoom.name
+    }
+
+    suspend fun upsertCloudJoinedClassRoom(
+        name: String,
+        subject: String,
+        joinCode: String,
+        studentName: String
+    ): String {
+        val cleanCode = joinCode.trim().uppercase()
+        val existing = studyDao.getClassRoomByJoinCode(cleanCode)
+        val classRoomId = existing?.id ?: studyDao.insertClassRoom(
+            ClassRoomEntity(
+                name = name.trim().ifBlank { "Klasse" },
+                subject = subject.trim().ifBlank { "Allgemein" },
+                joinCode = cleanCode,
+                notes = ""
+            )
+        )
+        val cleanStudent = studentName.trim().ifBlank { "Schüler" }
+        studyDao.insertClassStudent(
+            ClassStudentEntity(
+                classRoomId = classRoomId,
+                name = cleanStudent,
+                progressPercent = 0,
+                note = ""
+            )
+        )
+        return existing?.name ?: name.trim().ifBlank { "Klasse" }
     }
 
     suspend fun getOrGenerateBrickHelp(

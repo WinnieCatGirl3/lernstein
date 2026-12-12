@@ -1,0 +1,129 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User profile with role, school domain, class and learning preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["student", "teacher"] },
+        "schoolDomain": { "type": "string" },
+        "schoolClass": { "type": "string" },
+        "learningFocus": { "type": "string", "enum": ["balanced", "exam", "step_by_step"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "email", "role", "createdAt", "updatedAt"]
+    },
+    "Classroom": {
+      "title": "Classroom",
+      "description": "A school classroom created by a teacher with join code and student members.",
+      "type": "object",
+      "properties": {
+        "classId": { "type": "string" },
+        "teacherId": { "type": "string" },
+        "teacherName": { "type": "string" },
+        "name": { "type": "string" },
+        "subject": { "type": "string" },
+        "joinCode": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["classId", "teacherId", "name", "subject", "joinCode", "memberUids", "createdAt", "updatedAt"]
+    },
+    "ClassStudentProgress": {
+      "title": "ClassStudentProgress",
+      "description": "Student progress record within a classroom, including teacher manual assessment.",
+      "type": "object",
+      "properties": {
+        "studentUid": { "type": "string" },
+        "teacherId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "progressPercent": { "type": "integer" },
+        "completedOutsideApp": { "type": "boolean" },
+        "teacherNote": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studentUid", "teacherId", "studentName", "progressPercent", "completedOutsideApp", "updatedAt"]
+    },
+    "StudyDeck": {
+      "title": "StudyDeck",
+      "description": "A learning deck containing structured learning bricks.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "deckId": { "type": "string" },
+        "title": { "type": "string" },
+        "subject": { "type": "string" },
+        "sourceNote": { "type": "string" },
+        "brickCount": { "type": "integer" },
+        "masteredCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "deckId", "title", "subject", "brickCount", "masteredCount", "createdAt", "updatedAt"]
+    },
+    "StudyBrick": {
+      "title": "StudyBrick",
+      "description": "A single modular learning brick within a study deck.",
+      "type": "object",
+      "properties": {
+        "brickId": { "type": "string" },
+        "deckId": { "type": "string" },
+        "stepNumber": { "type": "integer" },
+        "title": { "type": "string" },
+        "summary": { "type": "string" },
+        "mastered": { "type": "boolean" },
+        "difficulty": { "type": "string", "enum": ["easy", "medium", "hard"] },
+        "helpTip": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["brickId", "deckId", "stepNumber", "title", "summary", "mastered", "difficulty", "createdAt", "updatedAt"]
+    },
+    "ClassroomCodeLookup": {
+      "title": "ClassroomCodeLookup",
+      "description": "Lookup index mapping a classroom join code to its classId for direct join.",
+      "type": "object",
+      "properties": {
+        "joinCode": { "type": "string" },
+        "classId": { "type": "string" },
+        "teacherId": { "type": "string" },
+        "name": { "type": "string" },
+        "subject": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["joinCode", "classId", "teacherId", "name", "subject", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "User profile with role, school context, and preferences."
+    },
+    "/classrooms/{classId}": {
+      "schema": "Classroom",
+      "description": "School classrooms managed by teachers and accessible to member students."
+    },
+    "/classroomCodes/{joinCode}": {
+      "schema": "ClassroomCodeLookup",
+      "description": "Direct get-only join code lookup mapping code to classroom."
+    },
+    "/classrooms/{classId}/studentProgress/{studentUid}": {
+      "schema": "ClassStudentProgress",
+      "description": "Evaluation and progress of a student in a classroom."
+    },
+    "/users/{userId}/decks/{deckId}": {
+      "schema": "StudyDeck",
+      "description": "User learning decks."
+    },
+    "/users/{userId}/decks/{deckId}/bricks/{brickId}": {
+      "schema": "StudyBrick",
+      "description": "Learning bricks within a user deck."
+    }
+  }
+}

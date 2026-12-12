@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.app.Application
 import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -65,6 +66,7 @@ import androidx.compose.material.icons.rounded.PostAdd
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -78,6 +80,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -123,6 +126,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
 import com.example.data.BrickLayoutMode
 import com.example.data.BrickStatus
@@ -136,7 +141,6 @@ import com.example.data.UserProfileConfig
 import com.example.data.UserRole
 import com.example.ui.components.BrickDetailContent
 import com.example.ui.components.BrickEditorDialog
-import com.example.ui.components.BrickSearchLauncherBar
 import com.example.ui.components.BrickStructureView
 import com.example.ui.components.ClassManagementView
 import com.example.ui.components.RoleProfileSheetContent
@@ -148,10 +152,22 @@ import com.example.ui.theme.LocalBrickColors
 import kotlinx.coroutines.launch
 import java.io.File
 
+@Composable
+private fun rememberScopedLernsteinViewModel(userId: String): LernsteinViewModel {
+    val app = LocalContext.current.applicationContext as Application
+    return viewModel(
+        key = userId.ifBlank { null },
+        factory = viewModelFactory {
+            initializer { LernsteinViewModel(app, userId) }
+        }
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LernsteinHomeScreen(
-    viewModel: LernsteinViewModel = viewModel()
+    userId: String = "",
+    viewModel: LernsteinViewModel = rememberScopedLernsteinViewModel(userId)
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -326,14 +342,35 @@ fun LernsteinHomeScreen(
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.onBackground
                         )
-                        Text(
-                            text = stringResource(R.string.top_bar_subtitle),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        val hideSubtitle = uiState.mainNavTab == MainNavTab.LEARN &&
+                            uiState.activeDeck != null &&
+                            !uiState.isShowingStatistics &&
+                            !uiState.isShowingSearch
+                        if (!hideSubtitle) {
+                            Text(
+                                text = stringResource(R.string.top_bar_subtitle),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 },
                 actions = {
+                    if (uiState.allDecks.isNotEmpty() &&
+                        uiState.mainNavTab == MainNavTab.LEARN &&
+                        !uiState.isShowingStatistics &&
+                        !uiState.isShowingSearch
+                    ) {
+                        IconButton(
+                            onClick = { viewModel.openSearch() },
+                            modifier = Modifier.testTag("top_bar_search_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = stringResource(R.string.search_screen_title)
+                            )
+                        }
+                    }
                     if (uiState.activeDeck != null &&
                         uiState.mainNavTab == MainNavTab.LEARN &&
                         !uiState.isShowingAllSubjectsOverview &&
@@ -457,19 +494,17 @@ fun LernsteinHomeScreen(
                 !uiState.isShowingStatistics &&
                 !uiState.isShowingSearch
             ) {
-                ExtendedFloatingActionButton(
+                FloatingActionButton(
                     onClick = { viewModel.openUploadSheet() },
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Rounded.AddAPhoto,
-                            contentDescription = null
-                        )
-                    },
-                    text = { Text(stringResource(R.string.action_scan_sheet)) },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.testTag("scan_sheet_fab")
-                )
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AddAPhoto,
+                        contentDescription = stringResource(R.string.action_scan_sheet)
+                    )
+                }
             }
         }
     ) { innerPadding ->
@@ -612,6 +647,9 @@ fun LernsteinHomeScreen(
                                                     context.getString(R.string.teacher_code_copied, code)
                                                 )
                                             },
+                                            onUpdateStudentDetails = { studentId, progress, note ->
+                                                viewModel.updateStudentDetails(studentId, progress, note)
+                                            },
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .widthIn(max = 760.dp)
@@ -680,10 +718,6 @@ fun LernsteinHomeScreen(
                                                     .fillMaxWidth()
                                             )
                                         } else {
-                                            BrickSearchLauncherBar(
-                                                onClick = { viewModel.openSearch() }
-                                            )
-
                                         // Level 1: Subjects (Fächer)
                                         if (uiState.subjects.isNotEmpty()) {
                                             SubjectSelectorRow(
@@ -1422,7 +1456,6 @@ private fun DeckProgressHeader(
     val brickColors = LocalBrickColors.current
     val total = deckWithBricks.bricks.size.coerceAtLeast(1)
     val mastered = deckWithBricks.bricks.count { it.status == BrickStatus.MASTERED }
-    val inProgress = deckWithBricks.bricks.count { it.status == BrickStatus.IN_PROGRESS }
     val progressTarget = mastered.toFloat() / total.toFloat()
     val animatedProgress by animateFloatAsState(
         targetValue = progressTarget,
@@ -1432,11 +1465,11 @@ private fun DeckProgressHeader(
     val allDone = mastered == deckWithBricks.bricks.size && deckWithBricks.bricks.isNotEmpty()
 
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(
             width = 1.dp,
-            color = if (allDone) brickColors.masteredBevel else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+            color = if (allDone) brickColors.masteredBevel else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -1448,13 +1481,13 @@ private fun DeckProgressHeader(
                     Brush.horizontalGradient(
                         listOf(
                             MaterialTheme.colorScheme.surface,
-                            if (allDone) brickColors.masteredFill.copy(alpha = 0.45f)
-                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                            if (allDone) brickColors.masteredFill.copy(alpha = 0.35f)
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
                         )
                     )
                 )
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1475,7 +1508,7 @@ private fun DeckProgressHeader(
                                 text = deckWithBricks.deck.subject.uppercase(),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
                         if (isTeacherMode) {
@@ -1491,15 +1524,14 @@ private fun DeckProgressHeader(
                                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = deckWithBricks.deck.title,
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1512,9 +1544,9 @@ private fun DeckProgressHeader(
                 ) {
                     Text(
                         text = "${(progressTarget * 100).toInt()}%",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                         color = if (allDone) brickColors.masteredAccent else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
             }
@@ -1525,7 +1557,7 @@ private fun DeckProgressHeader(
                 trackColor = MaterialTheme.colorScheme.surfaceVariant,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(10.dp)
+                    .height(6.dp)
                     .clip(RoundedCornerShape(50))
             )
 
@@ -1540,15 +1572,70 @@ private fun DeckProgressHeader(
                         mastered,
                         deckWithBricks.bricks.size
                     ),
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (inProgress > 0 && !allDone) {
-                    Text(
-                        text = "$inProgress ${stringResource(R.string.status_in_progress)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = brickColors.inProgressAccent
-                    )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilledTonalButton(
+                        onClick = onStartTopicQuiz,
+                        enabled = deckWithBricks.bricks.isNotEmpty(),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .height(34.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("topic_quiz_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Quiz,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.action_topic_quiz),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onAddWorksheet,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .height(34.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("add_worksheet_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PostAdd,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.action_add_worksheet),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+
+                    if (isTeacherMode) {
+                        IconButton(
+                            onClick = onAddManualBrick,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("teacher_add_brick_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = stringResource(R.string.teacher_add_brick),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1556,122 +1643,19 @@ private fun DeckProgressHeader(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Celebration,
                         contentDescription = null,
                         tint = brickColors.masteredAccent,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Text(
                         text = stringResource(R.string.progress_complete_banner),
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelSmall,
                         color = brickColors.masteredText
                     )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Button(
-                    onClick = onStartTopicQuiz,
-                    enabled = deckWithBricks.bricks.isNotEmpty(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .minimumInteractiveComponentSize()
-                        .testTag("topic_quiz_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Quiz,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.action_topic_quiz),
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                FilledTonalButton(
-                    onClick = onAddWorksheet,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .minimumInteractiveComponentSize()
-                        .testTag("add_worksheet_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PostAdd,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.action_add_worksheet),
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            if (isTeacherMode) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedButton(
-                        onClick = onAddManualBrick,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .testTag("teacher_add_brick_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.teacher_add_brick),
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = onAssignClassClick,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .testTag("teacher_assign_class_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Groups,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = assignedClassName ?: stringResource(R.string.teacher_assign_to_class),
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                 }
             }
         }

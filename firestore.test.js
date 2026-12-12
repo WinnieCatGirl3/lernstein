@@ -1,0 +1,249 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const ALICE_UID = "alice_123";
+const BOB_UID = "bob_456";
+const TEACHER_UID = "teacher_789";
+
+const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+beforeEach(async () => {
+  if (testEnv) {
+    await testEnv.clearFirestore();
+  }
+});
+
+test("Unauthenticated user: cannot read or write user profiles or decks", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      email: "alice@school.de",
+      role: "student",
+      createdAt: new Date(Date.now() - 1000),
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(unauthDb.collection("classroomCodes").doc("INF-7K2").get());
+});
+
+test("Authenticated user: can create and update own profile, but cannot tamper other users", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const now = new Date(Date.now() - 1000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice Schmidt",
+      email: "alice@school.de",
+      role: "student",
+      schoolDomain: "bbs-whv.logoip.de",
+      schoolClass: "IT-12A",
+      learningFocus: "balanced",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      displayName: "Alice S.",
+      schoolClass: "IT-12B",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject immutable field tampering
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      userId: BOB_UID,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  await assertFails(aliceDb.collection("users").doc(BOB_UID).get());
+});
+
+test("Study decks & bricks: nested ownership isolated to owner", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("decks").doc("deck_1").set({
+      userId: ALICE_UID,
+      deckId: "deck_1",
+      title: "Arrays in Java",
+      subject: "Informatik",
+      sourceNote: "Klasse 12 Notizen",
+      brickCount: 5,
+      masteredCount: 2,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("decks")
+      .doc("deck_1")
+      .collection("bricks")
+      .doc("brick_1")
+      .set({
+        brickId: "brick_1",
+        deckId: "deck_1",
+        stepNumber: 1,
+        title: "Grundlagen und Indizierung",
+        summary: "Arrays sind feste Datenstrukturen mit 0-basierter Indizierung.",
+        mastered: true,
+        difficulty: "easy",
+        helpTip: "Beachte: Index 0 bis length - 1.",
+        createdAt: now,
+        updatedAt: now,
+      })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("decks").get()
+  );
+
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("decks").doc("deck_1").get()
+  );
+  await assertFails(
+    bobDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("decks")
+      .doc("deck_1")
+      .collection("bricks")
+      .doc("brick_1")
+      .get()
+  );
+});
+
+test("Classrooms & join codes: teacher creates class+code, student looks up code, joins & views progress", async () => {
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 5000);
+
+  // Teacher creates classroom
+  await assertSucceeds(
+    teacherDb.collection("classrooms").doc("class_101").set({
+      classId: "class_101",
+      teacherId: TEACHER_UID,
+      teacherName: "Herr Müller",
+      name: "Informatik 12A",
+      subject: "Informatik",
+      joinCode: "INF-101",
+      memberUids: [],
+      notes: "Projekt Java OOP",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Teacher creates join code lookup
+  await assertSucceeds(
+    teacherDb.collection("classroomCodes").doc("INF-101").set({
+      joinCode: "INF-101",
+      classId: "class_101",
+      teacherId: TEACHER_UID,
+      name: "Informatik 12A",
+      subject: "Informatik",
+      createdAt: now,
+    })
+  );
+
+  // Direct get on join code succeeds for signed-in student; list enumeration fails
+  await assertSucceeds(aliceDb.collection("classroomCodes").doc("INF-101").get());
+  await assertFails(aliceDb.collection("classroomCodes").get());
+
+  // Alice joins the classroom by appending herself to memberUids
+  await assertSucceeds(
+    aliceDb.collection("classrooms").doc("class_101").update({
+      memberUids: [ALICE_UID],
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  // Filtered queries match allow list
+  await assertSucceeds(
+    teacherDb.collection("classrooms").where("teacherId", "==", TEACHER_UID).get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("classrooms").where("memberUids", "array-contains", ALICE_UID).get()
+  );
+  // Unfiltered query rejected
+  await assertFails(aliceDb.collection("classrooms").get());
+
+  // Bob is not a member and cannot read
+  await assertFails(bobDb.collection("classrooms").doc("class_101").get());
+
+  // Teacher assesses Alice's student progress (outside the app check)
+  await assertSucceeds(
+    teacherDb
+      .collection("classrooms")
+      .doc("class_101")
+      .collection("studentProgress")
+      .doc(ALICE_UID)
+      .set({
+        studentUid: ALICE_UID,
+        teacherId: TEACHER_UID,
+        studentName: "Alice Schmidt",
+        progressPercent: 85,
+        completedOutsideApp: true,
+        teacherNote: "Praktische Java-Aufgabe im Unterricht erfolgreich vorgeführt.",
+        updatedAt: new Date(Date.now() - 1000),
+      })
+  );
+
+  // Alice can read & list her own student progress
+  await assertSucceeds(
+    aliceDb
+      .collection("classrooms")
+      .doc("class_101")
+      .collection("studentProgress")
+      .doc(ALICE_UID)
+      .get()
+  );
+  await assertSucceeds(
+    aliceDb
+      .collection("classrooms")
+      .doc("class_101")
+      .collection("studentProgress")
+      .where("studentUid", "==", ALICE_UID)
+      .get()
+  );
+});

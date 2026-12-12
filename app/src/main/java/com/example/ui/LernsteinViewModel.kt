@@ -37,6 +37,12 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+import com.example.auth.detectSchoolDomain
+import com.example.data.FirestoreRepository
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.flow.firstOrNull
+
 private const val TAG = "LernsteinViewModel"
 
 sealed interface HelpUiState {
@@ -121,7 +127,10 @@ data class LernsteinUiState(
             .firstOrNull { it.id == selectedBrickId }
 }
 
-class LernsteinViewModel(application: Application) : AndroidViewModel(application) {
+class LernsteinViewModel @JvmOverloads constructor(
+    application: Application,
+    private val currentUserId: String = ""
+) : AndroidViewModel(application) {
 
     private val database = StudyDatabase.getInstance(application)
     private val aiService = LernsteinAiService()
@@ -131,6 +140,71 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
         aiService = aiService
     )
     private val preferences = UserPreferencesRepository(application)
+    private val firestoreRepository = FirestoreRepository.create(application)
+
+    init {
+        viewModelScope.launch {
+            val user = Firebase.auth.currentUser
+            if (user != null) {
+                val cloudProfile = firestoreRepository.fetchUserProfile().getOrNull()
+                if (cloudProfile != null) {
+                    val role = if (cloudProfile.role == "teacher") UserRole.TEACHER else UserRole.STUDENT
+                    preferences.setUserRole(role)
+                    if (role == UserRole.TEACHER) {
+                        _mainNavTab.value = MainNavTab.CLASSES
+                    }
+                    if (cloudProfile.displayName.isNotBlank()) {
+                        preferences.setProfileName(cloudProfile.displayName)
+                    }
+                    cloudProfile.schoolClass?.takeIf { it.isNotBlank() }?.let {
+                        preferences.setGradeLevel(it)
+                    }
+                    val focus = when (cloudProfile.learningFocus) {
+                        "exam" -> LearningFocusMode.EXAM_PREP
+                        "step_by_step" -> LearningFocusMode.STEP_BY_STEP
+                        else -> LearningFocusMode.BALANCED
+                    }
+                    preferences.setLearningFocus(focus)
+                } else {
+                    val current = preferences.userProfile.firstOrNull() ?: UserProfileConfig()
+                    if (current.role == UserRole.TEACHER) {
+                        _mainNavTab.value = MainNavTab.CLASSES
+                    }
+                    if (current.profileName.isBlank() && !user.displayName.isNullOrBlank()) {
+                        preferences.setProfileName(user.displayName!!)
+                    }
+                    syncProfileToCloud()
+                }
+            }
+        }
+    }
+
+    private fun syncProfileToCloud() {
+        viewModelScope.launch {
+            val user = Firebase.auth.currentUser ?: return@launch
+            val current = preferences.userProfile.firstOrNull() ?: uiState.value.userProfile
+            val detectedDomain = detectSchoolDomain(user.email)
+            firestoreRepository.saveUserProfile(
+                displayName = current.profileName.ifBlank { user.displayName.orEmpty() },
+                email = user.email.orEmpty(),
+                role = if (current.role == UserRole.TEACHER) "teacher" else "student",
+                schoolDomain = detectedDomain,
+                schoolClass = current.gradeLevel,
+                learningFocus = when (current.focusMode) {
+                    LearningFocusMode.BALANCED -> "balanced"
+                    LearningFocusMode.EXAM_PREP -> "exam"
+                    LearningFocusMode.STEP_BY_STEP -> "step_by_step"
+                }
+            )
+        }
+    }
+
+    private fun syncDeckIdToCloud(deckId: Long) {
+        viewModelScope.launch {
+            val deck = repository.getDeckWithBricksById(deckId) ?: return@launch
+            firestoreRepository.syncDeckToCloud(deck)
+        }
+    }
 
     private val _isAnalyzingSheet = MutableStateFlow(false)
     private val _analysisError = MutableStateFlow<String?>(null)
@@ -421,6 +495,8 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
                 _quizState.value = QuizUiState.Idle
                 _topicQuizState.value = TopicQuizUiState.Closed
 
+                syncDeckIdToCloud(savedDeckId)
+
                 // Pre-generate quiz questions in the background so they are ready when bricks are opened
                 viewModelScope.launch {
                     val deckInfo = uiState.value.allDecks.firstOrNull { it.deck.id == savedDeckId }?.deck
@@ -540,24 +616,28 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
             if (role == UserRole.TEACHER) {
                 _mainNavTab.value = MainNavTab.CLASSES
             }
+            syncProfileToCloud()
         }
     }
 
     fun updateProfileName(name: String) {
         viewModelScope.launch {
             preferences.setProfileName(name)
+            syncProfileToCloud()
         }
     }
 
     fun updateGradeLevel(gradeLevel: String) {
         viewModelScope.launch {
             preferences.setGradeLevel(gradeLevel)
+            syncProfileToCloud()
         }
     }
 
     fun setLearningFocus(focus: LearningFocusMode) {
         viewModelScope.launch {
             preferences.setLearningFocus(focus)
+            syncProfileToCloud()
         }
     }
 
@@ -577,7 +657,19 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun createClassRoom(name: String, subject: String, notes: String) {
         viewModelScope.launch {
-            repository.createClassRoom(name = name, subject = subject, notes = notes)
+            val classRoomId = repository.createClassRoom(name = name, subject = subject, notes = notes)
+            val room = repository.getClassRoomById(classRoomId) ?: return@launch
+            val teacherName = uiState.value.userProfile.profileName.ifBlank {
+                Firebase.auth.currentUser?.displayName ?: "Lehrkraft"
+            }
+            firestoreRepository.createClassroom(
+                classId = "class_${room.id}",
+                name = room.name,
+                subject = room.subject,
+                teacherName = teacherName,
+                joinCode = room.joinCode,
+                notes = room.notes
+            )
         }
     }
 
@@ -605,6 +697,31 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun updateStudentDetails(
+        studentId: Long,
+        progressPercent: Int,
+        note: String,
+        studentUid: String? = null,
+        classRoomId: Long? = null
+    ) {
+        viewModelScope.launch {
+            repository.updateStudentDetails(studentId = studentId, progressPercent = progressPercent, note = note)
+            if (!studentUid.isNullOrBlank() && classRoomId != null) {
+                val student = uiState.value.classRooms
+                    .flatMap { it.students }
+                    .firstOrNull { it.id == studentId }
+                firestoreRepository.updateStudentProgress(
+                    classId = "class_$classRoomId",
+                    studentUid = studentUid,
+                    studentName = student?.name ?: "Schüler",
+                    progressPercent = progressPercent,
+                    completedOutsideApp = true,
+                    teacherNote = note
+                )
+            }
+        }
+    }
+
     fun deleteStudentFromClass(studentId: Long) {
         viewModelScope.launch {
             repository.deleteStudentFromClass(studentId)
@@ -613,10 +730,27 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun joinClassByCode(joinCode: String, studentName: String) {
         viewModelScope.launch {
-            val className = repository.joinClassByCode(joinCode, studentName)
-            if (className != null) {
+            val effectiveName = studentName.trim().ifBlank {
+                uiState.value.userProfile.profileName.ifBlank {
+                    Firebase.auth.currentUser?.displayName ?: "Schüler"
+                }
+            }
+            val localClassName = repository.joinClassByCode(joinCode, effectiveName)
+            val cloudClass = firestoreRepository.joinClassroomByCode(joinCode, effectiveName).getOrNull()
+
+            val resolvedClassName = when {
+                cloudClass != null && localClassName == null -> repository.upsertCloudJoinedClassRoom(
+                    name = cloudClass.name,
+                    subject = cloudClass.subject,
+                    joinCode = cloudClass.joinCode,
+                    studentName = effectiveName
+                )
+                else -> cloudClass?.name ?: localClassName
+            }
+
+            if (resolvedClassName != null) {
                 _backupEvents.send(
-                    getApplication<Application>().getString(R.string.teacher_join_class_success, className)
+                    getApplication<Application>().getString(R.string.teacher_join_class_success, resolvedClassName)
                 )
                 _isRoleSheetOpen.value = false
             } else {
@@ -644,6 +778,7 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
                 brickType = brickType,
                 taskContext = taskContext
             )
+            syncDeckIdToCloud(deckId)
         }
     }
 
@@ -664,6 +799,13 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
                 brickType = brickType,
                 taskContext = taskContext
             )
+            val deckId = uiState.value.allDecks
+                .firstOrNull { deck -> deck.bricks.any { it.id == brickId } }
+                ?.deck
+                ?.id
+            if (deckId != null) {
+                syncDeckIdToCloud(deckId)
+            }
         }
     }
 
@@ -720,6 +862,7 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
             if (uiState.value.selectedSubject != null) {
                 preferences.setSelectedSubject(cleanSubject)
             }
+            syncDeckIdToCloud(deckId)
         }
     }
 
@@ -778,6 +921,13 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
     fun setBrickStatus(brickId: Long, status: BrickStatus) {
         viewModelScope.launch {
             repository.updateBrickStatus(brickId = brickId, status = status)
+            val deckId = uiState.value.allDecks
+                .firstOrNull { deck -> deck.bricks.any { it.id == brickId } }
+                ?.deck
+                ?.id
+            if (deckId != null) {
+                syncDeckIdToCloud(deckId)
+            }
         }
     }
 
@@ -967,8 +1117,15 @@ class LernsteinViewModel(application: Application) : AndroidViewModel(applicatio
     fun markBricksMastered(brickIds: Set<Long>) {
         if (brickIds.isEmpty()) return
         viewModelScope.launch {
+            val affectedDeckIds = uiState.value.allDecks
+                .filter { deck -> deck.bricks.any { it.id in brickIds } }
+                .map { it.deck.id }
+                .distinct()
             brickIds.forEach { brickId ->
                 repository.updateBrickStatus(brickId = brickId, status = BrickStatus.MASTERED)
+            }
+            affectedDeckIds.forEach { deckId ->
+                syncDeckIdToCloud(deckId)
             }
         }
     }
