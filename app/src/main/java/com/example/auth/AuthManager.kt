@@ -4,7 +4,10 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
+import java.security.MessageDigest
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -43,6 +46,23 @@ private fun resolveWebClientId(context: Context): String? {
         }
     }
     return null
+}
+
+@Suppress("DEPRECATION")
+fun getAppSigningSha1(context: Context): String? {
+    return runCatching {
+        val pm = context.packageManager
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            info.signingInfo?.apkContentsSigners
+        } else {
+            val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+            info.signatures
+        }
+        val certBytes = signatures?.firstOrNull()?.toByteArray() ?: return@runCatching null
+        val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
+        digest.joinToString(":") { "%02X".format(it) }
+    }.getOrNull()
 }
 
 tailrec fun Context?.findActivity(): Activity? = when (this) {
@@ -103,7 +123,8 @@ fun onGoogleSignInClicked(
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
     scope: CoroutineScope,
-    onAuthCancelled: () -> Unit = {}
+    onAuthCancelled: () -> Unit = {},
+    onAuthCancelledReason: ((String) -> Unit)? = null
 ) {
     val activity = context.findActivity() ?: run {
         onAuthError("Anmeldung konnte nicht gestartet werden (kein Activity-Kontext).")
@@ -131,6 +152,11 @@ fun onGoogleSignInClicked(
         } catch (e: GetCredentialCancellationException) {
             Log.w(TAG, "Google Sign-In abgebrochen oder geschlossen: ${e.message}", e)
             onAuthCancelled()
+            val detail = e.message?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
+            val sha1 = getAppSigningSha1(context) ?: "unbekannt"
+            onAuthCancelledReason?.invoke(
+                "Anmeldung abgebrochen$detail. Falls ein Konto ausgewählt wurde, prüfe ob dieser App-SHA-1 in Firebase & google-services.json hinterlegt ist:\n$sha1"
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

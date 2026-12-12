@@ -188,6 +188,10 @@ fun AuthScreen(
                             scope = scope,
                             onAuthCancelled = {
                                 isLoading = false
+                            },
+                            onAuthCancelledReason = { reason ->
+                                isLoading = false
+                                errorMessage = reason
                             }
                         )
                     },

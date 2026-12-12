@@ -92,9 +92,33 @@ jobs:
               for client in clients
               for oauth in client.get("oauth_client", [])
           )
+          registered_hashes = {
+              oauth.get("android_info", {}).get("certificate_hash", "").lower()
+              for client in clients
+              for oauth in client.get("oauth_client", [])
+              if oauth.get("client_type") == 1
+          } - {""}
           print(f"Firebase project_id: {project_id}, has_web_oauth_client: {has_web_client}")
           if not has_web_client:
               print("::error::google-services.json is missing a Web OAuth client (client_type: 3) needed for default_web_client_id. Re-download google-services.json from Firebase Console after enabling Google Sign-In or copy the current app/google-services.json.")
+              sys.exit(1)
+
+          import subprocess
+          keytool_out = subprocess.check_output(
+              ["keytool", "-list", "-v", "-keystore", "debug.keystore", "-alias", "androiddebugkey", "-storepass", "android", "-keypass", "android"],
+              text=True
+          )
+          sha1_colon = ""
+          for line in keytool_out.splitlines():
+              stripped = line.strip()
+              if stripped.startswith("SHA1:") or stripped.startswith("SHA-1:"):
+                  sha1_colon = stripped.split(":", 1)[1].strip()
+                  break
+          sha1_compact = sha1_colon.replace(":", "").lower()
+          print(f"APK debug.keystore SHA-1: {sha1_colon} (compact: {sha1_compact})")
+          print(f"Registered Android certificate_hash in google-services.json: {sorted(registered_hashes)}")
+          if sha1_compact and sha1_compact not in registered_hashes:
+              print(f"::error::APK signing SHA-1 ({sha1_colon}) is NOT registered in app/google-services.json! Google Sign-In will cancel right after choosing an account. Register SHA-1 {sha1_colon} in Firebase Console -> Project Settings -> Android App and update GOOGLE_SERVICES_JSON (or commit debug.keystore.base64 from AI Studio).")
               sys.exit(1)
           PY
 
