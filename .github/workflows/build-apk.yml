@@ -52,20 +52,51 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -f app/google-services.json ]; then
-            echo "Found app/google-services.json in repository."
-          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            trimmed="$(printf '%s' "$GOOGLE_SERVICES_JSON" | sed 's/^[[:space:]]*//')"
-            if [[ "$trimmed" == \{* ]]; then
-              printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-            else
-              printf '%s' "$GOOGLE_SERVICES_JSON" | base64 -d > app/google-services.json
-            fi
-            echo "Wrote app/google-services.json from GOOGLE_SERVICES_JSON secret."
-          else
-            echo "::error::Missing app/google-services.json. Add it to the repository or set the GOOGLE_SERVICES_JSON secret in GitHub Actions."
-            exit 1
-          fi
+          python3 - <<'PY'
+          import base64
+          import json
+          import os
+          import sys
+
+          secret = os.environ.get("GOOGLE_SERVICES_JSON", "").strip()
+          target = "app/google-services.json"
+
+          if secret:
+              raw = secret
+              if not raw.lstrip().startswith("{"):
+                  try:
+                      raw = base64.b64decode("".join(raw.split())).decode("utf-8")
+                  except Exception as exc:
+                      print(f"::error::GOOGLE_SERVICES_JSON secret is neither valid JSON nor valid Base64: {exc}")
+                      sys.exit(1)
+              try:
+                  data = json.loads(raw)
+              except Exception as exc:
+                  print(f"::error::GOOGLE_SERVICES_JSON secret is invalid JSON: {exc}")
+                  sys.exit(1)
+              with open(target, "w", encoding="utf-8") as f:
+                  json.dump(data, f, indent=2)
+              print("Wrote app/google-services.json from GOOGLE_SERVICES_JSON secret.")
+          elif os.path.isfile(target):
+              with open(target, "r", encoding="utf-8") as f:
+                  data = json.load(f)
+              print("Using app/google-services.json from repository.")
+          else:
+              print("::error::Missing app/google-services.json. Add it to the repository or set the GOOGLE_SERVICES_JSON secret in GitHub Actions.")
+              sys.exit(1)
+
+          project_id = data.get("project_info", {}).get("project_id", "")
+          clients = data.get("client", [])
+          has_web_client = any(
+              oauth.get("client_type") == 3
+              for client in clients
+              for oauth in client.get("oauth_client", [])
+          )
+          print(f"Firebase project_id: {project_id}, has_web_oauth_client: {has_web_client}")
+          if not has_web_client:
+              print("::error::google-services.json is missing a Web OAuth client (client_type: 3) needed for default_web_client_id. Re-download google-services.json from Firebase Console after enabling Google Sign-In or copy the current app/google-services.json.")
+              sys.exit(1)
+          PY
 
       - name: Build Debug APK
         run: |
