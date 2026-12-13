@@ -30,12 +30,17 @@ jobs:
           gradle-version: '9.3.1'
 
       - name: Prepare debug keystore
+        id: keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
+            echo "Decoded deterministic debug.keystore from DEBUG_KEYSTORE_BASE64 secret."
+          elif [ -f debug.keystore.base64 ]; then
+            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
             echo "Decoded deterministic debug.keystore from debug.keystore.base64."
-          elif [ ! -f debug.keystore ]; then
-            echo "::warning::debug.keystore.base64 not found; generating ephemeral debug.keystore."
+          else
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
@@ -45,8 +50,25 @@ jobs:
               -keysize 2048 \
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
+            base64 -w 0 debug.keystore > debug.keystore.base64
+            echo "generated_keystore=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Generated debug.keystore.base64 for one-time setup."
           fi
-          keytool -list -keystore debug.keystore -storepass android | grep -E "Alias|SHA-256" || true
+          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "Alias|SHA1:|SHA-256:" || true
+
+      - name: Upload generated debug.keystore.base64 for setup
+        if: steps.keystore.outputs.generated_keystore == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-keystore-base64
+          path: debug.keystore.base64
+          retention-days: 7
+
+      - name: Require persistent debug keystore
+        if: steps.keystore.outputs.generated_keystore == 'true'
+        run: |
+          echo "::error::Once-only setup: Download the 'debug-keystore-base64' artifact from this run, save its contents in GitHub Secret DEBUG_KEYSTORE_BASE64, add the SHA-1 printed in 'Prepare debug keystore' to Firebase Console, and update GOOGLE_SERVICES_JSON."
+          exit 1
 
       - name: Prepare google-services.json
         env:
