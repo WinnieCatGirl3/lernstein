@@ -134,8 +134,8 @@
     <string name="role_sheet_subtitle">Wähle deinen Modus für maßgeschneiderte Lerninhalte oder Klassenverwaltung.</string>
     <string name="role_student_desc">Lernpfad, Themen-Quiz &amp; verständliche KI-Hilfe</string>
     <string name="role_teacher_desc">Klassen verwalten, Bausteine anpassen &amp; Didaktik-Hinweise</string>
-    <string name="role_profile_name_label">Profilname (optional)</string>
-    <string name="role_grade_level_label">Klassenstufe / Niveau (z. B. 9. Klasse, Oberstufe)</string>
+    <string name="role_profile_name_label">Profilname *</string>
+    <string name="role_grade_level_label">Klasse / Lernstufe * (z. B. 9a, Oberstufe)</string>
     <string name="role_focus_label">Maßgeschneiderter Lernfokus</string>
     <string name="focus_balanced">Ausgewogen</string>
     <string name="focus_exam_prep">Prüfungsfit</string>
@@ -260,4 +260,12 @@
     <string name="role_keycloak_pending_hint">Keycloak meldet die Lehrer-Rolle, in Firebase ist aber noch „Schüler“ aktiv. Setze in der Firebase Console unter users/%1$s das Feld role auf „teacher“ oder aktiviere eine beforeSignIn-Cloud-Function.</string>
     <string name="role_copy_uid">Benutzer-ID kopieren</string>
     <string name="role_uid_copied">Benutzer-ID kopiert</string>
+    <string name="student_mastery_requires_quiz">Für „Das kann ich schon!“ zuerst das Quiz im Baustein komplett richtig lösen.</string>
+    <string name="quiz_wrong_hidden">Leider falsch! Die richtige Lösung bleibt verborgen – versuche es erneut.</string>
+    <string name="quiz_retry_attempt">Quiz wiederholen (neue Reihenfolge)</string>
+    <string name="quiz_passed_ready">Alle Fragen richtig! Du kannst diesen Baustein jetzt auf Grün setzen.</string>
+    <string name="profile_role_badge">Rolle: %1$s</string>
+    <string name="profile_field_required_name">Pflichtfeld: Bitte Profilnamen angeben.</string>
+    <string name="profile_field_required_grade">Pflichtfeld: Bitte Klasse / Lernstufe angeben.</string>
+    <string name="profile_keycloak_synced_hint">Aus deinem Keycloak-Konto übernommen</string>
 </resources>

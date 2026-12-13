@@ -18,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Assignment
+import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -177,6 +178,7 @@ fun TopicQuizSheetContent(
 
             is TopicQuizUiState.Ready -> {
                 TopicQuizRunner(
+                    roundId = quizState.roundId,
                     items = quizState.items,
                     onMarkSolvedBricksMastered = onMarkSolvedBricksMastered,
                     onStartNewRound = onStartNewRound,
@@ -191,26 +193,30 @@ fun TopicQuizSheetContent(
 
 @Composable
 private fun TopicQuizRunner(
+    roundId: Long,
     items: List<TopicQuizItem>,
     onMarkSolvedBricksMastered: (Set<Long>) -> Unit,
     onStartNewRound: () -> Unit,
     onClose: () -> Unit
 ) {
     val brickColors = LocalBrickColors.current
-    var currentIndex by remember(items) { mutableIntStateOf(0) }
-    var showSummary by remember(items) { mutableStateOf(false) }
-    var markedApplied by remember(items) { mutableStateOf(false) }
-    val selectedOptions = remember(items) { mutableStateMapOf<Int, Int>() }
+    val shuffledItems = remember(roundId, items) {
+        items.map { it to it.question.shuffled() }
+    }
+    var currentIndex by remember(roundId, items) { mutableIntStateOf(0) }
+    var showSummary by remember(roundId, items) { mutableStateOf(false) }
+    var markedApplied by remember(roundId, items) { mutableStateOf(false) }
+    val selectedOptions = remember(roundId, items) { mutableStateMapOf<Int, Int>() }
 
-    if (items.isEmpty()) return
+    if (shuffledItems.isEmpty()) return
 
     if (showSummary) {
-        val correctCount = items.indices.count { idx ->
-            selectedOptions[idx] == items[idx].question.correctIndex
+        val correctCount = shuffledItems.indices.count { idx ->
+            selectedOptions[idx] == shuffledItems[idx].second.correctIndex
         }
-        val solvedNotMasteredBrickIds = items
-            .mapIndexedNotNull { idx, item ->
-                val isCorrect = selectedOptions[idx] == item.question.correctIndex
+        val solvedNotMasteredBrickIds = shuffledItems
+            .mapIndexedNotNull { idx, (item, shuffledQ) ->
+                val isCorrect = selectedOptions[idx] == shuffledQ.correctIndex
                 if (isCorrect && !item.alreadyMastered) item.brickId else null
             }
             .toSet()
@@ -307,10 +313,11 @@ private fun TopicQuizRunner(
         return
     }
 
-    val currentItem = items[currentIndex]
+    val (currentItem, currentQuestion) = shuffledItems[currentIndex]
     val selectedOption = selectedOptions[currentIndex]
     val isAnswered = selectedOption != null
-    val progress = (currentIndex + 1).toFloat() / items.size.toFloat()
+    val isSolvedCorrectly = isAnswered && selectedOption == currentQuestion.correctIndex
+    val progress = (currentIndex + 1).toFloat() / shuffledItems.size.toFloat()
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
@@ -319,7 +326,7 @@ private fun TopicQuizRunner(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = stringResource(R.string.topic_quiz_question_counter, currentIndex + 1, items.size),
+                text = stringResource(R.string.topic_quiz_question_counter, currentIndex + 1, shuffledItems.size),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary
             )
@@ -382,25 +389,27 @@ private fun TopicQuizRunner(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = currentItem.question.question,
+                    text = currentQuestion.prompt,
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface
                 )
 
-                currentItem.question.options.forEachIndexed { optIdx, optText ->
-                    val isCorrectOption = optIdx == currentItem.question.correctIndex
+                currentQuestion.options.forEachIndexed { optIdx, optText ->
+                    val isCorrectOption = optIdx == currentQuestion.correctIndex
                     val isChosen = optIdx == selectedOption
+                    val showAsCorrect = isSolvedCorrectly && isCorrectOption
+                    val showAsWrong = isAnswered && !isSolvedCorrectly && isChosen
 
                     val bgColor = when {
                         !isAnswered -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                        isCorrectOption -> brickColors.masteredFill
-                        isChosen -> MaterialTheme.colorScheme.errorContainer
+                        showAsCorrect -> brickColors.masteredFill
+                        showAsWrong -> MaterialTheme.colorScheme.errorContainer
                         else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
                     }
                     val borderColor = when {
                         !isAnswered -> MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-                        isCorrectOption -> brickColors.masteredBevel
-                        isChosen -> brickColors.notLearnedAccent
+                        showAsCorrect -> brickColors.masteredBevel
+                        showAsWrong -> brickColors.notLearnedAccent
                         else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
                     }
 
@@ -430,12 +439,20 @@ private fun TopicQuizRunner(
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f)
                             )
-                            if (isAnswered && isCorrectOption) {
+                            if (showAsCorrect) {
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Icon(
                                     imageVector = Icons.Rounded.CheckCircle,
                                     contentDescription = stringResource(R.string.quiz_correct),
                                     tint = brickColors.masteredAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            } else if (showAsWrong) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Icon(
+                                    imageVector = Icons.Rounded.Cancel,
+                                    contentDescription = stringResource(R.string.quiz_wrong_hidden),
+                                    tint = MaterialTheme.colorScheme.error,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -444,29 +461,30 @@ private fun TopicQuizRunner(
                 }
 
                 AnimatedVisibility(visible = isAnswered) {
-                    val solved = selectedOption == currentItem.question.correctIndex
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = if (solved) {
+                            text = if (isSolvedCorrectly) {
                                 stringResource(R.string.quiz_correct)
                             } else {
-                                stringResource(R.string.quiz_wrong)
+                                stringResource(R.string.quiz_wrong_hidden)
                             },
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (solved) brickColors.masteredAccent else brickColors.notLearnedAccent
+                            color = if (isSolvedCorrectly) brickColors.masteredAccent else MaterialTheme.colorScheme.error
                         )
-                        Text(
-                            text = currentItem.question.feedback,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        if (isSolvedCorrectly && currentQuestion.feedback.isNotBlank()) {
+                            Text(
+                                text = currentQuestion.feedback,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
         }
 
         if (isAnswered) {
-            val isLast = currentIndex >= items.lastIndex
+            val isLast = currentIndex >= shuffledItems.lastIndex
             Button(
                 onClick = {
                     if (isLast) {

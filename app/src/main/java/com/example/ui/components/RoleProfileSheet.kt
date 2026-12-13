@@ -354,49 +354,14 @@ fun RoleProfileSheetContent(
                                 }
                             }
                         }
-                    }
-                }
-            }
 
-            // 2. Server-Assigned Role Card (Read-Only)
-            Card(
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("profile_role_readonly_card")
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.VerifiedUser,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = stringResource(R.string.profile_section_role),
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                        val roleLabel = if (profile.role == UserRole.TEACHER) {
+                            stringResource(R.string.role_teacher)
+                        } else {
+                            stringResource(R.string.role_student)
                         }
-
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(10.dp),
                             color = if (profile.role == UserRole.TEACHER) {
                                 MaterialTheme.colorScheme.primaryContainer
                             } else {
@@ -405,66 +370,30 @@ fun RoleProfileSheetContent(
                             modifier = Modifier.testTag("role_badge_${profile.role.name.lowercase()}")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (profile.role == UserRole.TEACHER) Icons.Rounded.Groups else Icons.Rounded.School,
+                                    imageVector = if (profile.role == UserRole.TEACHER) Icons.Rounded.Groups else Icons.Rounded.VerifiedUser,
                                     contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
                                     tint = if (profile.role == UserRole.TEACHER) {
                                         MaterialTheme.colorScheme.onPrimaryContainer
                                     } else {
                                         MaterialTheme.colorScheme.onSecondaryContainer
-                                    }
+                                    },
+                                    modifier = Modifier.size(14.dp)
                                 )
                                 Text(
-                                    text = if (profile.role == UserRole.TEACHER) {
-                                        stringResource(R.string.role_teacher)
-                                    } else {
-                                        stringResource(R.string.role_student)
-                                    },
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    text = stringResource(R.string.profile_role_badge, roleLabel),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = if (profile.role == UserRole.TEACHER) {
                                         MaterialTheme.colorScheme.onPrimaryContainer
                                     } else {
                                         MaterialTheme.colorScheme.onSecondaryContainer
                                     }
                                 )
-                                Icon(
-                                    imageVector = Icons.Rounded.Lock,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(13.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
                             }
-                        }
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = if (profile.role == UserRole.TEACHER) {
-                                    stringResource(R.string.role_teacher_desc)
-                                } else {
-                                    stringResource(R.string.role_student_desc)
-                                },
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = stringResource(R.string.role_locked_hint),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
                     }
 
@@ -511,7 +440,7 @@ fun RoleProfileSheetContent(
                 }
             }
 
-            // 3. Personalization & Learning Profile Card
+            // 2. Personalization & Learning Profile Card (Mandatory Profile Name & Class/Grade)
             Card(
                 shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(
@@ -541,10 +470,19 @@ fun RoleProfileSheetContent(
                         )
                     }
 
+                    val isOidcUser = isKeycloakOidcUser(currentUser)
+                    val isNameLockedByKeycloak = (isOidcUser || profile.isProfileNameFromKeycloak) &&
+                        profile.profileName.isNotBlank()
+                    val isGradeLockedByKeycloak = (isOidcUser || profile.isGradeLevelFromKeycloak) &&
+                        profile.isGradeLevelFromKeycloak &&
+                        profile.gradeLevel.isNotBlank()
+
                     OutlinedTextField(
                         value = profile.profileName,
-                        onValueChange = onProfileNameChange,
+                        onValueChange = { if (!isNameLockedByKeycloak) onProfileNameChange(it) },
+                        readOnly = isNameLockedByKeycloak,
                         singleLine = true,
+                        isError = profile.profileName.isBlank(),
                         shape = RoundedCornerShape(14.dp),
                         label = { Text(stringResource(R.string.role_profile_name_label)) },
                         leadingIcon = {
@@ -554,6 +492,24 @@ fun RoleProfileSheetContent(
                                 modifier = Modifier.size(18.dp)
                             )
                         },
+                        trailingIcon = if (isNameLockedByKeycloak) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = stringResource(R.string.profile_keycloak_synced_hint),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        } else null,
+                        supportingText = when {
+                            profile.profileName.isBlank() -> {
+                                { Text(stringResource(R.string.profile_field_required_name)) }
+                            }
+                            isNameLockedByKeycloak -> {
+                                { Text(stringResource(R.string.profile_keycloak_synced_hint)) }
+                            }
+                            else -> null
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("profile_name_input")
@@ -561,8 +517,10 @@ fun RoleProfileSheetContent(
 
                     OutlinedTextField(
                         value = profile.gradeLevel,
-                        onValueChange = onGradeLevelChange,
+                        onValueChange = { if (!isGradeLockedByKeycloak) onGradeLevelChange(it) },
+                        readOnly = isGradeLockedByKeycloak,
                         singleLine = true,
+                        isError = profile.gradeLevel.isBlank(),
                         shape = RoundedCornerShape(14.dp),
                         label = { Text(stringResource(R.string.role_grade_level_label)) },
                         leadingIcon = {
@@ -571,6 +529,24 @@ fun RoleProfileSheetContent(
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
+                        },
+                        trailingIcon = if (isGradeLockedByKeycloak) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = stringResource(R.string.profile_keycloak_synced_hint),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        } else null,
+                        supportingText = when {
+                            profile.gradeLevel.isBlank() -> {
+                                { Text(stringResource(R.string.profile_field_required_grade)) }
+                            }
+                            isGradeLockedByKeycloak -> {
+                                { Text(stringResource(R.string.profile_keycloak_synced_hint)) }
+                            }
+                            else -> null
                         },
                         modifier = Modifier
                             .fillMaxWidth()

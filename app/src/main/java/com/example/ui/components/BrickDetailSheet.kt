@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Construction
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
@@ -51,12 +52,14 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -68,7 +71,6 @@ import java.util.Locale
 import com.example.R
 import com.example.ai.BrickHelpContent
 import com.example.ai.BrickQuizSet
-import com.example.ai.QuizQuestion
 import com.example.data.BrickStatus
 import com.example.data.BrickType
 import com.example.data.LearningBrickEntity
@@ -89,6 +91,7 @@ fun BrickDetailContent(
     showCloseButton: Boolean,
     isTeacherMode: Boolean = false,
     onEditBrickClick: (() -> Unit)? = null,
+    onMarkMasteredFromQuiz: () -> Unit = { onStatusSelected(BrickStatus.MASTERED) },
     modifier: Modifier = Modifier
 ) {
     val brickColors = LocalBrickColors.current
@@ -340,7 +343,8 @@ fun BrickDetailContent(
             }
         }
 
-        // 3-Way Mastery Status Selector
+        // 3-Way Mastery Status Selector (Students cannot manually select MASTERED without passing the quiz)
+        val isManualMasteryLocked = !isTeacherMode && brick.status != BrickStatus.MASTERED
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -372,12 +376,38 @@ fun BrickDetailContent(
                 selected = brick.status == BrickStatus.MASTERED,
                 accentColor = brickColors.masteredAccent,
                 containerColor = brickColors.masteredFill,
-                icon = Icons.Rounded.CheckCircle,
-                onClick = { onStatusSelected(BrickStatus.MASTERED) },
+                icon = if (isManualMasteryLocked) Icons.Rounded.Lock else Icons.Rounded.CheckCircle,
+                locked = isManualMasteryLocked,
+                onClick = {
+                    if (!isManualMasteryLocked) {
+                        onStatusSelected(BrickStatus.MASTERED)
+                    }
+                },
                 modifier = Modifier
                     .weight(1f)
                     .testTag("status_chip_mastered")
             )
+        }
+        if (isManualMasteryLocked) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("student_mastery_locked_hint"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = stringResource(R.string.student_mastery_requires_quiz),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
@@ -562,7 +592,7 @@ fun BrickDetailContent(
                     brickId = brick.id,
                     quiz = quizState.quiz,
                     isMastered = brick.status == BrickStatus.MASTERED,
-                    onMarkMastered = { onStatusSelected(BrickStatus.MASTERED) }
+                    onMarkMastered = onMarkMasteredFromQuiz
                 )
             }
         }
@@ -578,6 +608,7 @@ private fun StatusChoiceChip(
     accentColor: Color,
     containerColor: Color,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
+    locked: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -586,12 +617,13 @@ private fun StatusChoiceChip(
         color = if (selected) containerColor else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
         border = BorderStroke(
             width = if (selected) 2.dp else 1.dp,
-            color = if (selected) accentColor else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+            color = if (selected) accentColor else MaterialTheme.colorScheme.outline.copy(alpha = if (locked) 0.28f else 0.5f)
         ),
         modifier = modifier
             .minimumInteractiveComponentSize()
+            .alpha(if (locked) 0.58f else 1f)
             .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
+            .clickable(enabled = !locked, onClick = onClick)
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
@@ -718,7 +750,17 @@ private fun BrickQuizSection(
     onMarkMastered: () -> Unit
 ) {
     val brickColors = LocalBrickColors.current
-    val selectedAnswers = remember(brickId, quiz) { mutableStateMapOf<Int, Int>() }
+    var attemptSeed by remember(brickId, quiz) { mutableIntStateOf(0) }
+    val shuffledQuestions = remember(brickId, quiz, attemptSeed) {
+        quiz.questions.map { it.shuffled() }
+    }
+    val selectedAnswers = remember(brickId, quiz, attemptSeed) { mutableStateMapOf<Int, Int>() }
+
+    val allAnswered = shuffledQuestions.isNotEmpty() && selectedAnswers.size == shuffledQuestions.size
+    val correctCount = shuffledQuestions.indices.count { qIdx ->
+        selectedAnswers[qIdx] == shuffledQuestions[qIdx].correctIndex
+    }
+    val allCorrect = allAnswered && correctCount == shuffledQuestions.size
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
@@ -743,19 +785,16 @@ private fun BrickQuizSection(
                 )
             }
 
-            if (selectedAnswers.size == quiz.questions.size && quiz.questions.isNotEmpty()) {
-                val correctCount = quiz.questions.indices.count { qIdx ->
-                    selectedAnswers[qIdx] == quiz.questions[qIdx].correctIndex
-                }
+            if (allAnswered) {
                 Text(
-                    text = stringResource(R.string.quiz_score_summary, correctCount, quiz.questions.size),
+                    text = stringResource(R.string.quiz_score_summary, correctCount, shuffledQuestions.size),
                     style = MaterialTheme.typography.labelLarge,
-                    color = brickColors.masteredAccent
+                    color = if (allCorrect) brickColors.masteredAccent else MaterialTheme.colorScheme.error
                 )
             }
         }
 
-        quiz.questions.forEachIndexed { qIdx, question ->
+        shuffledQuestions.forEachIndexed { qIdx, question ->
             QuizQuestionCard(
                 index = qIdx,
                 question = question,
@@ -768,8 +807,12 @@ private fun BrickQuizSection(
             )
         }
 
-        // Quick mastery reward button once quiz is attempted
-        if (selectedAnswers.size == quiz.questions.size && quiz.questions.isNotEmpty() && !isMastered) {
+        if (allCorrect && !isMastered) {
+            Text(
+                text = stringResource(R.string.quiz_passed_ready),
+                style = MaterialTheme.typography.bodySmall,
+                color = brickColors.masteredAccent
+            )
             Button(
                 onClick = onMarkMastered,
                 colors = ButtonDefaults.buttonColors(
@@ -789,6 +832,25 @@ private fun BrickQuizSection(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(stringResource(R.string.action_mark_mastered_now))
             }
+        } else if (allAnswered && !allCorrect) {
+            OutlinedButton(
+                onClick = {
+                    selectedAnswers.clear()
+                    attemptSeed += 1
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("quiz_retry_attempt_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.quiz_retry_attempt))
+            }
         }
     }
 }
@@ -796,11 +858,13 @@ private fun BrickQuizSection(
 @Composable
 private fun QuizQuestionCard(
     index: Int,
-    question: QuizQuestion,
+    question: ShuffledQuizQuestion,
     selectedOption: Int?,
     onSelectOption: (Int) -> Unit
 ) {
     val brickColors = LocalBrickColors.current
+    val isAnswered = selectedOption != null
+    val isSolvedCorrectly = isAnswered && selectedOption == question.correctIndex
 
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -813,26 +877,29 @@ private fun QuizQuestionCard(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = "${index + 1}. ${question.question}",
+                text = "${index + 1}. ${question.prompt}",
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
 
             question.options.forEachIndexed { optIdx, optionText ->
-                val isAnswered = selectedOption != null
                 val isCorrectOption = optIdx == question.correctIndex
                 val isChosen = optIdx == selectedOption
 
+                // Never highlight the correct answer if the user answered wrongly
+                val showAsCorrect = isSolvedCorrectly && isCorrectOption
+                val showAsWrong = isAnswered && !isSolvedCorrectly && isChosen
+
                 val bgColor = when {
                     !isAnswered -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                    isCorrectOption -> brickColors.masteredFill
-                    isChosen -> MaterialTheme.colorScheme.errorContainer
+                    showAsCorrect -> brickColors.masteredFill
+                    showAsWrong -> MaterialTheme.colorScheme.errorContainer
                     else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
                 }
                 val borderColor = when {
                     !isAnswered -> MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-                    isCorrectOption -> brickColors.masteredBevel
-                    isChosen -> brickColors.notLearnedAccent
+                    showAsCorrect -> brickColors.masteredBevel
+                    showAsWrong -> brickColors.notLearnedAccent
                     else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
                 }
 
@@ -860,7 +927,7 @@ private fun QuizQuestionCard(
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f)
                         )
-                        if (isAnswered && isCorrectOption) {
+                        if (showAsCorrect) {
                             Spacer(modifier = Modifier.width(8.dp))
                             Icon(
                                 imageVector = Icons.Rounded.CheckCircle,
@@ -868,28 +935,37 @@ private fun QuizQuestionCard(
                                 tint = brickColors.masteredAccent,
                                 modifier = Modifier.size(18.dp)
                             )
+                        } else if (showAsWrong) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.Cancel,
+                                contentDescription = stringResource(R.string.quiz_wrong_hidden),
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }
             }
 
-            AnimatedVisibility(visible = selectedOption != null) {
-                val solved = selectedOption == question.correctIndex
+            AnimatedVisibility(visible = isAnswered) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = if (solved) {
+                        text = if (isSolvedCorrectly) {
                             stringResource(R.string.quiz_correct)
                         } else {
-                            stringResource(R.string.quiz_wrong)
+                            stringResource(R.string.quiz_wrong_hidden)
                         },
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (solved) brickColors.masteredAccent else brickColors.notLearnedAccent
+                        color = if (isSolvedCorrectly) brickColors.masteredAccent else MaterialTheme.colorScheme.error
                     )
-                    Text(
-                        text = question.feedback,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (isSolvedCorrectly && question.feedback.isNotBlank()) {
+                        Text(
+                            text = question.feedback,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }

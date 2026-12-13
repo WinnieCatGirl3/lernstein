@@ -42,6 +42,7 @@ import kotlinx.coroutines.launch
 
 import com.example.auth.detectSchoolDomain
 import com.example.auth.hasFirebaseTeacherClaim
+import com.example.auth.isKeycloakOidcUser
 import com.example.data.FirestoreRepository
 import com.example.data.UpdateSettingsConfig
 import com.example.update.AppUpdateInfo
@@ -78,7 +79,10 @@ data class TopicQuizItem(
 sealed interface TopicQuizUiState {
     data object Closed : TopicQuizUiState
     data object Loading : TopicQuizUiState
-    data class Ready(val items: List<TopicQuizItem>) : TopicQuizUiState
+    data class Ready(
+        val items: List<TopicQuizItem>,
+        val roundId: Long = System.nanoTime()
+    ) : TopicQuizUiState
     data class Error(val message: String) : TopicQuizUiState
 }
 
@@ -190,18 +194,44 @@ class LernsteinViewModel @JvmOverloads constructor(
                             appliedInitialTab = true
                         }
                     }
-                    if (cloudProfile.displayName.isNotBlank()) {
+                    val isOidc = isKeycloakOidcUser(activeUser)
+                    val keycloakName = if (isOidc) {
+                        preferences.keycloakProfileName.firstOrNull()?.takeIf { it.isNotBlank() }
+                            ?: activeUser.displayName?.takeIf { it.isNotBlank() }
+                    } else null
+                    val keycloakGrade = if (isOidc) {
+                        preferences.keycloakGradeLevel.firstOrNull()?.takeIf { it.isNotBlank() }
+                    } else null
+
+                    if (keycloakName != null) {
+                        if (preferences.keycloakProfileName.firstOrNull().isNullOrBlank()) {
+                            preferences.setKeycloakProfileName(keycloakName)
+                        }
+                        preferences.setProfileName(keycloakName)
+                    } else if (cloudProfile.displayName.isNotBlank()) {
                         preferences.setProfileName(cloudProfile.displayName)
                     }
-                    cloudProfile.schoolClass?.takeIf { it.isNotBlank() }?.let {
-                        preferences.setGradeLevel(it)
+
+                    if (keycloakGrade != null) {
+                        preferences.setGradeLevel(keycloakGrade)
+                    } else {
+                        cloudProfile.schoolClass?.takeIf { it.isNotBlank() }?.let {
+                            preferences.setGradeLevel(it)
+                        }
                     }
+
                     val focus = when (cloudProfile.learningFocus) {
                         "exam" -> LearningFocusMode.EXAM_PREP
                         "step_by_step" -> LearningFocusMode.STEP_BY_STEP
                         else -> LearningFocusMode.BALANCED
                     }
                     preferences.setLearningFocus(focus)
+
+                    if ((keycloakName != null && cloudProfile.displayName != keycloakName) ||
+                        (keycloakGrade != null && cloudProfile.schoolClass != keycloakGrade)
+                    ) {
+                        syncProfileToCloud()
+                    }
                 } else if (!createdMissingProfile) {
                     createdMissingProfile = true
                     val resolvedRole = if (hasTeacherClaim) UserRole.TEACHER else UserRole.STUDENT
@@ -211,7 +241,9 @@ class LernsteinViewModel @JvmOverloads constructor(
                     }
                     appliedInitialTab = true
                     val current = preferences.userProfile.firstOrNull() ?: UserProfileConfig()
-                    if (current.profileName.isBlank() && !activeUser.displayName.isNullOrBlank()) {
+                    if (isKeycloakOidcUser(activeUser) && current.profileName.isBlank() && !activeUser.displayName.isNullOrBlank()) {
+                        preferences.setKeycloakProfileName(activeUser.displayName!!)
+                    } else if (current.profileName.isBlank() && !activeUser.displayName.isNullOrBlank()) {
                         preferences.setProfileName(activeUser.displayName!!)
                     }
                     syncProfileToCloud(allowTeacherRoleWrite = hasTeacherClaim, forcedRole = resolvedRole)
@@ -856,6 +888,8 @@ class LernsteinViewModel @JvmOverloads constructor(
 
     fun updateProfileName(name: String) {
         viewModelScope.launch {
+            val current = preferences.userProfile.firstOrNull()
+            if (current?.isProfileNameFromKeycloak == true) return@launch
             preferences.setProfileName(name)
             syncProfileToCloud()
         }
@@ -863,6 +897,8 @@ class LernsteinViewModel @JvmOverloads constructor(
 
     fun updateGradeLevel(gradeLevel: String) {
         viewModelScope.launch {
+            val current = preferences.userProfile.firstOrNull()
+            if (current?.isGradeLevelFromKeycloak == true) return@launch
             preferences.setGradeLevel(gradeLevel)
             syncProfileToCloud()
         }
@@ -1324,10 +1360,25 @@ class LernsteinViewModel @JvmOverloads constructor(
     }
 
     fun cycleBrickStatus(brick: LearningBrickEntity) {
-        setBrickStatus(brick.id, brick.status.next())
+        val isTeacher = uiState.value.userProfile.role == UserRole.TEACHER
+        val nextStatus = if (isTeacher) {
+            brick.status.next()
+        } else {
+            brick.status.nextStudentSafe()
+        }
+        setBrickStatus(brick.id, nextStatus)
     }
 
-    fun setBrickStatus(brickId: Long, status: BrickStatus) {
+    fun setBrickStatus(
+        brickId: Long,
+        status: BrickStatus,
+        verifiedByQuiz: Boolean = false
+    ) {
+        val isTeacher = uiState.value.userProfile.role == UserRole.TEACHER
+        if (status == BrickStatus.MASTERED && !isTeacher && !verifiedByQuiz) {
+            notifyMessage(getApplication<Application>().getString(R.string.student_mastery_requires_quiz))
+            return
+        }
         viewModelScope.launch {
             repository.updateBrickStatusAndReview(
                 brickId = brickId,

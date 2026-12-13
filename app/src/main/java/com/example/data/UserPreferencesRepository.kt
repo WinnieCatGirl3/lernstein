@@ -16,7 +16,9 @@ data class UserProfileConfig(
     val role: UserRole = UserRole.STUDENT,
     val profileName: String = "",
     val gradeLevel: String = "",
-    val focusMode: LearningFocusMode = LearningFocusMode.BALANCED
+    val focusMode: LearningFocusMode = LearningFocusMode.BALANCED,
+    val isProfileNameFromKeycloak: Boolean = false,
+    val isGradeLevelFromKeycloak: Boolean = false
 )
 
 data class UpdateSettingsConfig(
@@ -37,6 +39,8 @@ class UserPreferencesRepository(private val context: Context) {
         val GITHUB_REPO = stringPreferencesKey("github_repo")
         val OIDC_PROVIDER_ID = stringPreferencesKey("oidc_provider_id")
         val KEYCLOAK_TEACHER_HINT = booleanPreferencesKey("keycloak_teacher_hint")
+        val KEYCLOAK_PROFILE_NAME = stringPreferencesKey("keycloak_profile_name")
+        val KEYCLOAK_GRADE_LEVEL = stringPreferencesKey("keycloak_grade_level")
     }
 
     val selectedDeckId: Flow<Long?> = context.lernsteinDataStore.data.map { prefs ->
@@ -59,11 +63,15 @@ class UserPreferencesRepository(private val context: Context) {
         val focus = runCatching {
             LearningFocusMode.valueOf(prefs[Keys.LEARNING_FOCUS] ?: LearningFocusMode.BALANCED.name)
         }.getOrDefault(LearningFocusMode.BALANCED)
+        val keycloakName = prefs[Keys.KEYCLOAK_PROFILE_NAME].orEmpty()
+        val keycloakGrade = prefs[Keys.KEYCLOAK_GRADE_LEVEL].orEmpty()
         UserProfileConfig(
             role = role,
-            profileName = prefs[Keys.PROFILE_NAME].orEmpty(),
-            gradeLevel = prefs[Keys.GRADE_LEVEL].orEmpty(),
-            focusMode = focus
+            profileName = keycloakName.ifBlank { prefs[Keys.PROFILE_NAME].orEmpty() },
+            gradeLevel = keycloakGrade.ifBlank { prefs[Keys.GRADE_LEVEL].orEmpty() },
+            focusMode = focus,
+            isProfileNameFromKeycloak = keycloakName.isNotBlank(),
+            isGradeLevelFromKeycloak = keycloakGrade.isNotBlank()
         )
     }
 
@@ -82,6 +90,14 @@ class UserPreferencesRepository(private val context: Context) {
 
     val keycloakTeacherHint: Flow<Boolean> = context.lernsteinDataStore.data.map { prefs ->
         prefs[Keys.KEYCLOAK_TEACHER_HINT] ?: false
+    }
+
+    val keycloakProfileName: Flow<String> = context.lernsteinDataStore.data.map { prefs ->
+        prefs[Keys.KEYCLOAK_PROFILE_NAME].orEmpty()
+    }
+
+    val keycloakGradeLevel: Flow<String> = context.lernsteinDataStore.data.map { prefs ->
+        prefs[Keys.KEYCLOAK_GRADE_LEVEL].orEmpty()
     }
 
     suspend fun setSelectedDeckId(deckId: Long?) {
@@ -166,6 +182,30 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setKeycloakTeacherHint(isTeacher: Boolean) {
         context.lernsteinDataStore.edit { prefs ->
             prefs[Keys.KEYCLOAK_TEACHER_HINT] = isTeacher
+        }
+    }
+
+    suspend fun setKeycloakProfileName(name: String?) {
+        context.lernsteinDataStore.edit { prefs ->
+            val trimmed = name?.trim().orEmpty()
+            if (trimmed.isBlank()) {
+                prefs.remove(Keys.KEYCLOAK_PROFILE_NAME)
+            } else {
+                prefs[Keys.KEYCLOAK_PROFILE_NAME] = trimmed
+                prefs[Keys.PROFILE_NAME] = trimmed
+            }
+        }
+    }
+
+    suspend fun setKeycloakGradeLevel(gradeLevel: String?) {
+        context.lernsteinDataStore.edit { prefs ->
+            val trimmed = gradeLevel?.trim().orEmpty()
+            if (trimmed.isBlank()) {
+                prefs.remove(Keys.KEYCLOAK_GRADE_LEVEL)
+            } else {
+                prefs[Keys.KEYCLOAK_GRADE_LEVEL] = trimmed
+                prefs[Keys.GRADE_LEVEL] = trimmed
+            }
         }
     }
 }

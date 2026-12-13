@@ -59,7 +59,13 @@ private fun resolveWebClientId(context: Context): String? {
 }
 
 @Suppress("DEPRECATION")
-fun getAppSigningSha1(context: Context): String? {
+fun getAppSigningSha1(context: Context): String? = getAppSigningFingerprint(context, "SHA-1")
+
+@Suppress("DEPRECATION")
+fun getAppSigningSha256(context: Context): String? = getAppSigningFingerprint(context, "SHA-256")
+
+@Suppress("DEPRECATION")
+private fun getAppSigningFingerprint(context: Context, algorithm: String): String? {
     return runCatching {
         val pm = context.packageManager
         val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -70,7 +76,7 @@ fun getAppSigningSha1(context: Context): String? {
             info.signatures
         }
         val certBytes = signatures?.firstOrNull()?.toByteArray() ?: return@runCatching null
-        val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
+        val digest = MessageDigest.getInstance(algorithm).digest(certBytes)
         digest.joinToString(":") { "%02X".format(it) }
     }.getOrNull()
 }
@@ -191,7 +197,10 @@ fun signOut(
             } finally {
                 if (context != null) {
                     runCatching {
-                        UserPreferencesRepository(context).setKeycloakTeacherHint(false)
+                        val prefs = UserPreferencesRepository(context)
+                        prefs.setKeycloakTeacherHint(false)
+                        prefs.setKeycloakProfileName(null)
+                        prefs.setKeycloakGradeLevel(null)
                     }
                 }
                 Firebase.auth.signOut()
@@ -265,53 +274,174 @@ private fun isTeacherRoleName(rawRole: String): Boolean {
     return clean in setOf("teacher", "lehrer", "lehrkraft", "faculty", "dozent", "admin")
 }
 
-private fun extractRolesFromMapOrJson(value: Any?): List<String> = when (value) {
-    is JSONArray -> buildList {
-        for (i in 0 until value.length()) {
-            val item = value.optString(i)
-            if (item.isNotBlank()) add(item)
-        }
-    }
-    is List<*> -> value.mapNotNull { it as? String }
-    is String -> listOf(value)
-    else -> emptyList()
-}
+data class KeycloakOidcClaims(
+    val hasTeacherRole: Boolean = false,
+    val profileName: String? = null,
+    val gradeLevel: String? = null
+)
 
-private fun hasTeacherRoleInAuthResult(authResult: AuthResult): Boolean {
-    val profile = authResult.additionalUserInfo?.profile
-    if (profile != null) {
-        val directRoles = extractRolesFromMapOrJson(profile["roles"]) +
-            extractRolesFromMapOrJson(profile["groups"]) +
-            extractRolesFromMapOrJson(profile["role"])
-        val realmRoles = extractRolesFromMapOrJson((profile["realm_access"] as? Map<*, *>)?.get("roles"))
-        if ((directRoles + realmRoles).any(::isTeacherRoleName)) {
-            return true
-        }
+object KeycloakClaimsExtractor {
+    private val gradeClaimKeys = listOf(
+        "klasse",
+        "lernstufe",
+        "klassenstufe",
+        "grade_level",
+        "gradeLevel",
+        "grade",
+        "school_class",
+        "schoolClass",
+        "class_name",
+        "className",
+        "class",
+        "jahrgang",
+        "kurs"
+    )
+
+    private val ignoredGroupNames = setOf(
+        "teacher", "lehrer", "lehrkraft", "faculty", "dozent", "admin",
+        "student", "schueler", "schüler", "users", "user",
+        "offline_access", "uma_authorization"
+    )
+
+    fun extract(
+        profileMap: Map<String, Any?>?,
+        idTokenJwt: String?,
+        fallbackDisplayName: String? = null
+    ): KeycloakOidcClaims {
+        val jwtJson = decodeJwtPayload(idTokenJwt)
+        val hasTeacher = hasTeacherRole(profileMap, jwtJson)
+        val profileName = extractProfileName(profileMap, jwtJson, fallbackDisplayName)
+        val gradeLevel = extractGradeLevel(profileMap, jwtJson)
+        return KeycloakOidcClaims(
+            hasTeacherRole = hasTeacher,
+            profileName = profileName,
+            gradeLevel = gradeLevel
+        )
     }
-    val idToken = (authResult.credential as? OAuthCredential)?.idToken ?: return false
-    return runCatching {
-        val parts = idToken.split(".")
-        if (parts.size < 2) return@runCatching false
-        val payloadBytes = Base64.decode(parts[1], Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
-        val json = JSONObject(String(payloadBytes, Charsets.UTF_8))
+
+    private fun decodeJwtPayload(idTokenJwt: String?): JSONObject? {
+        if (idTokenJwt.isNullOrBlank()) return null
+        return runCatching {
+            val parts = idTokenJwt.split(".")
+            if (parts.size < 2) return@runCatching null
+            val payloadBytes = Base64.decode(parts[1], Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+            JSONObject(String(payloadBytes, Charsets.UTF_8))
+        }.getOrNull()
+    }
+
+    private fun hasTeacherRole(profileMap: Map<String, Any?>?, jwtJson: JSONObject?): Boolean {
         val collected = mutableListOf<String>()
-        collected += extractRolesFromMapOrJson(json.opt("roles"))
-        collected += extractRolesFromMapOrJson(json.opt("groups"))
-        collected += extractRolesFromMapOrJson(json.opt("role"))
-        json.optJSONObject("realm_access")?.let { realm ->
-            collected += extractRolesFromMapOrJson(realm.opt("roles"))
+        if (profileMap != null) {
+            collected += extractStringList(profileMap["roles"])
+            collected += extractStringList(profileMap["groups"])
+            collected += extractStringList(profileMap["role"])
+            collected += extractStringList((profileMap["realm_access"] as? Map<*, *>)?.get("roles"))
+            val resAccess = profileMap["resource_access"] as? Map<*, *>
+            resAccess?.values?.forEach { clientObj ->
+                collected += extractStringList((clientObj as? Map<*, *>)?.get("roles"))
+            }
         }
-        json.optJSONObject("resource_access")?.let { res ->
-            val keys = res.keys()
-            while (keys.hasNext()) {
-                val clientObj = res.optJSONObject(keys.next())
-                if (clientObj != null) {
-                    collected += extractRolesFromMapOrJson(clientObj.opt("roles"))
+        if (jwtJson != null) {
+            collected += extractStringList(jwtJson.opt("roles"))
+            collected += extractStringList(jwtJson.opt("groups"))
+            collected += extractStringList(jwtJson.opt("role"))
+            jwtJson.optJSONObject("realm_access")?.let { realm ->
+                collected += extractStringList(realm.opt("roles"))
+            }
+            jwtJson.optJSONObject("resource_access")?.let { res ->
+                val keys = res.keys()
+                while (keys.hasNext()) {
+                    val clientObj = res.optJSONObject(keys.next())
+                    if (clientObj != null) {
+                        collected += extractStringList(clientObj.opt("roles"))
+                    }
                 }
             }
         }
-        collected.any(::isTeacherRoleName)
-    }.getOrDefault(false)
+        return collected.any(::isTeacherRoleName)
+    }
+
+    private fun extractProfileName(
+        profileMap: Map<String, Any?>?,
+        jwtJson: JSONObject?,
+        fallbackDisplayName: String?
+    ): String? {
+        fun firstNonBlank(key: String): String? {
+            val fromMap = (profileMap?.get(key) as? String)?.trim()?.takeIf { it.isNotBlank() }
+            if (fromMap != null) return fromMap
+            return jwtJson?.optString(key)?.trim()?.takeIf { it.isNotBlank() && it != "null" }
+        }
+
+        firstNonBlank("name")?.let { return it }
+        val given = firstNonBlank("given_name")
+        val family = firstNonBlank("family_name")
+        val combined = listOfNotNull(given, family).joinToString(" ").trim()
+        if (combined.isNotBlank()) return combined
+
+        firstNonBlank("preferred_username")?.let { return it }
+        return fallbackDisplayName?.trim()?.takeIf { it.isNotBlank() }
+    }
+
+    private fun extractGradeLevel(profileMap: Map<String, Any?>?, jwtJson: JSONObject?): String? {
+        for (key in gradeClaimKeys) {
+            val fromMap = extractFirstScalar(profileMap?.get(key))
+            if (fromMap != null) return fromMap
+            val fromJwt = extractFirstScalar(jwtJson?.opt(key))
+            if (fromJwt != null) return fromJwt
+        }
+
+        // Optional fallback: Keycloak groups like "/Klassen/10a" or "/10a"
+        val groups = extractStringList(profileMap?.get("groups")) + extractStringList(jwtJson?.opt("groups"))
+        for (rawGroup in groups) {
+            val clean = rawGroup.trim().trim('/')
+            val lower = clean.lowercase()
+            if (lower.startsWith("default-roles") || lower in ignoredGroupNames) continue
+            val leaf = clean.substringAfterLast('/').trim()
+            if (leaf.lowercase() in ignoredGroupNames) continue
+            val isExplicitClassPath = lower.startsWith("klassen/") || lower.startsWith("classes/") || lower.startsWith("klasse/")
+            val looksLikeClassName = leaf.length in 1..16 && leaf.any { it.isDigit() }
+            if (isExplicitClassPath || looksLikeClassName) {
+                return leaf
+            }
+        }
+        return null
+    }
+
+    private fun extractFirstScalar(value: Any?): String? = when (value) {
+        is String -> value.trim().takeIf { it.isNotBlank() && it != "null" }
+        is Number -> value.toString()
+        is List<*> -> value.firstNotNullOfOrNull { extractFirstScalar(it) }
+        is JSONArray -> (0 until value.length()).firstNotNullOfOrNull { idx ->
+            extractFirstScalar(value.opt(idx))
+        }
+        else -> null
+    }
+
+    private fun extractStringList(value: Any?): List<String> = when (value) {
+        is JSONArray -> buildList {
+            for (i in 0 until value.length()) {
+                val item = value.optString(i).trim()
+                if (item.isNotBlank() && item != "null") add(item)
+            }
+        }
+        is List<*> -> value.mapNotNull { (it as? String)?.trim()?.takeIf(String::isNotBlank) }
+        is String -> value.trim().takeIf { it.isNotBlank() && it != "null" }?.let(::listOf).orEmpty()
+        else -> emptyList()
+    }
+}
+
+private suspend fun persistKeycloakClaims(context: Context?, result: AuthResult) {
+    if (context == null) return
+    val idToken = (result.credential as? OAuthCredential)?.idToken
+    val claims = KeycloakClaimsExtractor.extract(
+        profileMap = result.additionalUserInfo?.profile,
+        idTokenJwt = idToken,
+        fallbackDisplayName = result.user?.displayName
+    )
+    val prefs = UserPreferencesRepository(context)
+    prefs.setKeycloakTeacherHint(claims.hasTeacherRole)
+    claims.profileName?.let { prefs.setKeycloakProfileName(it) }
+    claims.gradeLevel?.let { prefs.setKeycloakGradeLevel(it) }
 }
 
 fun checkPendingOidcSignIn(
@@ -324,17 +454,13 @@ fun checkPendingOidcSignIn(
     scope.launch {
         try {
             val result = pending.await()
-            if (context != null) {
-                runCatching {
-                    UserPreferencesRepository(context).setKeycloakTeacherHint(hasTeacherRoleInAuthResult(result))
-                }
-            }
+            runCatching { persistKeycloakClaims(context, result) }
             onAuthSuccess()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Ausstehender OIDC-Login fehlgeschlagen", e)
-            onAuthError(formatOidcError(e, BuildConfig.OIDC_PROVIDER_ID))
+            onAuthError(formatOidcError(context, e, BuildConfig.OIDC_PROVIDER_ID))
         }
     }
 }
@@ -364,9 +490,7 @@ fun onKeycloakOidcSignInClicked(
                     .build()
                 Firebase.auth.startActivityForSignInWithProvider(activity, provider).await()
             }
-            runCatching {
-                UserPreferencesRepository(context).setKeycloakTeacherHint(hasTeacherRoleInAuthResult(result))
-            }
+            runCatching { persistKeycloakClaims(context, result) }
             onAuthSuccess()
         } catch (e: CancellationException) {
             throw e
@@ -375,7 +499,7 @@ fun onKeycloakOidcSignInClicked(
                 onAuthCancelled()
             } else {
                 Log.e(TAG, "Keycloak OIDC Login fehlgeschlagen (${e.errorCode})", e)
-                onAuthError(formatOidcError(e, normalizedId))
+                onAuthError(formatOidcError(context, e, normalizedId))
             }
         } catch (e: Exception) {
             val msg = e.message.orEmpty()
@@ -383,15 +507,24 @@ fun onKeycloakOidcSignInClicked(
                 onAuthCancelled()
             } else {
                 Log.e(TAG, "Keycloak OIDC Login fehlgeschlagen", e)
-                onAuthError(formatOidcError(e, normalizedId))
+                onAuthError(formatOidcError(context, e, normalizedId))
             }
         }
     }
 }
 
-private fun formatOidcError(e: Exception, providerId: String): String {
+private fun formatOidcError(context: Context?, e: Exception, providerId: String): String {
     val raw = e.localizedMessage ?: e.message ?: "Unbekannter Fehler"
+    val errorCode = (e as? FirebaseAuthException)?.errorCode.orEmpty()
     return when {
+        errorCode == "ERROR_INVALID_CERT_HASH" ||
+            raw.contains("INVALID_CERT_HASH", ignoreCase = true) ||
+            raw.contains("certificate hash", ignoreCase = true) -> {
+            val sha1 = context?.let(::getAppSigningSha1) ?: "unbekannt"
+            val sha256 = context?.let(::getAppSigningSha256) ?: "unbekannt"
+            "App-Zertifikat (SHA-1 / SHA-256) ist in Firebase oder bei der API-Key-Einschränkung nicht hinterlegt. " +
+                "Bitte in der Firebase Console (Projekteinstellungen → Android-App) ergänzen:\nSHA-1: $sha1\nSHA-256: $sha256"
+        }
         raw.contains("OPERATION_NOT_ALLOWED", ignoreCase = true) ||
             raw.contains("CONFIGURATION_NOT_FOUND", ignoreCase = true) ||
             raw.contains("not enabled", ignoreCase = true) ||

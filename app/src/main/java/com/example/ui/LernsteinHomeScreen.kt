@@ -793,7 +793,7 @@ fun LernsteinHomeScreen(
                                                 },
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .padding(bottom = 84.dp)
+                                                    .padding(bottom = 8.dp)
                                             )
                                         } else {
                                             // Level 2: Topics (Themen) inside selected subject
@@ -864,7 +864,7 @@ fun LernsteinHomeScreen(
                                                 },
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .padding(bottom = 84.dp)
+                                                    .padding(bottom = 8.dp)
                                             )
                                         }
                                     }
@@ -901,7 +901,14 @@ fun LernsteinHomeScreen(
                                         onClose = { viewModel.closeBrick() },
                                         showCloseButton = true,
                                         isTeacherMode = uiState.userProfile.role == UserRole.TEACHER,
-                                        onEditBrickClick = { editingBrickId = selectedBrick.id }
+                                        onEditBrickClick = { editingBrickId = selectedBrick.id },
+                                        onMarkMasteredFromQuiz = {
+                                            viewModel.setBrickStatus(
+                                                brickId = selectedBrick.id,
+                                                status = BrickStatus.MASTERED,
+                                                verifiedByQuiz = true
+                                            )
+                                        }
                                     )
                                 }
                             }
@@ -983,7 +990,14 @@ fun LernsteinHomeScreen(
                         onClose = { viewModel.closeBrick() },
                         showCloseButton = true,
                         isTeacherMode = uiState.userProfile.role == UserRole.TEACHER,
-                        onEditBrickClick = { editingBrickId = brick.id }
+                        onEditBrickClick = { editingBrickId = brick.id },
+                        onMarkMasteredFromQuiz = {
+                            viewModel.setBrickStatus(
+                                brickId = brick.id,
+                                status = BrickStatus.MASTERED,
+                                verifiedByQuiz = true
+                            )
+                        }
                     )
                 }
             }
@@ -1364,7 +1378,7 @@ private fun SubjectsOverviewContent(
             .fillMaxWidth()
             .testTag("subjects_overview_list"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(vertical = 4.dp)
+        contentPadding = PaddingValues(top = 4.dp, bottom = 76.dp)
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1842,7 +1856,7 @@ private fun EmptyStudyState(
     Column(
         modifier = modifier
             .verticalScroll(rememberScrollState())
-            .padding(bottom = 84.dp),
+            .padding(vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
     ) {

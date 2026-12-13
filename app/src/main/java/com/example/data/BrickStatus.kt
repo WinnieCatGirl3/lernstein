@@ -10,6 +10,12 @@ enum class BrickStatus {
         IN_PROGRESS -> MASTERED
         MASTERED -> NOT_LEARNED
     }
+
+    fun nextStudentSafe(): BrickStatus = when (this) {
+        NOT_LEARNED -> IN_PROGRESS
+        IN_PROGRESS -> NOT_LEARNED
+        MASTERED -> IN_PROGRESS
+    }
 }
 
 enum class BrickType {
