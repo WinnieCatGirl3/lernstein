@@ -727,12 +727,12 @@ fun LernsteinHomeScreen(
                                 ) {
                                     RoleProfileSheetContent(
                                         profile = uiState.userProfile,
-                                        onSelectRole = viewModel::setUserRole,
                                         onProfileNameChange = viewModel::updateProfileName,
                                         onGradeLevelChange = viewModel::updateGradeLevel,
                                         onSelectFocusMode = viewModel::setLearningFocus,
                                         onOpenClassManagement = { viewModel.openClassManagement() },
                                         onJoinClass = { code, name -> viewModel.joinClassByCode(code, name) },
+                                        keycloakPendingTeacherRole = uiState.keycloakPendingTeacherRole,
                                         updateSettings = uiState.updateSettings,
                                         isCheckingUpdates = uiState.isCheckingUpdates,
                                         updateCheckResult = uiState.updateCheckResult,
@@ -1091,12 +1091,12 @@ fun LernsteinHomeScreen(
         ) {
             RoleProfileSheetContent(
                 profile = uiState.userProfile,
-                onSelectRole = viewModel::setUserRole,
                 onProfileNameChange = viewModel::updateProfileName,
                 onGradeLevelChange = viewModel::updateGradeLevel,
                 onSelectFocusMode = viewModel::setLearningFocus,
                 onOpenClassManagement = { viewModel.openClassManagement() },
                 onJoinClass = { code, name -> viewModel.joinClassByCode(code, name) },
+                keycloakPendingTeacherRole = uiState.keycloakPendingTeacherRole,
                 updateSettings = uiState.updateSettings,
                 isCheckingUpdates = uiState.isCheckingUpdates,
                 updateCheckResult = uiState.updateCheckResult,

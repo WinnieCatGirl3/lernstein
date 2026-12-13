@@ -256,4 +256,8 @@
     <string name="auth_oidc_callback_copied">Redirect-URI in die Zwischenablage kopiert</string>
     <string name="auth_provider_badge_google">Google-Konto</string>
     <string name="auth_provider_badge_keycloak">Keycloak (OIDC)</string>
+    <string name="role_locked_hint">Deine Rolle wird zentral über Keycloak / den Cloud-Server festgelegt und kann nicht selbst geändert werden.</string>
+    <string name="role_keycloak_pending_hint">Keycloak meldet die Lehrer-Rolle, in Firebase ist aber noch „Schüler“ aktiv. Setze in der Firebase Console unter users/%1$s das Feld role auf „teacher“ oder aktiviere eine beforeSignIn-Cloud-Function.</string>
+    <string name="role_copy_uid">Benutzer-ID kopieren</string>
+    <string name="role_uid_copied">Benutzer-ID kopiert</string>
 </resources>

@@ -57,6 +57,7 @@ test("Unauthenticated user: cannot read or write user profiles or decks", async 
 
 test("Authenticated user: can create and update own profile, but cannot tamper other users", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const now = new Date(Date.now() - 1000);
 
   await assertSucceeds(
@@ -81,11 +82,31 @@ test("Authenticated user: can create and update own profile, but cannot tamper o
     })
   );
 
+  // Reject self-promotion to teacher without custom claim
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      role: "teacher",
+      updatedAt: new Date(Date.now() - 450),
+    })
+  );
+
   // Reject immutable field tampering
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
       userId: BOB_UID,
       updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Reject creating a new profile with role: "teacher" without custom claim
+  await assertFails(
+    bobDb.collection("users").doc(BOB_UID).set({
+      userId: BOB_UID,
+      displayName: "Bob",
+      email: "bob@school.de",
+      role: "teacher",
+      createdAt: now,
+      updatedAt: now,
     })
   );
 
@@ -153,10 +174,25 @@ test("Study decks & bricks: nested ownership isolated to owner", async () => {
 });
 
 test("Classrooms & join codes: teacher creates class+code, student looks up code, joins & views progress", async () => {
-  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID, { role: "teacher" }).firestore();
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const now = new Date(Date.now() - 5000);
+
+  // Student without teacher role cannot create classroom
+  await assertFails(
+    aliceDb.collection("classrooms").doc("class_hack").set({
+      classId: "class_hack",
+      teacherId: ALICE_UID,
+      teacherName: "Alice",
+      name: "Hack Klasse",
+      subject: "Informatik",
+      joinCode: "HCK-101",
+      memberUids: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
 
   // Teacher creates classroom
   await assertSucceeds(

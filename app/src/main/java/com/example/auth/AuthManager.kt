@@ -6,7 +6,13 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Base64
 import android.util.Log
+import com.example.data.UserPreferencesRepository
+import com.google.firebase.auth.AuthResult
+import com.google.firebase.auth.OAuthCredential
+import org.json.JSONArray
+import org.json.JSONObject
 import java.security.MessageDigest
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -173,6 +179,7 @@ fun onGoogleSignInClicked(
 fun signOut(
     credentialManager: CredentialManager,
     scope: CoroutineScope,
+    context: Context? = null,
     onSignOutComplete: () -> Unit = {}
 ) {
     scope.launch {
@@ -182,6 +189,11 @@ fun signOut(
             } catch (e: Exception) {
                 Log.w(TAG, "Fehler beim Bereinigen des Credential-Status: ${e.message}")
             } finally {
+                if (context != null) {
+                    runCatching {
+                        UserPreferencesRepository(context).setKeycloakTeacherHint(false)
+                    }
+                }
                 Firebase.auth.signOut()
                 onSignOutComplete()
             }
@@ -228,7 +240,82 @@ fun isKeycloakOidcUser(user: FirebaseUser?): Boolean {
     return user?.providerData?.any { it.providerId.startsWith("oidc.") } == true
 }
 
+suspend fun hasFirebaseTeacherClaim(user: FirebaseUser?, forceRefresh: Boolean = false): Boolean {
+    if (user == null) return false
+    return try {
+        val claims = user.getIdToken(forceRefresh).await()?.claims ?: return false
+        val singleRole = (claims["role"] as? String)?.trim()?.lowercase()
+        if (singleRole in setOf("teacher", "lehrer", "admin")) {
+            return true
+        }
+        val rolesList = (claims["roles"] as? List<*>)
+            ?.mapNotNull { (it as? String)?.trim()?.lowercase() }
+            ?: emptyList()
+        rolesList.any { it in setOf("teacher", "lehrer", "admin") }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Konnte Firebase Token-Claims nicht lesen: ${e.message}")
+        false
+    }
+}
+
+private fun isTeacherRoleName(rawRole: String): Boolean {
+    val clean = rawRole.trim().lowercase().substringAfterLast("/").removePrefix("role_")
+    return clean in setOf("teacher", "lehrer", "lehrkraft", "faculty", "dozent", "admin")
+}
+
+private fun extractRolesFromMapOrJson(value: Any?): List<String> = when (value) {
+    is JSONArray -> buildList {
+        for (i in 0 until value.length()) {
+            val item = value.optString(i)
+            if (item.isNotBlank()) add(item)
+        }
+    }
+    is List<*> -> value.mapNotNull { it as? String }
+    is String -> listOf(value)
+    else -> emptyList()
+}
+
+private fun hasTeacherRoleInAuthResult(authResult: AuthResult): Boolean {
+    val profile = authResult.additionalUserInfo?.profile
+    if (profile != null) {
+        val directRoles = extractRolesFromMapOrJson(profile["roles"]) +
+            extractRolesFromMapOrJson(profile["groups"]) +
+            extractRolesFromMapOrJson(profile["role"])
+        val realmRoles = extractRolesFromMapOrJson((profile["realm_access"] as? Map<*, *>)?.get("roles"))
+        if ((directRoles + realmRoles).any(::isTeacherRoleName)) {
+            return true
+        }
+    }
+    val idToken = (authResult.credential as? OAuthCredential)?.idToken ?: return false
+    return runCatching {
+        val parts = idToken.split(".")
+        if (parts.size < 2) return@runCatching false
+        val payloadBytes = Base64.decode(parts[1], Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+        val json = JSONObject(String(payloadBytes, Charsets.UTF_8))
+        val collected = mutableListOf<String>()
+        collected += extractRolesFromMapOrJson(json.opt("roles"))
+        collected += extractRolesFromMapOrJson(json.opt("groups"))
+        collected += extractRolesFromMapOrJson(json.opt("role"))
+        json.optJSONObject("realm_access")?.let { realm ->
+            collected += extractRolesFromMapOrJson(realm.opt("roles"))
+        }
+        json.optJSONObject("resource_access")?.let { res ->
+            val keys = res.keys()
+            while (keys.hasNext()) {
+                val clientObj = res.optJSONObject(keys.next())
+                if (clientObj != null) {
+                    collected += extractRolesFromMapOrJson(clientObj.opt("roles"))
+                }
+            }
+        }
+        collected.any(::isTeacherRoleName)
+    }.getOrDefault(false)
+}
+
 fun checkPendingOidcSignIn(
+    context: Context? = null,
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
     scope: CoroutineScope
@@ -236,7 +323,12 @@ fun checkPendingOidcSignIn(
     val pending = Firebase.auth.pendingAuthResult ?: return
     scope.launch {
         try {
-            pending.await()
+            val result = pending.await()
+            if (context != null) {
+                runCatching {
+                    UserPreferencesRepository(context).setKeycloakTeacherHint(hasTeacherRoleInAuthResult(result))
+                }
+            }
             onAuthSuccess()
         } catch (e: CancellationException) {
             throw e
@@ -264,15 +356,17 @@ fun onKeycloakOidcSignInClicked(
     scope.launch {
         try {
             val pending = Firebase.auth.pendingAuthResult
-            if (pending != null) {
+            val result = if (pending != null) {
                 pending.await()
-                onAuthSuccess()
-                return@launch
+            } else {
+                val provider = OAuthProvider.newBuilder(normalizedId)
+                    .setScopes(listOf("openid", "email", "profile"))
+                    .build()
+                Firebase.auth.startActivityForSignInWithProvider(activity, provider).await()
             }
-            val provider = OAuthProvider.newBuilder(normalizedId)
-                .setScopes(listOf("openid", "email", "profile"))
-                .build()
-            Firebase.auth.startActivityForSignInWithProvider(activity, provider).await()
+            runCatching {
+                UserPreferencesRepository(context).setKeycloakTeacherHint(hasTeacherRoleInAuthResult(result))
+            }
             onAuthSuccess()
         } catch (e: CancellationException) {
             throw e

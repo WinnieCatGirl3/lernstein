@@ -102,6 +102,7 @@ fun AuthScreen(
     // Handle any pending OIDC browser redirect result, then attempt silent Google auto-sign-in
     LaunchedEffect(Unit) {
         checkPendingOidcSignIn(
+            context = context,
             onAuthSuccess = onAuthSuccess,
             onAuthError = { msg -> errorMessage = msg },
             scope = scope

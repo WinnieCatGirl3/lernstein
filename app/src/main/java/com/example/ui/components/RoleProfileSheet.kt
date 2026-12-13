@@ -34,9 +34,16 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -98,12 +105,12 @@ import kotlinx.coroutines.launch
 @Composable
 fun RoleProfileSheetContent(
     profile: UserProfileConfig,
-    onSelectRole: (UserRole) -> Unit,
     onProfileNameChange: (String) -> Unit,
     onGradeLevelChange: (String) -> Unit,
     onSelectFocusMode: (LearningFocusMode) -> Unit,
     onOpenClassManagement: () -> Unit,
     onJoinClass: (code: String, name: String) -> Unit,
+    keycloakPendingTeacherRole: Boolean = false,
     updateSettings: UpdateSettingsConfig = UpdateSettingsConfig(),
     isCheckingUpdates: Boolean = false,
     updateCheckResult: UpdateCheckResult? = null,
@@ -253,7 +260,7 @@ fun RoleProfileSheetContent(
 
                         IconButton(
                             onClick = {
-                                signOut(credentialManager, coroutineScope)
+                                signOut(credentialManager, coroutineScope, context = context)
                             },
                             modifier = Modifier.testTag("sign_out_button")
                         ) {
@@ -351,51 +358,87 @@ fun RoleProfileSheetContent(
                 }
             }
 
-            // 2. Role Selector (Schüler vs Lehrer)
+            // 2. Server-Assigned Role Card (Read-Only)
             Card(
                 shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surface
                 ),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_role_readonly_card")
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = stringResource(R.string.profile_section_role),
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-
-                    val roleOptions = listOf(
-                        Triple(UserRole.STUDENT, stringResource(R.string.role_student), Icons.Rounded.School),
-                        Triple(UserRole.TEACHER, stringResource(R.string.role_teacher), Icons.Rounded.Groups)
-                    )
-
-                    SingleChoiceSegmentedButtonRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("role_segmented_switcher")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        roleOptions.forEachIndexed { index, (role, label, icon) ->
-                            val isSelected = profile.role == role
-                            SegmentedButton(
-                                selected = isSelected,
-                                onClick = { onSelectRole(role) },
-                                shape = SegmentedButtonDefaults.itemShape(index = index, count = roleOptions.size),
-                                icon = {
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                label = { Text(label, style = MaterialTheme.typography.labelMedium) },
-                                modifier = Modifier.testTag("role_chip_${role.name.lowercase()}")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.VerifiedUser,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
                             )
+                            Text(
+                                text = stringResource(R.string.profile_section_role),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (profile.role == UserRole.TEACHER) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            },
+                            modifier = Modifier.testTag("role_badge_${profile.role.name.lowercase()}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (profile.role == UserRole.TEACHER) Icons.Rounded.Groups else Icons.Rounded.School,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = if (profile.role == UserRole.TEACHER) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    }
+                                )
+                                Text(
+                                    text = if (profile.role == UserRole.TEACHER) {
+                                        stringResource(R.string.role_teacher)
+                                    } else {
+                                        stringResource(R.string.role_student)
+                                    },
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (profile.role == UserRole.TEACHER) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    }
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
 
@@ -404,16 +447,66 @@ fun RoleProfileSheetContent(
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = if (profile.role == UserRole.TEACHER) {
-                                stringResource(R.string.role_teacher_desc)
-                            } else {
-                                stringResource(R.string.role_student_desc)
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(10.dp)
-                        )
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = if (profile.role == UserRole.TEACHER) {
+                                    stringResource(R.string.role_teacher_desc)
+                                } else {
+                                    stringResource(R.string.role_student_desc)
+                                },
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(R.string.role_locked_hint),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    if (keycloakPendingTeacherRole && currentUser != null) {
+                        val copiedUidMsg = stringResource(R.string.role_uid_copied)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("keycloak_pending_teacher_banner")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.role_keycloak_pending_hint, currentUser.uid),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        clipboard?.setPrimaryClip(ClipData.newPlainText("Firebase UID", currentUser.uid))
+                                        Toast.makeText(context, copiedUidMsg, Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("copy_uid_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCopy,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(stringResource(R.string.role_copy_uid))
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -15,6 +15,25 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function hasTeacherClaim() {
+      return isSignedIn() && (
+        ('role' in request.auth.token && request.auth.token.role in ['teacher', 'lehrer', 'admin']) ||
+        ('roles' in request.auth.token && (
+          'teacher' in request.auth.token.roles ||
+          'lehrer' in request.auth.token.roles ||
+          'admin' in request.auth.token.roles
+        ))
+      );
+    }
+
+    function isVerifiedTeacher() {
+      return isSignedIn() && (
+        hasTeacherClaim() ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher')
+      );
+    }
+
     function isValidId(id) {
       return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -109,6 +128,7 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'role', 'schoolDomain', 'schoolClass', 'learningFocus', 'createdAt', 'updatedAt']) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       (incoming().role == 'student' || hasTeacherClaim()) &&
                        isValidUserProfile(incoming());
 
       allow update: if isOwner(userId) &&
@@ -116,7 +136,11 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        isValidUserProfile(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'schoolDomain', 'schoolClass', 'learningFocus', 'updatedAt']);
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'schoolDomain', 'schoolClass', 'learningFocus', 'updatedAt']) ||
+                         (hasTeacherClaim() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'schoolDomain', 'schoolClass', 'learningFocus', 'updatedAt']))
+                       );
 
       allow delete: if isOwner(userId);
 
@@ -176,7 +200,7 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(joinCode);
       allow list: if false;
 
-      allow create: if isSignedIn() &&
+      allow create: if isVerifiedTeacher() &&
                        isValidId(joinCode) &&
                        incoming().teacherId == request.auth.uid &&
                        incoming().joinCode == joinCode &&
@@ -193,7 +217,7 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(classId) && (existing().teacherId == request.auth.uid || (request.auth.uid in existing().memberUids));
       allow list: if isSignedIn() && (existing().teacherId == request.auth.uid || (request.auth.uid in existing().memberUids));
 
-      allow create: if isSignedIn() &&
+      allow create: if isVerifiedTeacher() &&
                        isValidId(classId) &&
                        incoming().teacherId == request.auth.uid &&
                        incoming().classId == classId &&

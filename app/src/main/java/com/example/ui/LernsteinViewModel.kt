@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 import com.example.auth.detectSchoolDomain
+import com.example.auth.hasFirebaseTeacherClaim
 import com.example.data.FirestoreRepository
 import com.example.data.UpdateSettingsConfig
 import com.example.update.AppUpdateInfo
@@ -130,7 +131,8 @@ data class LernsteinUiState(
     val updateSettings: UpdateSettingsConfig = UpdateSettingsConfig(),
     val isCheckingUpdates: Boolean = false,
     val updateCheckResult: UpdateCheckResult? = null,
-    val availableAppUpdate: AppUpdateInfo? = null
+    val availableAppUpdate: AppUpdateInfo? = null,
+    val keycloakPendingTeacherRole: Boolean = false
 ) {
     val selectedBrick: LearningBrickEntity?
         get() = allDecks
@@ -156,15 +158,37 @@ class LernsteinViewModel @JvmOverloads constructor(
     private var hasSyncedLegacyTeacherRooms = false
 
     init {
+        // Real-time user profile + Firebase custom claim role enforcement
         viewModelScope.launch {
+            var appliedInitialTab = false
+            var createdMissingProfile = false
             val user = Firebase.auth.currentUser
-            if (user != null) {
-                val cloudProfile = firestoreRepository.fetchUserProfile().getOrNull()
+            val hasTeacherClaim = hasFirebaseTeacherClaim(user)
+
+            firestoreRepository.observeUserProfile().collect { cloudProfile ->
+                val activeUser = Firebase.auth.currentUser
+                if (activeUser == null) return@collect
+
                 if (cloudProfile != null) {
-                    val role = if (cloudProfile.role == "teacher") UserRole.TEACHER else UserRole.STUDENT
-                    preferences.setUserRole(role)
-                    if (role == UserRole.TEACHER) {
-                        _mainNavTab.value = MainNavTab.CLASSES
+                    val resolvedRole = if (hasTeacherClaim || cloudProfile.role == "teacher") {
+                        UserRole.TEACHER
+                    } else {
+                        UserRole.STUDENT
+                    }
+                    preferences.setUserRole(resolvedRole)
+                    if (resolvedRole == UserRole.TEACHER) {
+                        if (!appliedInitialTab) {
+                            _mainNavTab.value = MainNavTab.CLASSES
+                            appliedInitialTab = true
+                        }
+                        if (hasTeacherClaim && cloudProfile.role != "teacher") {
+                            syncProfileToCloud(allowTeacherRoleWrite = true, forcedRole = UserRole.TEACHER)
+                        }
+                    } else {
+                        _isShowingClassManagement.value = false
+                        if (!appliedInitialTab) {
+                            appliedInitialTab = true
+                        }
                     }
                     if (cloudProfile.displayName.isNotBlank()) {
                         preferences.setProfileName(cloudProfile.displayName)
@@ -178,15 +202,19 @@ class LernsteinViewModel @JvmOverloads constructor(
                         else -> LearningFocusMode.BALANCED
                     }
                     preferences.setLearningFocus(focus)
-                } else {
-                    val current = preferences.userProfile.firstOrNull() ?: UserProfileConfig()
-                    if (current.role == UserRole.TEACHER) {
+                } else if (!createdMissingProfile) {
+                    createdMissingProfile = true
+                    val resolvedRole = if (hasTeacherClaim) UserRole.TEACHER else UserRole.STUDENT
+                    preferences.setUserRole(resolvedRole)
+                    if (resolvedRole == UserRole.TEACHER) {
                         _mainNavTab.value = MainNavTab.CLASSES
                     }
-                    if (current.profileName.isBlank() && !user.displayName.isNullOrBlank()) {
-                        preferences.setProfileName(user.displayName!!)
+                    appliedInitialTab = true
+                    val current = preferences.userProfile.firstOrNull() ?: UserProfileConfig()
+                    if (current.profileName.isBlank() && !activeUser.displayName.isNullOrBlank()) {
+                        preferences.setProfileName(activeUser.displayName!!)
                     }
-                    syncProfileToCloud()
+                    syncProfileToCloud(allowTeacherRoleWrite = hasTeacherClaim, forcedRole = resolvedRole)
                 }
             }
         }
@@ -261,22 +289,28 @@ class LernsteinViewModel @JvmOverloads constructor(
         }
     }
 
-    private fun syncProfileToCloud() {
+    private fun syncProfileToCloud(
+        allowTeacherRoleWrite: Boolean = false,
+        forcedRole: UserRole? = null
+    ) {
         viewModelScope.launch {
             val user = Firebase.auth.currentUser ?: return@launch
             val current = preferences.userProfile.firstOrNull() ?: uiState.value.userProfile
             val detectedDomain = detectSchoolDomain(user.email)
+            val canWriteTeacher = allowTeacherRoleWrite || hasFirebaseTeacherClaim(user)
+            val effectiveRole = forcedRole ?: current.role
             firestoreRepository.saveUserProfile(
                 displayName = current.profileName.ifBlank { user.displayName.orEmpty() },
                 email = user.email.orEmpty(),
-                role = if (current.role == UserRole.TEACHER) "teacher" else "student",
+                role = if (effectiveRole == UserRole.TEACHER) "teacher" else "student",
                 schoolDomain = detectedDomain,
                 schoolClass = current.gradeLevel,
                 learningFocus = when (current.focusMode) {
                     LearningFocusMode.BALANCED -> "balanced"
                     LearningFocusMode.EXAM_PREP -> "exam"
                     LearningFocusMode.STEP_BY_STEP -> "step_by_step"
-                }
+                },
+                allowTeacherRoleWrite = canWriteTeacher
             )
         }
     }
@@ -388,7 +422,8 @@ class LernsteinViewModel @JvmOverloads constructor(
         val profile: UserProfileConfig,
         val classRooms: List<ClassRoomWithDetails>,
         val isRoleSheetOpen: Boolean,
-        val isShowingClassManagement: Boolean
+        val isShowingClassManagement: Boolean,
+        val keycloakTeacherHint: Boolean
     )
 
     private val transientFlow = combine(
@@ -457,9 +492,10 @@ class LernsteinViewModel @JvmOverloads constructor(
         preferences.userProfile,
         repository.classRoomsWithDetails,
         _isRoleSheetOpen,
-        _isShowingClassManagement
-    ) { profile, classRooms, isSheetOpen, isShowingClasses ->
-        RoleState(profile, classRooms, isSheetOpen, isShowingClasses)
+        _isShowingClassManagement,
+        preferences.keycloakTeacherHint
+    ) { profile, classRooms, isSheetOpen, isShowingClasses, keycloakHint ->
+        RoleState(profile, classRooms, isSheetOpen, isShowingClasses, keycloakHint)
     }
 
     val uiState: StateFlow<LernsteinUiState> = combine(
@@ -560,7 +596,8 @@ class LernsteinViewModel @JvmOverloads constructor(
             updateSettings = updateState.settings,
             isCheckingUpdates = updateState.isChecking,
             updateCheckResult = updateState.checkResult,
-            availableAppUpdate = updateState.availableUpdate
+            availableAppUpdate = updateState.availableUpdate,
+            keycloakPendingTeacherRole = roleState.keycloakTeacherHint && roleState.profile.role != UserRole.TEACHER
         )
     }.stateIn(
         scope = viewModelScope,
@@ -817,20 +854,6 @@ class LernsteinViewModel @JvmOverloads constructor(
         _isRoleSheetOpen.value = false
     }
 
-    fun setUserRole(role: UserRole) {
-        viewModelScope.launch {
-            preferences.setUserRole(role)
-            if (role == UserRole.TEACHER) {
-                _mainNavTab.value = MainNavTab.CLASSES
-                val uid = currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
-                if (uid.isNotBlank()) {
-                    publishLegacyTeacherRoomsToCloud(uid)
-                }
-            }
-            syncProfileToCloud()
-        }
-    }
-
     fun updateProfileName(name: String) {
         viewModelScope.launch {
             preferences.setProfileName(name)
@@ -905,6 +928,10 @@ class LernsteinViewModel @JvmOverloads constructor(
 
     fun createClassRoom(name: String, subject: String, notes: String) {
         viewModelScope.launch {
+            if (uiState.value.userProfile.role != UserRole.TEACHER) {
+                _backupEvents.send("Nur Lehrkräfte können Klassen erstellen.")
+                return@launch
+            }
             val uid = currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
             val cloudId = if (uid.isNotBlank()) "class_${uid.take(8)}_${System.currentTimeMillis()}" else ""
             val classRoomId = repository.createClassRoom(

@@ -372,6 +372,33 @@ class FirestoreRepository(
         }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeUserProfile(): Flow<FirestoreUserProfile?> {
+        return authUidFlow().flatMapLatest { uid ->
+            if (uid.isNullOrBlank()) {
+                flowOf(null)
+            } else {
+                db.collection("users").document(uid)
+                    .snapshots()
+                    .map { snapshot ->
+                        if (!snapshot.exists()) {
+                            null
+                        } else {
+                            snapshot.toObject(
+                                FirestoreUserProfile::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            )
+                        }
+                    }
+                    .catch { e ->
+                        if (e is CancellationException) throw e
+                        handleFirestoreError(e, OperationType.GET, "users/$uid")
+                        emit(null)
+                    }
+            }
+        }
+    }
+
     suspend fun fetchUserProfile(): Result<FirestoreUserProfile?> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
         val path = "users/$uid"
@@ -400,7 +427,8 @@ class FirestoreRepository(
         role: String,
         schoolDomain: String?,
         schoolClass: String?,
-        learningFocus: String
+        learningFocus: String,
+        allowTeacherRoleWrite: Boolean = false
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
         val docRef = db.collection("users").document(uid)
@@ -409,7 +437,7 @@ class FirestoreRepository(
             val snapshot = docRef.get().await()
             val cleanName = displayName.trim().ifBlank { "Lernstein Nutzer" }.take(80)
             val cleanEmail = email.trim().ifBlank { "unknown@lernstein.app" }.take(120)
-            val cleanRole = if (role == "teacher") "teacher" else "student"
+            val cleanRole = if (allowTeacherRoleWrite && role == "teacher") "teacher" else "student"
             val cleanFocus = if (learningFocus in listOf("balanced", "exam", "step_by_step")) learningFocus else "balanced"
 
             if (!snapshot.exists()) {
@@ -432,10 +460,12 @@ class FirestoreRepository(
             } else {
                 val updatePayload = mutableMapOf<String, Any>(
                     "displayName" to cleanName,
-                    "role" to cleanRole,
                     "learningFocus" to cleanFocus,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (allowTeacherRoleWrite) {
+                    updatePayload["role"] = cleanRole
+                }
                 if (!schoolDomain.isNullOrBlank()) {
                     updatePayload["schoolDomain"] = schoolDomain.trim().take(120)
                 }
