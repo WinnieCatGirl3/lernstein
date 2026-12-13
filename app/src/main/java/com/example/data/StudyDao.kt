@@ -108,8 +108,30 @@ interface StudyDao {
     @Query("SELECT * FROM class_rooms WHERE joinCode = :joinCode COLLATE NOCASE LIMIT 1")
     suspend fun getClassRoomByJoinCode(joinCode: String): ClassRoomEntity?
 
+    @Query("SELECT * FROM class_rooms WHERE cloudId = :cloudId LIMIT 1")
+    suspend fun getClassRoomByCloudId(cloudId: String): ClassRoomEntity?
+
+    @Query(
+        "UPDATE class_rooms SET cloudId = :cloudId, teacherId = :teacherId, name = :name, " +
+            "subject = :subject, joinCode = :joinCode, notes = :notes, isJoinedAsStudent = :isJoinedAsStudent " +
+            "WHERE id = :classRoomId"
+    )
+    suspend fun updateClassRoomMetadata(
+        classRoomId: Long,
+        cloudId: String,
+        teacherId: String,
+        name: String,
+        subject: String,
+        joinCode: String,
+        notes: String,
+        isJoinedAsStudent: Boolean
+    )
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertClassStudent(student: ClassStudentEntity): Long
+
+    @Query("SELECT * FROM class_students WHERE classRoomId = :classRoomId")
+    suspend fun getStudentsForClassRoom(classRoomId: Long): List<ClassStudentEntity>
 
     @Query("UPDATE class_students SET progressPercent = :progressPercent WHERE id = :studentId")
     suspend fun updateClassStudentProgress(studentId: Long, progressPercent: Int)
@@ -117,8 +139,23 @@ interface StudyDao {
     @Query("UPDATE class_students SET progressPercent = :progressPercent, note = :note WHERE id = :studentId")
     suspend fun updateClassStudentDetails(studentId: Long, progressPercent: Int, note: String)
 
+    @Query(
+        "UPDATE class_students SET studentUid = :studentUid, name = :name, progressPercent = :progressPercent, note = :note " +
+            "WHERE id = :studentId"
+    )
+    suspend fun updateClassStudentFromCloud(
+        studentId: Long,
+        studentUid: String,
+        name: String,
+        progressPercent: Int,
+        note: String
+    )
+
     @Query("SELECT * FROM class_rooms WHERE id = :classRoomId LIMIT 1")
     suspend fun getClassRoomById(classRoomId: Long): ClassRoomEntity?
+
+    @Query("SELECT * FROM class_students WHERE id = :studentId LIMIT 1")
+    suspend fun getClassStudentById(studentId: Long): ClassStudentEntity?
 
     @Transaction
     @Query("SELECT * FROM study_decks WHERE id = :deckId LIMIT 1")

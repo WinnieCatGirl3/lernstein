@@ -13,7 +13,9 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   val ciVersionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull() ?: 1
-  val ciVersionName = providers.gradleProperty("versionName").orNull ?: "1.0"
+  val ciVersionName = providers.gradleProperty("versionName").orNull ?: "1.1.0"
+  val ciGithubRepo = providers.gradleProperty("githubRepo").orNull?.trim().orEmpty()
+    .replace("\"", "")
 
   defaultConfig {
     applicationId = "com.aistudio.lernbaustein.xkmqzp"
@@ -21,6 +23,7 @@ android {
     targetSdk = 36
     versionCode = ciVersionCode
     versionName = ciVersionName
+    buildConfigField("String", "GITHUB_REPO", "\"$ciGithubRepo\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

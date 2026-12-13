@@ -39,6 +39,10 @@ import kotlinx.coroutines.launch
 
 import com.example.auth.detectSchoolDomain
 import com.example.data.FirestoreRepository
+import com.example.data.UpdateSettingsConfig
+import com.example.update.AppUpdateInfo
+import com.example.update.GitHubUpdateChecker
+import com.example.update.UpdateCheckResult
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.flow.firstOrNull
@@ -118,7 +122,11 @@ data class LernsteinUiState(
     val helpState: HelpUiState = HelpUiState.Idle,
     val quizState: QuizUiState = QuizUiState.Idle,
     val topicQuizState: TopicQuizUiState = TopicQuizUiState.Closed,
-    val mainNavTab: MainNavTab = MainNavTab.LEARN
+    val mainNavTab: MainNavTab = MainNavTab.LEARN,
+    val updateSettings: UpdateSettingsConfig = UpdateSettingsConfig(),
+    val isCheckingUpdates: Boolean = false,
+    val updateCheckResult: UpdateCheckResult? = null,
+    val availableAppUpdate: AppUpdateInfo? = null
 ) {
     val selectedBrick: LearningBrickEntity?
         get() = allDecks
@@ -141,6 +149,7 @@ class LernsteinViewModel @JvmOverloads constructor(
     )
     private val preferences = UserPreferencesRepository(application)
     private val firestoreRepository = FirestoreRepository.create(application)
+    private var hasSyncedLegacyTeacherRooms = false
 
     init {
         viewModelScope.launch {
@@ -175,6 +184,75 @@ class LernsteinViewModel @JvmOverloads constructor(
                     }
                     syncProfileToCloud()
                 }
+            }
+        }
+
+        // Real-time Firestore listener for Teacher-owned classrooms + students
+        viewModelScope.launch {
+            firestoreRepository.observeTeacherClassroomsWithStudents().collect { remoteList ->
+                val uid = currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
+                if (uid.isNotBlank()) {
+                    repository.syncTeacherCloudClassroomsToLocal(remoteList, uid)
+                    if (!hasSyncedLegacyTeacherRooms) {
+                        hasSyncedLegacyTeacherRooms = true
+                        publishLegacyTeacherRoomsToCloud(uid)
+                    }
+                }
+            }
+        }
+
+        // Real-time Firestore listener for Student-joined classrooms + own progress
+        viewModelScope.launch {
+            firestoreRepository.observeStudentClassrooms().collect { remoteList ->
+                val uid = currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
+                if (uid.isNotBlank()) {
+                    val fallbackName = uiState.value.userProfile.profileName.ifBlank {
+                        Firebase.auth.currentUser?.displayName ?: "Schüler"
+                    }
+                    repository.syncStudentCloudClassroomsToLocal(remoteList, uid, fallbackName)
+                }
+            }
+        }
+
+        // Automatic GitHub update check on app startup
+        viewModelScope.launch {
+            val updateCfg = preferences.updateSettings.firstOrNull() ?: UpdateSettingsConfig()
+            if (updateCfg.autoCheckUpdates && updateCfg.githubRepo.isNotBlank()) {
+                checkForUpdates(isManual = false, repoOverride = updateCfg.githubRepo)
+            }
+        }
+    }
+
+    private suspend fun publishLegacyTeacherRoomsToCloud(uid: String) {
+        val currentProfile = preferences.userProfile.firstOrNull() ?: return
+        if (currentProfile.role != UserRole.TEACHER) return
+        val teacherName = currentProfile.profileName.ifBlank {
+            Firebase.auth.currentUser?.displayName ?: "Lehrkraft"
+        }
+        val legacyRooms = repository.getClassRoomsSnapshot()
+            .map { it.classRoom }
+            .filter { it.cloudId.isBlank() && !it.isJoinedAsStudent && (it.teacherId.isBlank() || it.teacherId == uid) }
+        for (room in legacyRooms) {
+            val generatedCloudId = "class_${uid.take(8)}_${room.id}_${System.currentTimeMillis()}"
+            val result = firestoreRepository.createClassroom(
+                classId = generatedCloudId,
+                name = room.name,
+                subject = room.subject,
+                teacherName = teacherName,
+                joinCode = room.joinCode,
+                notes = room.notes
+            )
+            if (result.isSuccess) {
+                repository.updateClassRoomCloudMetadata(
+                    classRoomId = room.id,
+                    cloudId = generatedCloudId,
+                    teacherId = uid,
+                    name = room.name,
+                    subject = room.subject,
+                    joinCode = room.joinCode,
+                    notes = room.notes,
+                    isJoinedAsStudent = false
+                )
             }
         }
     }
@@ -224,6 +302,9 @@ class LernsteinViewModel @JvmOverloads constructor(
     private val _isRoleSheetOpen = MutableStateFlow(false)
     private val _mainNavTab = MutableStateFlow(MainNavTab.LEARN)
     private val _searchFilter = MutableStateFlow(BrickFilterState())
+    private val _isCheckingUpdates = MutableStateFlow(false)
+    private val _updateCheckResult = MutableStateFlow<UpdateCheckResult?>(null)
+    private val _availableAppUpdate = MutableStateFlow<AppUpdateInfo?>(null)
     private val _backupEvents = Channel<String>(Channel.BUFFERED)
     val backupEvents = _backupEvents.receiveAsFlow()
 
@@ -290,6 +371,22 @@ class LernsteinViewModel @JvmOverloads constructor(
         _searchFilter
     ) { isOpen, filter -> isOpen to filter }
 
+    private data class UpdateUiState(
+        val settings: UpdateSettingsConfig,
+        val isChecking: Boolean,
+        val checkResult: UpdateCheckResult?,
+        val availableUpdate: AppUpdateInfo?
+    )
+
+    private val updateFlow = combine(
+        preferences.updateSettings,
+        _isCheckingUpdates,
+        _updateCheckResult,
+        _availableAppUpdate
+    ) { settings, isChecking, checkResult, availableUpdate ->
+        UpdateUiState(settings, isChecking, checkResult, availableUpdate)
+    }
+
     private val roleFlow = combine(
         preferences.userProfile,
         repository.classRoomsWithDetails,
@@ -308,7 +405,8 @@ class LernsteinViewModel @JvmOverloads constructor(
         stagingFlow,
         searchFlow,
         roleFlow,
-        _mainNavTab
+        _mainNavTab,
+        updateFlow
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val decks = values[0] as List<DeckWithBricks>
@@ -321,6 +419,21 @@ class LernsteinViewModel @JvmOverloads constructor(
         val searchState = values[6] as Pair<Boolean, BrickFilterState>
         val roleState = values[7] as RoleState
         val mainNavTab = values[8] as MainNavTab
+        val updateState = values[9] as UpdateUiState
+
+        val activeUid = currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
+        val scopedClassRooms = if (roleState.profile.role == UserRole.TEACHER) {
+            roleState.classRooms.filter { room ->
+                val tId = room.classRoom.teacherId
+                (activeUid.isNotBlank() && tId == activeUid) ||
+                    (tId.isBlank() && !room.classRoom.isJoinedAsStudent)
+            }
+        } else {
+            roleState.classRooms.filter { room ->
+                room.classRoom.isJoinedAsStudent ||
+                    (activeUid.isNotBlank() && room.students.any { it.studentUid == activeUid })
+            }
+        }
 
         val subjects = decks
             .groupBy { it.deck.subject.trim().ifBlank { "Allgemein" } }
@@ -362,7 +475,7 @@ class LernsteinViewModel @JvmOverloads constructor(
             isShowingClassManagement = roleState.isShowingClassManagement && roleState.profile.role == UserRole.TEACHER,
             isRoleSheetOpen = roleState.isRoleSheetOpen,
             userProfile = roleState.profile,
-            classRooms = roleState.classRooms,
+            classRooms = scopedClassRooms,
             searchFilter = searchState.second,
             layoutMode = layoutMode,
             stagedUploads = staging.items,
@@ -376,7 +489,11 @@ class LernsteinViewModel @JvmOverloads constructor(
             helpState = transient.helpState,
             quizState = transient.quizState,
             topicQuizState = transient.topicQuizState,
-            mainNavTab = mainNavTab
+            mainNavTab = mainNavTab,
+            updateSettings = updateState.settings,
+            isCheckingUpdates = updateState.isChecking,
+            updateCheckResult = updateState.checkResult,
+            availableAppUpdate = updateState.availableUpdate
         )
     }.stateIn(
         scope = viewModelScope,
@@ -615,6 +732,10 @@ class LernsteinViewModel @JvmOverloads constructor(
             preferences.setUserRole(role)
             if (role == UserRole.TEACHER) {
                 _mainNavTab.value = MainNavTab.CLASSES
+                val uid = currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
+                if (uid.isNotBlank()) {
+                    publishLegacyTeacherRoomsToCloud(uid)
+                }
             }
             syncProfileToCloud()
         }
@@ -641,6 +762,43 @@ class LernsteinViewModel @JvmOverloads constructor(
         }
     }
 
+    fun setAutoCheckUpdates(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setAutoCheckUpdates(enabled)
+        }
+    }
+
+    fun setGitHubRepo(repo: String) {
+        viewModelScope.launch {
+            preferences.setGitHubRepo(repo)
+        }
+    }
+
+    fun checkForUpdates(isManual: Boolean = true, repoOverride: String? = null) {
+        if (_isCheckingUpdates.value) return
+        viewModelScope.launch {
+            _isCheckingUpdates.value = true
+            try {
+                val configuredRepo = repoOverride
+                    ?: preferences.updateSettings.firstOrNull()?.githubRepo
+                    ?: uiState.value.updateSettings.githubRepo
+                val result = GitHubUpdateChecker.checkLatestRelease(configuredRepo)
+                _updateCheckResult.value = result
+                if (result is UpdateCheckResult.UpdateAvailable) {
+                    _availableAppUpdate.value = result.info
+                } else if (isManual && result is UpdateCheckResult.Error) {
+                    _backupEvents.send(result.message)
+                }
+            } finally {
+                _isCheckingUpdates.value = false
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _availableAppUpdate.value = null
+    }
+
     fun openClassManagement() {
         _isRoleSheetOpen.value = false
         _selectedBrickId.value = null
@@ -657,25 +815,43 @@ class LernsteinViewModel @JvmOverloads constructor(
 
     fun createClassRoom(name: String, subject: String, notes: String) {
         viewModelScope.launch {
-            val classRoomId = repository.createClassRoom(name = name, subject = subject, notes = notes)
+            val uid = currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
+            val cloudId = if (uid.isNotBlank()) "class_${uid.take(8)}_${System.currentTimeMillis()}" else ""
+            val classRoomId = repository.createClassRoom(
+                name = name,
+                subject = subject,
+                notes = notes,
+                cloudId = cloudId,
+                teacherId = uid
+            )
             val room = repository.getClassRoomById(classRoomId) ?: return@launch
+            if (uid.isBlank() || cloudId.isBlank()) return@launch
+
             val teacherName = uiState.value.userProfile.profileName.ifBlank {
                 Firebase.auth.currentUser?.displayName ?: "Lehrkraft"
             }
-            firestoreRepository.createClassroom(
-                classId = "class_${room.id}",
+            val result = firestoreRepository.createClassroom(
+                classId = cloudId,
                 name = room.name,
                 subject = room.subject,
                 teacherName = teacherName,
                 joinCode = room.joinCode,
                 notes = room.notes
             )
+            if (result.isFailure) {
+                _backupEvents.send("Klasse lokal gespeichert, Cloud-Sync fehlgeschlagen.")
+            }
         }
     }
 
     fun deleteClassRoom(classRoomId: Long) {
         viewModelScope.launch {
+            val room = repository.getClassRoomById(classRoomId)
             repository.deleteClassRoom(classRoomId)
+            if (room != null) {
+                val targetCloudId = room.cloudId.ifBlank { "class_${room.id}" }
+                firestoreRepository.deleteClassroom(targetCloudId, room.joinCode)
+            }
         }
     }
 
@@ -693,7 +869,21 @@ class LernsteinViewModel @JvmOverloads constructor(
 
     fun updateStudentProgress(studentId: Long, progressPercent: Int) {
         viewModelScope.launch {
-            repository.updateStudentProgress(studentId = studentId, progressPercent = progressPercent)
+            val cleanProgress = progressPercent.coerceIn(0, 100)
+            repository.updateStudentProgress(studentId = studentId, progressPercent = cleanProgress)
+            val student = repository.getClassStudentById(studentId)
+            val room = student?.let { repository.getClassRoomById(it.classRoomId) }
+            if (student != null && student.studentUid.isNotBlank() && room != null) {
+                val targetCloudId = room.cloudId.ifBlank { "class_${room.id}" }
+                firestoreRepository.updateStudentProgress(
+                    classId = targetCloudId,
+                    studentUid = student.studentUid,
+                    studentName = student.name,
+                    progressPercent = cleanProgress,
+                    completedOutsideApp = student.note.contains("Außerhalb der App", ignoreCase = true) || cleanProgress == 100,
+                    teacherNote = student.note
+                )
+            }
         }
     }
 
@@ -705,17 +895,20 @@ class LernsteinViewModel @JvmOverloads constructor(
         classRoomId: Long? = null
     ) {
         viewModelScope.launch {
-            repository.updateStudentDetails(studentId = studentId, progressPercent = progressPercent, note = note)
-            if (!studentUid.isNullOrBlank() && classRoomId != null) {
-                val student = uiState.value.classRooms
-                    .flatMap { it.students }
-                    .firstOrNull { it.id == studentId }
+            val cleanProgress = progressPercent.coerceIn(0, 100)
+            repository.updateStudentDetails(studentId = studentId, progressPercent = cleanProgress, note = note)
+            val student = repository.getClassStudentById(studentId)
+            val resolvedStudentUid = studentUid?.takeIf { it.isNotBlank() } ?: student?.studentUid.orEmpty()
+            val resolvedRoomId = classRoomId ?: student?.classRoomId
+            val room = resolvedRoomId?.let { repository.getClassRoomById(it) }
+            if (resolvedStudentUid.isNotBlank() && room != null) {
+                val targetCloudId = room.cloudId.ifBlank { "class_${room.id}" }
                 firestoreRepository.updateStudentProgress(
-                    classId = "class_$classRoomId",
-                    studentUid = studentUid,
+                    classId = targetCloudId,
+                    studentUid = resolvedStudentUid,
                     studentName = student?.name ?: "Schüler",
-                    progressPercent = progressPercent,
-                    completedOutsideApp = true,
+                    progressPercent = cleanProgress,
+                    completedOutsideApp = note.contains("Außerhalb der App", ignoreCase = true) || cleanProgress == 100,
                     teacherNote = note
                 )
             }
@@ -724,28 +917,38 @@ class LernsteinViewModel @JvmOverloads constructor(
 
     fun deleteStudentFromClass(studentId: Long) {
         viewModelScope.launch {
+            val student = repository.getClassStudentById(studentId)
+            val room = student?.let { repository.getClassRoomById(it.classRoomId) }
             repository.deleteStudentFromClass(studentId)
+            if (student != null && student.studentUid.isNotBlank() && room != null) {
+                val targetCloudId = room.cloudId.ifBlank { "class_${room.id}" }
+                firestoreRepository.removeStudentFromClassroom(targetCloudId, student.studentUid)
+            }
         }
     }
 
     fun joinClassByCode(joinCode: String, studentName: String) {
         viewModelScope.launch {
+            val uid = currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
             val effectiveName = studentName.trim().ifBlank {
                 uiState.value.userProfile.profileName.ifBlank {
                     Firebase.auth.currentUser?.displayName ?: "Schüler"
                 }
             }
-            val localClassName = repository.joinClassByCode(joinCode, effectiveName)
             val cloudClass = firestoreRepository.joinClassroomByCode(joinCode, effectiveName).getOrNull()
-
-            val resolvedClassName = when {
-                cloudClass != null && localClassName == null -> repository.upsertCloudJoinedClassRoom(
+            val resolvedClassName = if (cloudClass != null) {
+                repository.upsertCloudJoinedClassRoom(
+                    cloudId = cloudClass.classId,
+                    teacherId = cloudClass.teacherId,
                     name = cloudClass.name,
                     subject = cloudClass.subject,
                     joinCode = cloudClass.joinCode,
-                    studentName = effectiveName
+                    notes = cloudClass.notes,
+                    studentName = effectiveName,
+                    studentUid = uid
                 )
-                else -> cloudClass?.name ?: localClassName
+            } else {
+                repository.joinClassByCode(joinCode, effectiveName, uid)
             }
 
             if (resolvedClassName != null) {

@@ -64,6 +64,15 @@ private val MIGRATION_3_4 = object : Migration(3, 4) {
     }
 }
 
+private val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE class_rooms ADD COLUMN cloudId TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE class_rooms ADD COLUMN teacherId TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE class_rooms ADD COLUMN isJoinedAsStudent INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE class_students ADD COLUMN studentUid TEXT NOT NULL DEFAULT ''")
+    }
+}
+
 @Database(
     entities = [
         StudyDeckEntity::class,
@@ -71,7 +80,7 @@ private val MIGRATION_3_4 = object : Migration(3, 4) {
         ClassRoomEntity::class,
         ClassStudentEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 @TypeConverters(StudyTypeConverters::class)
@@ -89,7 +98,7 @@ abstract class StudyDatabase : RoomDatabase() {
                     StudyDatabase::class.java,
                     "lernstein_db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { instance = it }
             }

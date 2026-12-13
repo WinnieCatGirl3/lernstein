@@ -1,10 +1,12 @@
 package com.example.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.BuildConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -17,6 +19,11 @@ data class UserProfileConfig(
     val focusMode: LearningFocusMode = LearningFocusMode.BALANCED
 )
 
+data class UpdateSettingsConfig(
+    val autoCheckUpdates: Boolean = true,
+    val githubRepo: String = BuildConfig.GITHUB_REPO
+)
+
 class UserPreferencesRepository(private val context: Context) {
     private object Keys {
         val SELECTED_DECK_ID = longPreferencesKey("selected_deck_id")
@@ -26,6 +33,8 @@ class UserPreferencesRepository(private val context: Context) {
         val PROFILE_NAME = stringPreferencesKey("profile_name")
         val GRADE_LEVEL = stringPreferencesKey("grade_level")
         val LEARNING_FOCUS = stringPreferencesKey("learning_focus")
+        val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        val GITHUB_REPO = stringPreferencesKey("github_repo")
     }
 
     val selectedDeckId: Flow<Long?> = context.lernsteinDataStore.data.map { prefs ->
@@ -53,6 +62,14 @@ class UserPreferencesRepository(private val context: Context) {
             profileName = prefs[Keys.PROFILE_NAME].orEmpty(),
             gradeLevel = prefs[Keys.GRADE_LEVEL].orEmpty(),
             focusMode = focus
+        )
+    }
+
+    val updateSettings: Flow<UpdateSettingsConfig> = context.lernsteinDataStore.data.map { prefs ->
+        val savedRepo = prefs[Keys.GITHUB_REPO]?.trim().orEmpty()
+        UpdateSettingsConfig(
+            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
+            githubRepo = savedRepo.ifBlank { BuildConfig.GITHUB_REPO }
         )
     }
 
@@ -103,6 +120,23 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setLearningFocus(focus: LearningFocusMode) {
         context.lernsteinDataStore.edit { prefs ->
             prefs[Keys.LEARNING_FOCUS] = focus.name
+        }
+    }
+
+    suspend fun setAutoCheckUpdates(enabled: Boolean) {
+        context.lernsteinDataStore.edit { prefs ->
+            prefs[Keys.AUTO_CHECK_UPDATES] = enabled
+        }
+    }
+
+    suspend fun setGitHubRepo(repo: String) {
+        context.lernsteinDataStore.edit { prefs ->
+            val trimmed = repo.trim()
+            if (trimmed.isBlank()) {
+                prefs.remove(Keys.GITHUB_REPO)
+            } else {
+                prefs[Keys.GITHUB_REPO] = trimmed
+            }
         }
     }
 }

@@ -225,7 +225,13 @@ class StudyRepository(
         )
     }
 
-    suspend fun createClassRoom(name: String, subject: String, notes: String): Long {
+    suspend fun createClassRoom(
+        name: String,
+        subject: String,
+        notes: String,
+        cloudId: String = "",
+        teacherId: String = ""
+    ): Long {
         val cleanName = name.trim().ifBlank { "Neue Klasse" }
         val cleanSubject = subject.trim().ifBlank { "Allgemein" }
         val codePrefix = cleanSubject
@@ -240,10 +246,37 @@ class StudyRepository(
                 name = cleanName,
                 subject = cleanSubject,
                 joinCode = "$codePrefix-$codeSuffix",
-                notes = notes.trim()
+                notes = notes.trim(),
+                cloudId = cloudId,
+                teacherId = teacherId,
+                isJoinedAsStudent = false
             )
         )
     }
+
+    suspend fun updateClassRoomCloudMetadata(
+        classRoomId: Long,
+        cloudId: String,
+        teacherId: String,
+        name: String,
+        subject: String,
+        joinCode: String,
+        notes: String,
+        isJoinedAsStudent: Boolean
+    ) {
+        studyDao.updateClassRoomMetadata(
+            classRoomId = classRoomId,
+            cloudId = cloudId,
+            teacherId = teacherId,
+            name = name,
+            subject = subject,
+            joinCode = joinCode,
+            notes = notes,
+            isJoinedAsStudent = isJoinedAsStudent
+        )
+    }
+
+    suspend fun getClassRoomsSnapshot(): List<ClassRoomWithDetails> = studyDao.getClassRoomsSnapshot()
 
     suspend fun deleteClassRoom(classRoomId: Long) {
         studyDao.clearClassRoomFromDecks(classRoomId)
@@ -292,48 +325,310 @@ class StudyRepository(
         return studyDao.getClassRoomById(classRoomId)
     }
 
-    suspend fun joinClassByCode(joinCode: String, studentName: String): String? {
+    suspend fun getClassStudentById(studentId: Long): ClassStudentEntity? {
+        return studyDao.getClassStudentById(studentId)
+    }
+
+    suspend fun joinClassByCode(joinCode: String, studentName: String, studentUid: String = ""): String? {
         val cleanCode = joinCode.trim()
         val cleanName = studentName.trim()
         if (cleanCode.isBlank() || cleanName.isBlank()) return null
         val classRoom = studyDao.getClassRoomByJoinCode(cleanCode) ?: return null
-        studyDao.insertClassStudent(
-            ClassStudentEntity(
+        if (!classRoom.isJoinedAsStudent) {
+            studyDao.updateClassRoomMetadata(
                 classRoomId = classRoom.id,
-                name = cleanName,
-                progressPercent = 0,
-                note = ""
+                cloudId = classRoom.cloudId,
+                teacherId = classRoom.teacherId,
+                name = classRoom.name,
+                subject = classRoom.subject,
+                joinCode = classRoom.joinCode,
+                notes = classRoom.notes,
+                isJoinedAsStudent = true
             )
-        )
+        }
+        val existingStudents = studyDao.getStudentsForClassRoom(classRoom.id)
+        val alreadyListed = (studentUid.isNotBlank() && existingStudents.any { it.studentUid == studentUid }) ||
+            existingStudents.any { it.name.equals(cleanName, ignoreCase = true) }
+        if (!alreadyListed) {
+            studyDao.insertClassStudent(
+                ClassStudentEntity(
+                    classRoomId = classRoom.id,
+                    name = cleanName,
+                    progressPercent = 0,
+                    note = "",
+                    studentUid = studentUid
+                )
+            )
+        }
         return classRoom.name
     }
 
     suspend fun upsertCloudJoinedClassRoom(
+        cloudId: String,
+        teacherId: String,
         name: String,
         subject: String,
         joinCode: String,
-        studentName: String
+        notes: String = "",
+        studentName: String,
+        studentUid: String = ""
     ): String {
         val cleanCode = joinCode.trim().uppercase()
-        val existing = studyDao.getClassRoomByJoinCode(cleanCode)
-        val classRoomId = existing?.id ?: studyDao.insertClassRoom(
-            ClassRoomEntity(
-                name = name.trim().ifBlank { "Klasse" },
-                subject = subject.trim().ifBlank { "Allgemein" },
-                joinCode = cleanCode,
-                notes = ""
+        val cleanName = name.trim().ifBlank { "Klasse" }
+        val cleanSubject = subject.trim().ifBlank { "Allgemein" }
+        val existing = (if (cloudId.isNotBlank()) studyDao.getClassRoomByCloudId(cloudId) else null)
+            ?: studyDao.getClassRoomByJoinCode(cleanCode)
+
+        val classRoomId = if (existing == null) {
+            studyDao.insertClassRoom(
+                ClassRoomEntity(
+                    name = cleanName,
+                    subject = cleanSubject,
+                    joinCode = cleanCode,
+                    notes = notes.trim(),
+                    cloudId = cloudId,
+                    teacherId = teacherId,
+                    isJoinedAsStudent = true
+                )
             )
-        )
+        } else {
+            if (!existing.isJoinedAsStudent || existing.cloudId != cloudId || existing.teacherId != teacherId) {
+                studyDao.updateClassRoomMetadata(
+                    classRoomId = existing.id,
+                    cloudId = cloudId.ifBlank { existing.cloudId },
+                    teacherId = teacherId.ifBlank { existing.teacherId },
+                    name = cleanName,
+                    subject = cleanSubject,
+                    joinCode = cleanCode,
+                    notes = notes.trim().ifBlank { existing.notes },
+                    isJoinedAsStudent = true
+                )
+            }
+            existing.id
+        }
+
         val cleanStudent = studentName.trim().ifBlank { "Schüler" }
-        studyDao.insertClassStudent(
-            ClassStudentEntity(
-                classRoomId = classRoomId,
-                name = cleanStudent,
-                progressPercent = 0,
-                note = ""
+        val existingStudents = studyDao.getStudentsForClassRoom(classRoomId)
+        val matchingStudent = (if (studentUid.isNotBlank()) {
+            existingStudents.firstOrNull { it.studentUid == studentUid }
+        } else null) ?: existingStudents.firstOrNull { it.name.equals(cleanStudent, ignoreCase = true) }
+
+        if (matchingStudent == null) {
+            studyDao.insertClassStudent(
+                ClassStudentEntity(
+                    classRoomId = classRoomId,
+                    name = cleanStudent,
+                    progressPercent = 0,
+                    note = "",
+                    studentUid = studentUid
+                )
             )
-        )
-        return existing?.name ?: name.trim().ifBlank { "Klasse" }
+        } else if (studentUid.isNotBlank() && matchingStudent.studentUid != studentUid) {
+            studyDao.updateClassStudentFromCloud(
+                studentId = matchingStudent.id,
+                studentUid = studentUid,
+                name = cleanStudent,
+                progressPercent = matchingStudent.progressPercent,
+                note = matchingStudent.note
+            )
+        }
+        return existing?.name ?: cleanName
+    }
+
+    suspend fun syncTeacherCloudClassroomsToLocal(
+        remoteClassrooms: List<Pair<FirestoreClassroom, List<FirestoreClassStudentProgress>>>,
+        currentUid: String
+    ) {
+        val remoteCloudIds = remoteClassrooms.map { it.first.classId.ifBlank { it.first.id } }.toSet()
+        for ((remoteClass, remoteStudents) in remoteClassrooms) {
+            val remoteClassId = remoteClass.classId.ifBlank { remoteClass.id }
+            val cleanCode = remoteClass.joinCode.trim().uppercase()
+            val existing = (if (remoteClassId.isNotBlank()) studyDao.getClassRoomByCloudId(remoteClassId) else null)
+                ?: studyDao.getClassRoomByJoinCode(cleanCode)
+
+            val localClassId = if (existing == null) {
+                studyDao.insertClassRoom(
+                    ClassRoomEntity(
+                        name = remoteClass.name.ifBlank { "Klasse" },
+                        subject = remoteClass.subject.ifBlank { "Allgemein" },
+                        joinCode = cleanCode,
+                        notes = remoteClass.notes,
+                        cloudId = remoteClassId,
+                        teacherId = remoteClass.teacherId.ifBlank { currentUid },
+                        isJoinedAsStudent = currentUid in remoteClass.memberUids
+                    )
+                )
+            } else {
+                val targetJoinedFlag = existing.isJoinedAsStudent || (currentUid in remoteClass.memberUids)
+                val targetTeacherId = remoteClass.teacherId.ifBlank { existing.teacherId.ifBlank { currentUid } }
+                if (existing.cloudId != remoteClassId ||
+                    existing.teacherId != targetTeacherId ||
+                    existing.name != remoteClass.name ||
+                    existing.subject != remoteClass.subject ||
+                    existing.joinCode != cleanCode ||
+                    existing.notes != remoteClass.notes ||
+                    existing.isJoinedAsStudent != targetJoinedFlag
+                ) {
+                    studyDao.updateClassRoomMetadata(
+                        classRoomId = existing.id,
+                        cloudId = remoteClassId,
+                        teacherId = targetTeacherId,
+                        name = remoteClass.name.ifBlank { existing.name },
+                        subject = remoteClass.subject.ifBlank { existing.subject },
+                        joinCode = cleanCode.ifBlank { existing.joinCode },
+                        notes = remoteClass.notes,
+                        isJoinedAsStudent = targetJoinedFlag
+                    )
+                }
+                existing.id
+            }
+
+            val existingStudents = studyDao.getStudentsForClassRoom(localClassId)
+            val remoteStudentUids = remoteStudents.map { it.studentUid.ifBlank { it.id } }.filter { it.isNotBlank() }.toSet()
+
+            for (remoteStudent in remoteStudents) {
+                val sUid = remoteStudent.studentUid.ifBlank { remoteStudent.id }
+                val sName = remoteStudent.studentName.ifBlank { "Schüler" }
+                val match = existingStudents.firstOrNull {
+                    (sUid.isNotBlank() && it.studentUid == sUid) ||
+                        (it.studentUid.isBlank() && it.name.equals(sName, ignoreCase = true))
+                }
+                if (match == null) {
+                    studyDao.insertClassStudent(
+                        ClassStudentEntity(
+                            classRoomId = localClassId,
+                            name = sName,
+                            progressPercent = remoteStudent.progressPercent.coerceIn(0, 100),
+                            note = remoteStudent.teacherNote,
+                            studentUid = sUid
+                        )
+                    )
+                } else if (match.studentUid != sUid ||
+                    match.name != sName ||
+                    match.progressPercent != remoteStudent.progressPercent.coerceIn(0, 100) ||
+                    match.note != remoteStudent.teacherNote
+                ) {
+                    studyDao.updateClassStudentFromCloud(
+                        studentId = match.id,
+                        studentUid = sUid,
+                        name = sName,
+                        progressPercent = remoteStudent.progressPercent.coerceIn(0, 100),
+                        note = remoteStudent.teacherNote
+                    )
+                }
+            }
+
+            // Remove cloud-synced students no longer present in Firestore for this classroom
+            existingStudents
+                .filter { it.studentUid.isNotBlank() && it.studentUid !in remoteStudentUids }
+                .forEach { studyDao.deleteClassStudentById(it.id) }
+        }
+
+        // Remove stale cloud classrooms previously synced for this teacher if deleted elsewhere
+        studyDao.getClassRoomsSnapshot()
+            .filter {
+                it.classRoom.teacherId == currentUid &&
+                    it.classRoom.cloudId.isNotBlank() &&
+                    it.classRoom.cloudId !in remoteCloudIds &&
+                    !it.classRoom.isJoinedAsStudent
+            }
+            .forEach {
+                studyDao.clearClassRoomFromDecks(it.classRoom.id)
+                studyDao.deleteClassRoomById(it.classRoom.id)
+            }
+    }
+
+    suspend fun syncStudentCloudClassroomsToLocal(
+        remoteClassrooms: List<Pair<FirestoreClassroom, FirestoreClassStudentProgress?>>,
+        currentUid: String,
+        fallbackStudentName: String
+    ) {
+        val remoteCloudIds = remoteClassrooms.map { it.first.classId.ifBlank { it.first.id } }.toSet()
+        for ((remoteClass, myProgress) in remoteClassrooms) {
+            val remoteClassId = remoteClass.classId.ifBlank { remoteClass.id }
+            val cleanCode = remoteClass.joinCode.trim().uppercase()
+            val existing = (if (remoteClassId.isNotBlank()) studyDao.getClassRoomByCloudId(remoteClassId) else null)
+                ?: studyDao.getClassRoomByJoinCode(cleanCode)
+
+            val localClassId = if (existing == null) {
+                studyDao.insertClassRoom(
+                    ClassRoomEntity(
+                        name = remoteClass.name.ifBlank { "Klasse" },
+                        subject = remoteClass.subject.ifBlank { "Allgemein" },
+                        joinCode = cleanCode,
+                        notes = remoteClass.notes,
+                        cloudId = remoteClassId,
+                        teacherId = remoteClass.teacherId,
+                        isJoinedAsStudent = true
+                    )
+                )
+            } else {
+                if (existing.cloudId != remoteClassId ||
+                    existing.teacherId != remoteClass.teacherId ||
+                    existing.name != remoteClass.name ||
+                    existing.subject != remoteClass.subject ||
+                    existing.joinCode != cleanCode ||
+                    existing.notes != remoteClass.notes ||
+                    !existing.isJoinedAsStudent
+                ) {
+                    studyDao.updateClassRoomMetadata(
+                        classRoomId = existing.id,
+                        cloudId = remoteClassId,
+                        teacherId = remoteClass.teacherId.ifBlank { existing.teacherId },
+                        name = remoteClass.name.ifBlank { existing.name },
+                        subject = remoteClass.subject.ifBlank { existing.subject },
+                        joinCode = cleanCode.ifBlank { existing.joinCode },
+                        notes = remoteClass.notes,
+                        isJoinedAsStudent = true
+                    )
+                }
+                existing.id
+            }
+
+            if (myProgress != null) {
+                val existingStudents = studyDao.getStudentsForClassRoom(localClassId)
+                val sName = myProgress.studentName.ifBlank { fallbackStudentName.ifBlank { "Schüler" } }
+                val match = existingStudents.firstOrNull {
+                    it.studentUid == currentUid || (it.studentUid.isBlank() && it.name.equals(sName, ignoreCase = true))
+                }
+                if (match == null) {
+                    studyDao.insertClassStudent(
+                        ClassStudentEntity(
+                            classRoomId = localClassId,
+                            name = sName,
+                            progressPercent = myProgress.progressPercent.coerceIn(0, 100),
+                            note = myProgress.teacherNote,
+                            studentUid = currentUid
+                        )
+                    )
+                } else if (match.studentUid != currentUid ||
+                    match.name != sName ||
+                    match.progressPercent != myProgress.progressPercent.coerceIn(0, 100) ||
+                    match.note != myProgress.teacherNote
+                ) {
+                    studyDao.updateClassStudentFromCloud(
+                        studentId = match.id,
+                        studentUid = currentUid,
+                        name = sName,
+                        progressPercent = myProgress.progressPercent.coerceIn(0, 100),
+                        note = myProgress.teacherNote
+                    )
+                }
+            }
+        }
+
+        // Clean up student classrooms if the student was removed from a cloud class
+        studyDao.getClassRoomsSnapshot()
+            .filter {
+                it.classRoom.isJoinedAsStudent &&
+                    it.classRoom.teacherId != currentUid &&
+                    it.classRoom.cloudId.isNotBlank() &&
+                    it.classRoom.cloudId !in remoteCloudIds
+            }
+            .forEach {
+                studyDao.clearClassRoomFromDecks(it.classRoom.id)
+                studyDao.deleteClassRoomById(it.classRoom.id)
+            }
     }
 
     suspend fun getOrGenerateBrickHelp(

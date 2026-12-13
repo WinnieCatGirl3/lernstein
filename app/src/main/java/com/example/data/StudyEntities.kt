@@ -59,7 +59,10 @@ data class ClassRoomEntity(
     val subject: String,
     val joinCode: String,
     val notes: String = "",
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val cloudId: String = "",
+    val teacherId: String = "",
+    val isJoinedAsStudent: Boolean = false
 )
 
 @Entity(
@@ -80,7 +83,8 @@ data class ClassStudentEntity(
     val name: String,
     val progressPercent: Int = 0,
     val note: String = "",
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val studentUid: String = ""
 )
 
 data class ClassRoomWithDetails(

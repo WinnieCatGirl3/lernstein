@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -67,6 +68,7 @@ import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -128,7 +130,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.BuildConfig
 import com.example.R
+import com.example.update.AppUpdateInfo
 import com.example.data.BrickLayoutMode
 import com.example.data.BrickStatus
 import com.example.data.BrickType
@@ -253,6 +257,34 @@ fun LernsteinHomeScreen(
 
     fun launchPdfOrFile() {
         documentPickerLauncher.launch(arrayOf("application/pdf", "image/*"))
+    }
+
+    val openUpdateFailedMsg = stringResource(R.string.update_open_failed)
+    fun openAppUpdateUrl(info: AppUpdateInfo) {
+        val targetUrl = info.preferredOpenUrl
+        val launched = runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }.isSuccess
+        if (!launched) {
+            val fallbackLaunched = if (info.releasePageUrl.isNotBlank() && info.releasePageUrl != targetUrl) {
+                runCatching {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(info.releasePageUrl)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                }.isSuccess
+            } else {
+                false
+            }
+            if (!fallbackLaunched) {
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar(openUpdateFailedMsg)
+                }
+            }
+        }
     }
 
     if (uiState.topicQuizState !is TopicQuizUiState.Closed) {
@@ -658,6 +690,7 @@ fun LernsteinHomeScreen(
                                         StudentClassesView(
                                             classRooms = uiState.classRooms,
                                             allDecks = uiState.allDecks,
+                                            currentUserId = userId,
                                             onOpenDeck = { deckId, subject ->
                                                 viewModel.selectDeck(deckId, subject)
                                                 viewModel.setMainNavTab(MainNavTab.LEARN)
@@ -687,6 +720,16 @@ fun LernsteinHomeScreen(
                                         onSelectFocusMode = viewModel::setLearningFocus,
                                         onOpenClassManagement = { viewModel.openClassManagement() },
                                         onJoinClass = { code, name -> viewModel.joinClassByCode(code, name) },
+                                        updateSettings = uiState.updateSettings,
+                                        isCheckingUpdates = uiState.isCheckingUpdates,
+                                        updateCheckResult = uiState.updateCheckResult,
+                                        onAutoCheckUpdatesChange = viewModel::setAutoCheckUpdates,
+                                        onGitHubRepoChange = viewModel::setGitHubRepo,
+                                        onCheckUpdatesNow = { repo -> viewModel.checkForUpdates(isManual = true, repoOverride = repo) },
+                                        onOpenUpdateUrl = { info -> openAppUpdateUrl(info) },
+                                        onExportBackup = { exportBackupLauncher.launch("lernstein_backup.json") },
+                                        onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                                        canExportBackup = uiState.allDecks.isNotEmpty(),
                                         onClose = null,
                                         modifier = Modifier
                                             .fillMaxSize()
@@ -1036,9 +1079,82 @@ fun LernsteinHomeScreen(
                 onSelectFocusMode = viewModel::setLearningFocus,
                 onOpenClassManagement = { viewModel.openClassManagement() },
                 onJoinClass = { code, name -> viewModel.joinClassByCode(code, name) },
+                updateSettings = uiState.updateSettings,
+                isCheckingUpdates = uiState.isCheckingUpdates,
+                updateCheckResult = uiState.updateCheckResult,
+                onAutoCheckUpdatesChange = viewModel::setAutoCheckUpdates,
+                onGitHubRepoChange = viewModel::setGitHubRepo,
+                onCheckUpdatesNow = { repo -> viewModel.checkForUpdates(isManual = true, repoOverride = repo) },
+                onOpenUpdateUrl = { info -> openAppUpdateUrl(info) },
+                onExportBackup = { exportBackupLauncher.launch("lernstein_backup.json") },
+                onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                canExportBackup = uiState.allDecks.isNotEmpty(),
                 onClose = { viewModel.closeRoleSheet() }
             )
         }
+    }
+
+    uiState.availableAppUpdate?.let { updateInfo ->
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissUpdateDialog() },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.SystemUpdate,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = { Text(stringResource(R.string.update_dialog_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(
+                            R.string.update_dialog_version_summary,
+                            updateInfo.latestVersion,
+                            "v${BuildConfig.VERSION_NAME}"
+                        ),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (updateInfo.releaseTitle.isNotBlank() && updateInfo.releaseTitle != updateInfo.latestVersion) {
+                        Text(
+                            text = updateInfo.releaseTitle,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    if (updateInfo.releaseNotes.isNotBlank()) {
+                        Text(
+                            text = updateInfo.releaseNotes,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 8,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.dismissUpdateDialog()
+                        openAppUpdateUrl(updateInfo)
+                    },
+                    modifier = Modifier.testTag("confirm_app_update_button")
+                ) {
+                    Text(stringResource(R.string.update_dialog_download))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { viewModel.dismissUpdateDialog() },
+                    modifier = Modifier.testTag("dismiss_app_update_button")
+                ) {
+                    Text(stringResource(R.string.update_dialog_later))
+                }
+            },
+            modifier = Modifier.testTag("app_update_dialog")
+        )
     }
 
     if (showAddBrickDialog && uiState.activeDeck != null) {
@@ -1806,6 +1922,7 @@ private fun EmptyStudyState(
 private fun StudentClassesView(
     classRooms: List<ClassRoomWithDetails>,
     allDecks: List<DeckWithBricks>,
+    currentUserId: String = "",
     onOpenDeck: (deckId: Long, subject: String) -> Unit,
     onJoinClass: (code: String, name: String) -> Unit,
     modifier: Modifier = Modifier
@@ -1987,6 +2104,46 @@ private fun StudentClassesView(
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
+                            }
+                        }
+
+                        if (details.classRoom.notes.isNotBlank()) {
+                            Text(
+                                text = details.classRoom.notes,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        val ownStudentEntry = details.students.firstOrNull {
+                            currentUserId.isNotBlank() && it.studentUid == currentUserId
+                        } ?: details.students.firstOrNull()
+                        if (ownStudentEntry != null) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.student_your_progress,
+                                            ownStudentEntry.progressPercent
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    if (ownStudentEntry.note.isNotBlank()) {
+                                        Text(
+                                            text = stringResource(R.string.student_teacher_note, ownStudentEntry.note),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
                             }
                         }
 

@@ -15,7 +15,17 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
+import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import org.json.JSONArray
 import org.json.JSONObject
@@ -127,6 +137,127 @@ class FirestoreRepository(
     private fun requireUserId(): String {
         return auth.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+    }
+
+    private fun authUidFlow(): Flow<String?> = callbackFlow {
+        trySend(auth.currentUser?.uid)
+        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+            trySend(firebaseAuth.currentUser?.uid)
+        }
+        auth.addAuthStateListener(listener)
+        awaitClose { auth.removeAuthStateListener(listener) }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeTeacherClassroomsWithStudents(): Flow<List<Pair<FirestoreClassroom, List<FirestoreClassStudentProgress>>>> {
+        return authUidFlow().flatMapLatest { uid ->
+            if (uid.isNullOrBlank()) {
+                flowOf(emptyList())
+            } else {
+                db.collection("classrooms")
+                    .whereEqualTo("teacherId", uid)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.documents
+                            .mapNotNull { doc ->
+                                doc.toObject(
+                                    FirestoreClassroom::class.java,
+                                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                                )
+                            }
+                            .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                    }
+                    .flatMapLatest { classrooms ->
+                        if (classrooms.isEmpty()) {
+                            flowOf(emptyList())
+                        } else {
+                            val perClassFlows = classrooms.map { classroom ->
+                                val classDocId = classroom.classId.ifBlank { classroom.id }
+                                db.collection("classrooms")
+                                    .document(classDocId)
+                                    .collection("studentProgress")
+                                    .whereEqualTo("teacherId", uid)
+                                    .snapshots()
+                                    .map { progressSnap ->
+                                        val students = progressSnap.documents.mapNotNull { sDoc ->
+                                            sDoc.toObject(
+                                                FirestoreClassStudentProgress::class.java,
+                                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                                            )
+                                        }.sortedBy { it.studentName.lowercase() }
+                                        classroom to students
+                                    }
+                                    .catch { e ->
+                                        if (e is CancellationException) throw e
+                                        handleFirestoreError(e, OperationType.LIST, "classrooms/$classDocId/studentProgress")
+                                        emit(classroom to emptyList())
+                                    }
+                            }
+                            combine(perClassFlows) { array -> array.toList() }
+                        }
+                    }
+                    .catch { e ->
+                        if (e is CancellationException) throw e
+                        handleFirestoreError(e, OperationType.LIST, "classrooms")
+                        emit(emptyList())
+                    }
+            }
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeStudentClassrooms(): Flow<List<Pair<FirestoreClassroom, FirestoreClassStudentProgress?>>> {
+        return authUidFlow().flatMapLatest { uid ->
+            if (uid.isNullOrBlank()) {
+                flowOf(emptyList())
+            } else {
+                db.collection("classrooms")
+                    .whereArrayContains("memberUids", uid)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.documents
+                            .mapNotNull { doc ->
+                                doc.toObject(
+                                    FirestoreClassroom::class.java,
+                                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                                )
+                            }
+                            .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                    }
+                    .flatMapLatest { classrooms ->
+                        if (classrooms.isEmpty()) {
+                            flowOf(emptyList())
+                        } else {
+                            val perClassFlows = classrooms.map { classroom ->
+                                val classDocId = classroom.classId.ifBlank { classroom.id }
+                                db.collection("classrooms")
+                                    .document(classDocId)
+                                    .collection("studentProgress")
+                                    .whereEqualTo("studentUid", uid)
+                                    .snapshots()
+                                    .map { progressSnap ->
+                                        val myProgress = progressSnap.documents.firstOrNull()?.toObject(
+                                            FirestoreClassStudentProgress::class.java,
+                                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                                        )
+                                        classroom to myProgress
+                                    }
+                                    .catch { e ->
+                                        if (e is CancellationException) throw e
+                                        handleFirestoreError(e, OperationType.LIST, "classrooms/$classDocId/studentProgress")
+                                        emit(classroom to null)
+                                    }
+                            }
+                            combine(perClassFlows) { array -> array.toList() }
+                        }
+                    }
+                    .catch { e ->
+                        if (e is CancellationException) throw e
+                        handleFirestoreError(e, OperationType.LIST, "classrooms")
+                        emit(emptyList())
+                    }
+            }
+        }
     }
 
     suspend fun fetchUserProfile(): Result<FirestoreUserProfile?> {
@@ -285,10 +416,13 @@ class FirestoreRepository(
                 )
             ).await()
 
-            val progressRef = classRef.collection("studentProgress").document(uid)
-            val progressSnap = progressRef.get().await()
-            if (!progressSnap.exists()) {
-                progressRef.set(
+            val existingProgress = classRef.collection("studentProgress")
+                .whereEqualTo("studentUid", uid)
+                .limit(1)
+                .get()
+                .await()
+            if (existingProgress.isEmpty) {
+                classRef.collection("studentProgress").document(uid).set(
                     mapOf(
                         "studentUid" to uid,
                         "teacherId" to teacherId,
@@ -319,6 +453,62 @@ class FirestoreRepository(
         }
     }
 
+    suspend fun deleteClassroom(classId: String, joinCode: String): Result<Unit> {
+        val cleanClassId = classId.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        val cleanCode = joinCode.trim().uppercase().replace(Regex("[^a-zA-Z0-9_\\-]"), "-")
+        if (cleanClassId.isBlank()) return Result.success(Unit)
+        val path = "classrooms/$cleanClassId"
+        return try {
+            val uid = requireUserId()
+            val classRef = db.collection("classrooms").document(cleanClassId)
+            val progressDocs = classRef.collection("studentProgress")
+                .whereEqualTo("teacherId", uid)
+                .get()
+                .await()
+            db.runBatch { batch ->
+                progressDocs.documents.forEach { batch.delete(it.reference) }
+                batch.delete(classRef)
+                if (cleanCode.isNotBlank()) {
+                    batch.delete(db.collection("classroomCodes").document(cleanCode))
+                }
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun removeStudentFromClassroom(classId: String, studentUid: String): Result<Unit> {
+        val cleanClassId = classId.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        val cleanStudentUid = studentUid.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        if (cleanClassId.isBlank() || cleanStudentUid.isBlank()) return Result.success(Unit)
+        val path = "classrooms/$cleanClassId/studentProgress/$cleanStudentUid"
+        return try {
+            requireUserId()
+            val classRef = db.collection("classrooms").document(cleanClassId)
+            val progressRef = classRef.collection("studentProgress").document(cleanStudentUid)
+            db.runBatch { batch ->
+                batch.delete(progressRef)
+                batch.update(
+                    classRef,
+                    mapOf(
+                        "memberUids" to FieldValue.arrayRemove(cleanStudentUid),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateStudentProgress(
         classId: String,
         studentUid: String,
@@ -332,13 +522,15 @@ class FirestoreRepository(
         val path = "classrooms/$cleanClassId/studentProgress/$cleanStudentUid"
         return try {
             val uid = requireUserId()
-            val docRef = db.collection("classrooms")
-                .document(cleanClassId)
-                .collection("studentProgress")
-                .document(cleanStudentUid)
+            val classRef = db.collection("classrooms").document(cleanClassId)
+            val docRef = classRef.collection("studentProgress").document(cleanStudentUid)
 
-            val snap = docRef.get().await()
-            if (!snap.exists()) {
+            val existing = classRef.collection("studentProgress")
+                .whereEqualTo("studentUid", cleanStudentUid)
+                .limit(1)
+                .get()
+                .await()
+            if (existing.isEmpty) {
                 val payload = mapOf(
                     "studentUid" to cleanStudentUid,
                     "teacherId" to uid,
