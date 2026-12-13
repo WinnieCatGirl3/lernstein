@@ -17,8 +17,12 @@ import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+import com.example.BuildConfig
 import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuthException
+import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.OAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -194,3 +198,121 @@ fun detectSchoolDomain(email: String?): String? {
         domain
     } else null
 }
+
+fun normalizeOidcProviderId(raw: String?): String {
+    val trimmed = raw?.trim().orEmpty()
+    val fallback = BuildConfig.OIDC_PROVIDER_ID.trim().ifBlank { "oidc.keycloak" }
+    if (trimmed.isBlank()) return fallback
+    return if (trimmed.startsWith("oidc.")) trimmed else "oidc.$trimmed"
+}
+
+@SuppressLint("DiscouragedApi")
+fun resolveFirebaseAuthCallbackUrl(context: Context): String {
+    val packages = listOf(context.packageName, "com.example").distinct()
+    for (pkg in packages) {
+        val resId = context.resources.getIdentifier("project_id", "string", pkg)
+        if (resId != 0) {
+            val projectId = runCatching { context.getString(resId) }
+                .getOrNull()
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+            if (projectId != null) {
+                return "https://$projectId.firebaseapp.com/__/auth/handler"
+            }
+        }
+    }
+    return "https://<firebase-project-id>.firebaseapp.com/__/auth/handler"
+}
+
+fun isKeycloakOidcUser(user: FirebaseUser?): Boolean {
+    return user?.providerData?.any { it.providerId.startsWith("oidc.") } == true
+}
+
+fun checkPendingOidcSignIn(
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit,
+    scope: CoroutineScope
+) {
+    val pending = Firebase.auth.pendingAuthResult ?: return
+    scope.launch {
+        try {
+            pending.await()
+            onAuthSuccess()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Ausstehender OIDC-Login fehlgeschlagen", e)
+            onAuthError(formatOidcError(e, BuildConfig.OIDC_PROVIDER_ID))
+        }
+    }
+}
+
+fun onKeycloakOidcSignInClicked(
+    context: Context,
+    providerId: String,
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit,
+    scope: CoroutineScope,
+    onAuthCancelled: () -> Unit = {}
+) {
+    val activity = context.findActivity() ?: run {
+        onAuthError("Anmeldung konnte nicht gestartet werden (kein Activity-Kontext).")
+        return
+    }
+    val normalizedId = normalizeOidcProviderId(providerId)
+
+    scope.launch {
+        try {
+            val pending = Firebase.auth.pendingAuthResult
+            if (pending != null) {
+                pending.await()
+                onAuthSuccess()
+                return@launch
+            }
+            val provider = OAuthProvider.newBuilder(normalizedId)
+                .setScopes(listOf("openid", "email", "profile"))
+                .build()
+            Firebase.auth.startActivityForSignInWithProvider(activity, provider).await()
+            onAuthSuccess()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseAuthException) {
+            if (e.errorCode == "ERROR_WEB_CONTEXT_CANCELED") {
+                onAuthCancelled()
+            } else {
+                Log.e(TAG, "Keycloak OIDC Login fehlgeschlagen (${e.errorCode})", e)
+                onAuthError(formatOidcError(e, normalizedId))
+            }
+        } catch (e: Exception) {
+            val msg = e.message.orEmpty()
+            if (msg.contains("canceled", ignoreCase = true) || msg.contains("cancelled", ignoreCase = true)) {
+                onAuthCancelled()
+            } else {
+                Log.e(TAG, "Keycloak OIDC Login fehlgeschlagen", e)
+                onAuthError(formatOidcError(e, normalizedId))
+            }
+        }
+    }
+}
+
+private fun formatOidcError(e: Exception, providerId: String): String {
+    val raw = e.localizedMessage ?: e.message ?: "Unbekannter Fehler"
+    return when {
+        raw.contains("OPERATION_NOT_ALLOWED", ignoreCase = true) ||
+            raw.contains("CONFIGURATION_NOT_FOUND", ignoreCase = true) ||
+            raw.contains("not enabled", ignoreCase = true) ||
+            raw.contains("does not exist", ignoreCase = true) -> {
+            "OIDC-Provider „$providerId“ ist in Firebase noch nicht aktiv. Prüfe Firebase Authentication (Identity Platform) und die Provider-ID."
+        }
+        raw.contains("redirect_uri", ignoreCase = true) -> {
+            "Keycloak Redirect-URI stimmt nicht. Trage in Keycloak die Firebase Callback-URL (/__/auth/handler) ein."
+        }
+        raw.contains("Unable to resolve host", ignoreCase = true) ||
+            raw.contains("timeout", ignoreCase = true) ||
+            raw.contains("network", ignoreCase = true) -> {
+            "Keycloak-Server nicht erreichbar. Prüfe, ob dein Cloudflare-HTTPS-Tunnel und Docker-Container laufen."
+        }
+        else -> "Keycloak-Anmeldung fehlgeschlagen: $raw"
+    }
+}
+

@@ -35,6 +35,7 @@ class UserPreferencesRepository(private val context: Context) {
         val LEARNING_FOCUS = stringPreferencesKey("learning_focus")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val GITHUB_REPO = stringPreferencesKey("github_repo")
+        val OIDC_PROVIDER_ID = stringPreferencesKey("oidc_provider_id")
     }
 
     val selectedDeckId: Flow<Long?> = context.lernsteinDataStore.data.map { prefs ->
@@ -71,6 +72,11 @@ class UserPreferencesRepository(private val context: Context) {
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
             githubRepo = savedRepo.ifBlank { BuildConfig.GITHUB_REPO }
         )
+    }
+
+    val oidcProviderId: Flow<String> = context.lernsteinDataStore.data.map { prefs ->
+        val saved = prefs[Keys.OIDC_PROVIDER_ID]?.trim().orEmpty()
+        saved.ifBlank { BuildConfig.OIDC_PROVIDER_ID.ifBlank { "oidc.keycloak" } }
     }
 
     suspend fun setSelectedDeckId(deckId: Long?) {
@@ -136,6 +142,18 @@ class UserPreferencesRepository(private val context: Context) {
                 prefs.remove(Keys.GITHUB_REPO)
             } else {
                 prefs[Keys.GITHUB_REPO] = trimmed
+            }
+        }
+    }
+
+    suspend fun setOidcProviderId(providerId: String) {
+        context.lernsteinDataStore.edit { prefs ->
+            val trimmed = providerId.trim()
+            if (trimmed.isBlank()) {
+                prefs.remove(Keys.OIDC_PROVIDER_ID)
+            } else {
+                val normalized = if (trimmed.startsWith("oidc.")) trimmed else "oidc.$trimmed"
+                prefs[Keys.OIDC_PROVIDER_ID] = normalized
             }
         }
     }

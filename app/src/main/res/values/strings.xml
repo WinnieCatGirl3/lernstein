@@ -244,4 +244,16 @@
     <string name="student_monitor_no_decks">Dieser Klasse sind noch keine Checklisten oder Themen zugeordnet. Lade eine Checkliste hoch oder ordne ein Thema zu.</string>
     <string name="student_monitor_overall_eval">Gesamtstand &amp; Notiz</string>
     <string name="student_monitor_feedback_label">Feedback zum Baustein (optional)</string>
+    <string name="auth_or_divider">oder</string>
+    <string name="action_sign_in_keycloak">Mit Keycloak anmelden (OIDC)</string>
+    <string name="auth_oidc_provider_summary">OIDC-Provider: %1$s</string>
+    <string name="auth_oidc_configure">Konfigurieren</string>
+    <string name="auth_oidc_dialog_title">Keycloak / OIDC einrichten</string>
+    <string name="auth_oidc_dialog_desc">Trage die Provider-ID aus Firebase Authentication (Identity Platform) ein. Standardmäßig wird „oidc.keycloak“ verwendet.</string>
+    <string name="auth_oidc_provider_label">Firebase OIDC Provider-ID</string>
+    <string name="auth_oidc_provider_hint">z. B. oidc.keycloak</string>
+    <string name="auth_oidc_callback_label">Redirect-URI für Keycloak:</string>
+    <string name="auth_oidc_callback_copied">Redirect-URI in die Zwischenablage kopiert</string>
+    <string name="auth_provider_badge_google">Google-Konto</string>
+    <string name="auth_provider_badge_keycloak">Keycloak (OIDC)</string>
 </resources>

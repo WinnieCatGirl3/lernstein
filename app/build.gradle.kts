@@ -16,6 +16,8 @@ android {
   val ciVersionName = providers.gradleProperty("versionName").orNull ?: "1.1.0"
   val ciGithubRepo = providers.gradleProperty("githubRepo").orNull?.trim().orEmpty()
     .replace("\"", "")
+  val ciOidcProviderId = providers.gradleProperty("oidcProviderId").orNull?.trim()
+    ?.takeIf { it.isNotBlank() }?.replace("\"", "") ?: "oidc.keycloak"
 
   defaultConfig {
     applicationId = "com.aistudio.lernbaustein.xkmqzp"
@@ -24,6 +26,7 @@ android {
     versionCode = ciVersionCode
     versionName = ciVersionName
     buildConfigField("String", "GITHUB_REPO", "\"$ciGithubRepo\"")
+    buildConfigField("String", "OIDC_PROVIDER_ID", "\"$ciOidcProviderId\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

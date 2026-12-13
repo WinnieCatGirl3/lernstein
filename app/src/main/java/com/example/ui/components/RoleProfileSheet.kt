@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -72,20 +75,26 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.R
 import com.example.auth.detectSchoolDomain
+import com.example.auth.isKeycloakOidcUser
+import com.example.auth.normalizeOidcProviderId
+import com.example.auth.resolveFirebaseAuthCallbackUrl
 import com.example.auth.signOut
 import com.example.data.LearningFocusMode
 import com.example.data.UpdateSettingsConfig
+import com.example.data.UserPreferencesRepository
 import com.example.data.UserProfileConfig
 import com.example.data.UserRole
 import com.example.update.AppUpdateInfo
 import com.example.update.UpdateCheckResult
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun RoleProfileSheetContent(
     profile: UserProfileConfig,
@@ -256,10 +265,10 @@ fun RoleProfileSheetContent(
                         }
                     }
 
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
@@ -280,6 +289,34 @@ fun RoleProfileSheetContent(
                                     text = stringResource(R.string.server_status_connected),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+
+                        val isOidcUser = isKeycloakOidcUser(currentUser)
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isOidcUser) Icons.Rounded.VpnKey else Icons.Rounded.Person,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = if (isOidcUser) {
+                                        stringResource(R.string.auth_provider_badge_keycloak)
+                                    } else {
+                                        stringResource(R.string.auth_provider_badge_google)
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )
                             }
                         }
@@ -958,6 +995,81 @@ private fun SettingsTabContent(
                             Text(stringResource(R.string.action_import_backup), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
+                }
+            }
+        }
+
+        // 4. Keycloak / OIDC Settings Card
+        val context = LocalContext.current
+        val scope = rememberCoroutineScope()
+        val preferences = remember(context) { UserPreferencesRepository(context) }
+        val savedOidcProviderId by preferences.oidcProviderId.collectAsStateWithLifecycle(
+            initialValue = BuildConfig.OIDC_PROVIDER_ID.ifBlank { "oidc.keycloak" }
+        )
+        var oidcInput by rememberSaveable(savedOidcProviderId) {
+            mutableStateOf(savedOidcProviderId)
+        }
+        val callbackUrl = remember(context) { resolveFirebaseAuthCallbackUrl(context) }
+
+        Card(
+            shape = RoundedCornerShape(22.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_oidc_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VpnKey,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.auth_oidc_dialog_title),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                OutlinedTextField(
+                    value = oidcInput,
+                    onValueChange = { oidcInput = it },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    label = { Text(stringResource(R.string.auth_oidc_provider_label)) },
+                    placeholder = { Text(stringResource(R.string.auth_oidc_provider_hint)) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_oidc_provider_input")
+                )
+
+                Text(
+                    text = "${stringResource(R.string.auth_oidc_callback_label)} $callbackUrl",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedButton(
+                    onClick = {
+                        val normalized = normalizeOidcProviderId(oidcInput)
+                        oidcInput = normalized
+                        scope.launch { preferences.setOidcProviderId(normalized) }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("settings_save_oidc_button")
+                ) {
+                    Text(stringResource(R.string.action_save))
                 }
             }
         }
