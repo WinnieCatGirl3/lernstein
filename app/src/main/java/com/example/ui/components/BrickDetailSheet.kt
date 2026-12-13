@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Assignment
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Construction
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
@@ -70,6 +72,7 @@ import com.example.ai.QuizQuestion
 import com.example.data.BrickStatus
 import com.example.data.BrickType
 import com.example.data.LearningBrickEntity
+import com.example.data.TeacherBrickReview
 import com.example.ui.HelpUiState
 import com.example.ui.QuizUiState
 import com.example.ui.theme.LocalBrickColors
@@ -287,6 +290,51 @@ fun BrickDetailContent(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = stringResource(R.string.action_close)
                         )
+                    }
+                }
+            }
+        }
+
+        if (brick.teacherReview != TeacherBrickReview.NONE) {
+            val isConfirmed = brick.teacherReview == TeacherBrickReview.CONFIRMED
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (isConfirmed) brickColors.masteredFill else MaterialTheme.colorScheme.errorContainer,
+                border = BorderStroke(
+                    1.dp,
+                    if (isConfirmed) brickColors.masteredBevel else MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("detail_teacher_review_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isConfirmed) Icons.Rounded.Verified else Icons.Rounded.Cancel,
+                        contentDescription = null,
+                        tint = if (isConfirmed) brickColors.masteredAccent else MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = stringResource(
+                                if (isConfirmed) R.string.brick_review_confirmed else R.string.brick_review_rejected
+                            ),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = if (isConfirmed) brickColors.masteredAccent else MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        val feedback = brick.teacherFeedback
+                        if (!feedback.isNullOrBlank()) {
+                            Text(
+                                text = feedback,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isConfirmed) brickColors.masteredText else MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
                     }
                 }
             }

@@ -13,7 +13,8 @@ data class StudyDeckEntity(
     val title: String,
     val subject: String,
     val createdAt: Long = System.currentTimeMillis(),
-    val classRoomId: Long? = null
+    val classRoomId: Long? = null,
+    val cloudId: String = ""
 )
 
 @Entity(
@@ -40,7 +41,10 @@ data class LearningBrickEntity(
     val cachedQuizJson: String? = null,
     val updatedAt: Long = System.currentTimeMillis(),
     val brickType: BrickType = BrickType.THEORY,
-    val taskContext: String? = null
+    val taskContext: String? = null,
+    val cloudKey: String = "",
+    val teacherReview: TeacherBrickReview = TeacherBrickReview.NONE,
+    val teacherFeedback: String? = null
 )
 
 data class DeckWithBricks(
@@ -84,7 +88,8 @@ data class ClassStudentEntity(
     val progressPercent: Int = 0,
     val note: String = "",
     val createdAt: Long = System.currentTimeMillis(),
-    val studentUid: String = ""
+    val studentUid: String = "",
+    val brickStatesJson: String = ""
 )
 
 data class ClassRoomWithDetails(
@@ -100,3 +105,62 @@ data class ClassRoomWithDetails(
     )
     val decks: List<StudyDeckEntity>
 )
+
+data class StudentBrickState(
+    val brickKey: String,
+    val deckCloudId: String,
+    val status: BrickStatus,
+    val teacherReview: TeacherBrickReview = TeacherBrickReview.NONE,
+    val teacherFeedback: String? = null,
+    val updatedAt: Long = 0L
+)
+
+fun decodeStudentBrickStates(rawJson: String): Map<String, StudentBrickState> {
+    if (rawJson.isBlank()) return emptyMap()
+    return runCatching {
+        val root = org.json.JSONObject(rawJson)
+        val result = linkedMapOf<String, StudentBrickState>()
+        val keys = root.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val obj = root.optJSONObject(key) ?: continue
+            val status = runCatching {
+                BrickStatus.valueOf(obj.optString("status", BrickStatus.NOT_LEARNED.name))
+            }.getOrDefault(BrickStatus.NOT_LEARNED)
+            val review = runCatching {
+                TeacherBrickReview.valueOf(obj.optString("teacherReview", TeacherBrickReview.NONE.name))
+            }.getOrDefault(TeacherBrickReview.NONE)
+            val feedback = obj.optString("teacherFeedback", "").takeIf { it.isNotBlank() && it != "null" }
+            result[key] = StudentBrickState(
+                brickKey = key,
+                deckCloudId = obj.optString("deckCloudId", ""),
+                status = status,
+                teacherReview = review,
+                teacherFeedback = feedback,
+                updatedAt = obj.optLong("updatedAt", 0L)
+            )
+        }
+        result
+    }.getOrDefault(emptyMap())
+}
+
+fun encodeStudentBrickStates(states: Map<String, StudentBrickState>): String {
+    if (states.isEmpty()) return ""
+    val root = org.json.JSONObject()
+    states.forEach { (key, state) ->
+        root.put(
+            key,
+            org.json.JSONObject().apply {
+                put("brickKey", state.brickKey)
+                put("deckCloudId", state.deckCloudId)
+                put("status", state.status.name)
+                put("teacherReview", state.teacherReview.name)
+                if (!state.teacherFeedback.isNullOrBlank()) {
+                    put("teacherFeedback", state.teacherFeedback)
+                }
+                put("updatedAt", state.updatedAt)
+            }
+        )
+    }
+    return root.toString()
+}

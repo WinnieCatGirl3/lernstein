@@ -232,4 +232,16 @@
     <string name="update_open_failed">Update-Link konnte nicht geöffnet werden.</string>
     <string name="student_your_progress">Dein Lernstand: %1$d%%</string>
     <string name="student_teacher_note">Hinweis der Lehrkraft: %1$s</string>
+    <string name="teacher_upload_checklist">+ Checkliste</string>
+    <string name="teacher_checklist_distributed">Checkliste an alle Schüler der Klasse verteilt!</string>
+    <string name="upload_target_classroom_badge">Wird an Klasse „%1$s“ verteilt</string>
+    <string name="brick_review_confirmed">Von Lehrkraft bestätigt</string>
+    <string name="brick_review_rejected">Haken entfernt – bitte prüfen</string>
+    <string name="brick_review_confirm_btn">Bestätigen</string>
+    <string name="brick_review_revoke_btn">Haken weg</string>
+    <string name="student_monitor_title">Bausteine · %1$s</string>
+    <string name="student_monitor_subtitle">Sieh dir alle Bausteine wie der Schüler an, bestätige gelöste Punkte oder nimm den Haken wieder weg.</string>
+    <string name="student_monitor_no_decks">Dieser Klasse sind noch keine Checklisten oder Themen zugeordnet. Lade eine Checkliste hoch oder ordne ein Thema zu.</string>
+    <string name="student_monitor_overall_eval">Gesamtstand &amp; Notiz</string>
+    <string name="student_monitor_feedback_label">Feedback zum Baustein (optional)</string>
 </resources>

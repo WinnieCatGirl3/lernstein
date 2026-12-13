@@ -23,6 +23,13 @@ class StudyTypeConverters {
     @TypeConverter
     fun toBrickType(value: String): BrickType =
         runCatching { BrickType.valueOf(value) }.getOrDefault(BrickType.THEORY)
+
+    @TypeConverter
+    fun fromTeacherBrickReview(review: TeacherBrickReview): String = review.name
+
+    @TypeConverter
+    fun toTeacherBrickReview(value: String): TeacherBrickReview =
+        runCatching { TeacherBrickReview.valueOf(value) }.getOrDefault(TeacherBrickReview.NONE)
 }
 
 private val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -73,6 +80,16 @@ private val MIGRATION_4_5 = object : Migration(4, 5) {
     }
 }
 
+private val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE study_decks ADD COLUMN cloudId TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE learning_bricks ADD COLUMN cloudKey TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE learning_bricks ADD COLUMN teacherReview TEXT NOT NULL DEFAULT 'NONE'")
+        db.execSQL("ALTER TABLE learning_bricks ADD COLUMN teacherFeedback TEXT")
+        db.execSQL("ALTER TABLE class_students ADD COLUMN brickStatesJson TEXT NOT NULL DEFAULT ''")
+    }
+}
+
 @Database(
     entities = [
         StudyDeckEntity::class,
@@ -80,7 +97,7 @@ private val MIGRATION_4_5 = object : Migration(4, 5) {
         ClassRoomEntity::class,
         ClassStudentEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 @TypeConverters(StudyTypeConverters::class)
@@ -98,7 +115,7 @@ abstract class StudyDatabase : RoomDatabase() {
                     StudyDatabase::class.java,
                     "lernstein_db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { instance = it }
             }

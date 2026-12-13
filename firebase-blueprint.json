@@ -37,7 +37,7 @@
     },
     "ClassStudentProgress": {
       "title": "ClassStudentProgress",
-      "description": "Student progress record within a classroom, including teacher manual assessment.",
+      "description": "Student progress record within a classroom, including teacher manual assessment and per-brick review state.",
       "type": "object",
       "properties": {
         "studentUid": { "type": "string" },
@@ -46,9 +46,26 @@
         "progressPercent": { "type": "integer" },
         "completedOutsideApp": { "type": "boolean" },
         "teacherNote": { "type": "string" },
+        "brickStates": { "type": "object" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["studentUid", "teacherId", "studentName", "progressPercent", "completedOutsideApp", "updatedAt"]
+    },
+    "SharedClassroomDeck": {
+      "title": "SharedClassroomDeck",
+      "description": "A checklist/learning deck uploaded or assigned by a teacher for all students in a classroom.",
+      "type": "object",
+      "properties": {
+        "deckCloudId": { "type": "string" },
+        "classId": { "type": "string" },
+        "teacherId": { "type": "string" },
+        "title": { "type": "string" },
+        "subject": { "type": "string" },
+        "bricks": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["deckCloudId", "classId", "teacherId", "title", "subject", "bricks", "createdAt", "updatedAt"]
     },
     "StudyDeck": {
       "title": "StudyDeck",
@@ -113,9 +130,13 @@
       "schema": "ClassroomCodeLookup",
       "description": "Direct get-only join code lookup mapping code to classroom."
     },
+    "/classrooms/{classId}/sharedDecks/{deckCloudId}": {
+      "schema": "SharedClassroomDeck",
+      "description": "Checklists and learning decks distributed by a teacher to classroom members."
+    },
     "/classrooms/{classId}/studentProgress/{studentUid}": {
       "schema": "ClassStudentProgress",
-      "description": "Evaluation and progress of a student in a classroom."
+      "description": "Evaluation and per-brick progress of a student in a classroom."
     },
     "/users/{userId}/decks/{deckId}": {
       "schema": "StudyDeck",

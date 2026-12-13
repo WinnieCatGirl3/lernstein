@@ -70,6 +70,32 @@ interface StudyDao {
     @Query("UPDATE study_decks SET classRoomId = :classRoomId WHERE id = :deckId")
     suspend fun updateDeckClassRoom(deckId: Long, classRoomId: Long?)
 
+    @Query("UPDATE study_decks SET cloudId = :cloudId WHERE id = :deckId")
+    suspend fun updateDeckCloudId(deckId: Long, cloudId: String)
+
+    @Transaction
+    @Query("SELECT * FROM study_decks WHERE cloudId = :cloudId LIMIT 1")
+    suspend fun getDeckWithBricksByCloudId(cloudId: String): DeckWithBricks?
+
+    @Transaction
+    @Query("SELECT * FROM study_decks WHERE classRoomId = :classRoomId ORDER BY createdAt DESC")
+    suspend fun getDecksWithBricksForClassRoom(classRoomId: Long): List<DeckWithBricks>
+
+    @Query("UPDATE learning_bricks SET cloudKey = :cloudKey WHERE id = :brickId")
+    suspend fun updateBrickCloudKey(brickId: Long, cloudKey: String)
+
+    @Query(
+        "UPDATE learning_bricks SET status = :status, teacherReview = :teacherReview, " +
+            "teacherFeedback = :teacherFeedback, updatedAt = :updatedAt WHERE id = :brickId"
+    )
+    suspend fun updateBrickStatusAndReview(
+        brickId: Long,
+        status: BrickStatus,
+        teacherReview: TeacherBrickReview,
+        teacherFeedback: String?,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
     @Query("UPDATE study_decks SET classRoomId = NULL WHERE classRoomId = :classRoomId")
     suspend fun clearClassRoomFromDecks(classRoomId: Long)
 
@@ -140,15 +166,26 @@ interface StudyDao {
     suspend fun updateClassStudentDetails(studentId: Long, progressPercent: Int, note: String)
 
     @Query(
-        "UPDATE class_students SET studentUid = :studentUid, name = :name, progressPercent = :progressPercent, note = :note " +
+        "UPDATE class_students SET progressPercent = :progressPercent, brickStatesJson = :brickStatesJson " +
             "WHERE id = :studentId"
+    )
+    suspend fun updateClassStudentBrickStates(
+        studentId: Long,
+        progressPercent: Int,
+        brickStatesJson: String
+    )
+
+    @Query(
+        "UPDATE class_students SET studentUid = :studentUid, name = :name, progressPercent = :progressPercent, " +
+            "note = :note, brickStatesJson = :brickStatesJson WHERE id = :studentId"
     )
     suspend fun updateClassStudentFromCloud(
         studentId: Long,
         studentUid: String,
         name: String,
         progressPercent: Int,
-        note: String
+        note: String,
+        brickStatesJson: String = ""
     )
 
     @Query("SELECT * FROM class_rooms WHERE id = :classRoomId LIMIT 1")

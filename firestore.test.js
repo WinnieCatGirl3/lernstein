@@ -246,4 +246,109 @@ test("Classrooms & join codes: teacher creates class+code, student looks up code
       .where("studentUid", "==", ALICE_UID)
       .get()
   );
+
+  // Teacher distributes a checklist (sharedDecks) to class_101
+  await assertSucceeds(
+    teacherDb
+      .collection("classrooms")
+      .doc("class_101")
+      .collection("sharedDecks")
+      .doc("deck_shared_1")
+      .set({
+        deckCloudId: "deck_shared_1",
+        classId: "class_101",
+        teacherId: TEACHER_UID,
+        title: "Java Grundlagen Checkliste",
+        subject: "Informatik",
+        bricks: [
+          {
+            brickKey: "brick_1",
+            title: "Schleifen",
+            learningGoal: "Ich kann for- und while-Schleifen anwenden.",
+            difficulty: 1,
+            orderIndex: 1,
+            brickType: "THEORY",
+          },
+        ],
+        createdAt: now,
+        updatedAt: new Date(Date.now() - 800),
+      })
+  );
+
+  // Member student Alice can read/list sharedDecks, non-member Bob cannot, Alice cannot write sharedDecks
+  await assertSucceeds(
+    aliceDb.collection("classrooms").doc("class_101").collection("sharedDecks").get()
+  );
+  await assertFails(
+    bobDb.collection("classrooms").doc("class_101").collection("sharedDecks").doc("deck_shared_1").get()
+  );
+  await assertFails(
+    aliceDb
+      .collection("classrooms")
+      .doc("class_101")
+      .collection("sharedDecks")
+      .doc("deck_shared_2")
+      .set({
+        deckCloudId: "deck_shared_2",
+        classId: "class_101",
+        teacherId: TEACHER_UID,
+        title: "Hack",
+        subject: "Informatik",
+        bricks: [],
+        createdAt: now,
+        updatedAt: now,
+      })
+  );
+
+  // Alice updates her own brickStates (checking off a brick), cannot modify teacherNote
+  await assertSucceeds(
+    aliceDb
+      .collection("classrooms")
+      .doc("class_101")
+      .collection("studentProgress")
+      .doc(ALICE_UID)
+      .update({
+        "brickStates.brick_1": {
+          brickKey: "brick_1",
+          deckCloudId: "deck_shared_1",
+          status: "MASTERED",
+          teacherReview: "NONE",
+          updatedAt: Date.now(),
+        },
+        progressPercent: 100,
+        updatedAt: new Date(Date.now() - 400),
+      })
+  );
+  await assertFails(
+    aliceDb
+      .collection("classrooms")
+      .doc("class_101")
+      .collection("studentProgress")
+      .doc(ALICE_UID)
+      .update({
+        teacherNote: "Selbst gegeben",
+        updatedAt: new Date(Date.now() - 300),
+      })
+  );
+
+  // Teacher revokes Alice's checkmark on brick_1
+  await assertSucceeds(
+    teacherDb
+      .collection("classrooms")
+      .doc("class_101")
+      .collection("studentProgress")
+      .doc(ALICE_UID)
+      .update({
+        "brickStates.brick_1": {
+          brickKey: "brick_1",
+          deckCloudId: "deck_shared_1",
+          status: "IN_PROGRESS",
+          teacherReview: "REJECTED",
+          teacherFeedback: "Bitte noch while-Schleife üben.",
+          updatedAt: Date.now(),
+        },
+        progressPercent: 0,
+        updatedAt: new Date(Date.now() - 200),
+      })
+  );
 });

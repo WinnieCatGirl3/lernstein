@@ -31,9 +31,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Assignment
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Construction
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -65,6 +67,7 @@ import com.example.data.BrickLayoutMode
 import com.example.data.BrickStatus
 import com.example.data.BrickType
 import com.example.data.LearningBrickEntity
+import com.example.data.TeacherBrickReview
 import com.example.ui.theme.LocalBrickColors
 
 @Composable
@@ -436,6 +439,47 @@ fun LearningBrickCard(
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
+                    }
+                }
+            }
+
+            if (brick.teacherReview != TeacherBrickReview.NONE) {
+                val isConfirmed = brick.teacherReview == TeacherBrickReview.CONFIRMED
+                val badgeBg = if (isConfirmed) {
+                    brickColors.masteredAccent.copy(alpha = 0.16f)
+                } else {
+                    MaterialTheme.colorScheme.errorContainer
+                }
+                val badgeFg = if (isConfirmed) {
+                    brickColors.masteredAccent
+                } else {
+                    MaterialTheme.colorScheme.onErrorContainer
+                }
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = badgeBg,
+                    modifier = Modifier.testTag("brick_teacher_review_badge_${brick.id}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isConfirmed) Icons.Rounded.Verified else Icons.Rounded.Cancel,
+                            contentDescription = null,
+                            tint = badgeFg,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = stringResource(
+                                if (isConfirmed) R.string.brick_review_confirmed else R.string.brick_review_rejected
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = badgeFg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }

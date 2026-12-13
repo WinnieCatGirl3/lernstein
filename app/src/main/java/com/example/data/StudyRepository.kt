@@ -85,14 +85,17 @@ class StudyRepository(
             it.equals(parsedDeck.subject, ignoreCase = true)
         } ?: parsedDeck.subject
 
+        val now = System.currentTimeMillis()
+        val deckCloudId = "deck_${now}"
         val deckId = studyDao.insertDeckWithBricks(
             deck = StudyDeckEntity(
                 title = parsedDeck.deckTitle,
                 subject = matchedSubject,
-                classRoomId = classRoomId
+                classRoomId = classRoomId,
+                cloudId = deckCloudId
             ),
             bricksFactory = { createdDeckId ->
-                parsedDeck.bricks.map { brick ->
+                parsedDeck.bricks.mapIndexed { idx, brick ->
                     LearningBrickEntity(
                         deckId = createdDeckId,
                         title = brick.title,
@@ -101,7 +104,8 @@ class StudyRepository(
                         orderIndex = brick.orderIndex,
                         status = BrickStatus.NOT_LEARNED,
                         brickType = brick.brickType,
-                        taskContext = brick.taskContext
+                        taskContext = brick.taskContext,
+                        cloudKey = "b_${now}_${idx + 1}"
                     )
                 }
             }
@@ -128,6 +132,7 @@ class StudyRepository(
             profile = profile
         )
         val baseOrder = studyDao.getMaxOrderIndex(deckId)
+        val now = System.currentTimeMillis()
         val entities = newParsedBricks.mapIndexed { idx, brick ->
             LearningBrickEntity(
                 deckId = deckId,
@@ -137,7 +142,8 @@ class StudyRepository(
                 orderIndex = baseOrder + idx + 1,
                 status = BrickStatus.NOT_LEARNED,
                 brickType = brick.brickType,
-                taskContext = brick.taskContext
+                taskContext = brick.taskContext,
+                cloudKey = "b_${now}_${idx + 1}"
             )
         }
         if (entities.isNotEmpty()) {
@@ -173,6 +179,22 @@ class StudyRepository(
         studyDao.updateBrickStatus(brickId = brickId, status = status)
     }
 
+    suspend fun updateBrickStatusAndReview(
+        brickId: Long,
+        status: BrickStatus,
+        teacherReview: TeacherBrickReview,
+        teacherFeedback: String?,
+        updatedAt: Long = System.currentTimeMillis()
+    ) {
+        studyDao.updateBrickStatusAndReview(
+            brickId = brickId,
+            status = status,
+            teacherReview = teacherReview,
+            teacherFeedback = teacherFeedback,
+            updatedAt = updatedAt
+        )
+    }
+
     suspend fun deleteDeck(deckId: Long) {
         studyDao.deleteDeckById(deckId)
     }
@@ -183,6 +205,32 @@ class StudyRepository(
 
     suspend fun assignDeckToClassRoom(deckId: Long, classRoomId: Long?) {
         studyDao.updateDeckClassRoom(deckId = deckId, classRoomId = classRoomId)
+    }
+
+    suspend fun ensureDeckAndBrickCloudKeys(deckId: Long, uidPrefix: String): DeckWithBricks? {
+        val deckWithBricks = studyDao.getDeckWithBricksById(deckId) ?: return null
+        var changed = false
+        if (deckWithBricks.deck.cloudId.isBlank()) {
+            val prefix = uidPrefix.take(8).replace(Regex("[^a-zA-Z0-9_\\-]"), "").ifBlank { "local" }
+            val generatedDeckId = "deck_${prefix}_${deckId}_${System.currentTimeMillis()}"
+            studyDao.updateDeckCloudId(deckId, generatedDeckId)
+            changed = true
+        }
+        deckWithBricks.bricks.forEachIndexed { idx, brick ->
+            if (brick.cloudKey.isBlank()) {
+                val key = "b_${brick.orderIndex}_${brick.id}_${idx + 1}"
+                studyDao.updateBrickCloudKey(brick.id, key)
+                changed = true
+            }
+        }
+        val latest = if (changed) studyDao.getDeckWithBricksById(deckId) else deckWithBricks
+        return latest?.copy(bricks = latest.bricks.sortedBy { it.orderIndex })
+    }
+
+    suspend fun getDecksWithBricksForClassRoom(classRoomId: Long): List<DeckWithBricks> {
+        return studyDao.getDecksWithBricksForClassRoom(classRoomId).map {
+            it.copy(bricks = it.bricks.sortedBy { b -> b.orderIndex })
+        }
     }
 
     suspend fun addManualBrickToDeck(
@@ -202,7 +250,8 @@ class StudyRepository(
             orderIndex = nextOrder,
             status = BrickStatus.NOT_LEARNED,
             brickType = brickType,
-            taskContext = taskContext?.trim()?.takeIf { it.isNotBlank() }
+            taskContext = taskContext?.trim()?.takeIf { it.isNotBlank() },
+            cloudKey = "b_${System.currentTimeMillis()}_${nextOrder}"
         )
         studyDao.insertBricks(listOf(entity))
     }
@@ -435,12 +484,170 @@ class StudyRepository(
         return existing?.name ?: cleanName
     }
 
+    suspend fun applyLocalStudentBrickReview(
+        studentId: Long,
+        brickKey: String,
+        deckCloudId: String,
+        status: BrickStatus,
+        review: TeacherBrickReview,
+        feedback: String?,
+        overallProgressPercent: Int
+    ) {
+        val student = studyDao.getClassStudentById(studentId) ?: return
+        val map = decodeStudentBrickStates(student.brickStatesJson).toMutableMap()
+        map[brickKey] = StudentBrickState(
+            brickKey = brickKey,
+            deckCloudId = deckCloudId,
+            status = status,
+            teacherReview = review,
+            teacherFeedback = feedback?.trim()?.takeIf { it.isNotBlank() },
+            updatedAt = System.currentTimeMillis()
+        )
+        studyDao.updateClassStudentBrickStates(
+            studentId = studentId,
+            progressPercent = overallProgressPercent.coerceIn(0, 100),
+            brickStatesJson = encodeStudentBrickStates(map)
+        )
+    }
+
+    private suspend fun syncSharedDecksForClass(
+        localClassId: Long,
+        sharedDecks: List<FirestoreSharedDeck>,
+        brickStates: Map<String, StudentBrickState>,
+        isStudentView: Boolean
+    ) {
+        val remoteDeckIds = sharedDecks.map { it.deckCloudId.ifBlank { it.id } }.filter { it.isNotBlank() }.toSet()
+        for (remoteDeck in sharedDecks) {
+            val remoteDeckId = remoteDeck.deckCloudId.ifBlank { remoteDeck.id }
+            if (remoteDeckId.isBlank()) continue
+            val existingDeck = studyDao.getDeckWithBricksByCloudId(remoteDeckId)
+            if (existingDeck == null) {
+                studyDao.insertDeckWithBricks(
+                    deck = StudyDeckEntity(
+                        title = remoteDeck.title.ifBlank { "Checkliste" },
+                        subject = remoteDeck.subject.ifBlank { "Allgemein" },
+                        classRoomId = localClassId,
+                        cloudId = remoteDeckId
+                    ),
+                    bricksFactory = { createdDeckId ->
+                        remoteDeck.bricks.mapIndexed { idx, rBrick ->
+                            val bKey = rBrick.brickKey.ifBlank { "b_${rBrick.orderIndex}_${idx + 1}" }
+                            val bState = brickStates[bKey]
+                            val parsedType = runCatching {
+                                BrickType.valueOf(rBrick.brickType)
+                            }.getOrDefault(BrickType.THEORY)
+                            LearningBrickEntity(
+                                deckId = createdDeckId,
+                                title = rBrick.title.ifBlank { "Baustein ${idx + 1}" },
+                                learningGoal = rBrick.learningGoal,
+                                difficulty = rBrick.difficulty.coerceIn(1, 3),
+                                orderIndex = rBrick.orderIndex,
+                                status = bState?.status ?: BrickStatus.NOT_LEARNED,
+                                brickType = parsedType,
+                                taskContext = rBrick.taskContext,
+                                cloudKey = bKey,
+                                teacherReview = bState?.teacherReview ?: TeacherBrickReview.NONE,
+                                teacherFeedback = bState?.teacherFeedback,
+                                updatedAt = bState?.updatedAt ?: System.currentTimeMillis()
+                            )
+                        }
+                    }
+                )
+            } else {
+                val deckEntity = existingDeck.deck
+                if (deckEntity.classRoomId != localClassId) {
+                    studyDao.updateDeckClassRoom(deckEntity.id, localClassId)
+                }
+                if (deckEntity.title != remoteDeck.title || deckEntity.subject != remoteDeck.subject) {
+                    studyDao.updateDeckMetadata(
+                        deckId = deckEntity.id,
+                        subject = remoteDeck.subject.ifBlank { deckEntity.subject },
+                        title = remoteDeck.title.ifBlank { deckEntity.title }
+                    )
+                }
+
+                val existingBricksByKey = existingDeck.bricks.associateBy { it.cloudKey }
+                val newEntities = mutableListOf<LearningBrickEntity>()
+                remoteDeck.bricks.forEachIndexed { idx, rBrick ->
+                    val bKey = rBrick.brickKey.ifBlank { "b_${rBrick.orderIndex}_${idx + 1}" }
+                    val bState = brickStates[bKey]
+                    val parsedType = runCatching {
+                        BrickType.valueOf(rBrick.brickType)
+                    }.getOrDefault(BrickType.THEORY)
+                    val localBrick = existingBricksByKey[bKey]
+                    if (localBrick == null) {
+                        newEntities.add(
+                            LearningBrickEntity(
+                                deckId = deckEntity.id,
+                                title = rBrick.title.ifBlank { "Baustein ${idx + 1}" },
+                                learningGoal = rBrick.learningGoal,
+                                difficulty = rBrick.difficulty.coerceIn(1, 3),
+                                orderIndex = rBrick.orderIndex,
+                                status = bState?.status ?: BrickStatus.NOT_LEARNED,
+                                brickType = parsedType,
+                                taskContext = rBrick.taskContext,
+                                cloudKey = bKey,
+                                teacherReview = bState?.teacherReview ?: TeacherBrickReview.NONE,
+                                teacherFeedback = bState?.teacherFeedback,
+                                updatedAt = bState?.updatedAt ?: System.currentTimeMillis()
+                            )
+                        )
+                    } else {
+                        if (isStudentView &&
+                            (localBrick.title != rBrick.title ||
+                                localBrick.learningGoal != rBrick.learningGoal ||
+                                localBrick.difficulty != rBrick.difficulty.coerceIn(1, 3) ||
+                                localBrick.brickType != parsedType ||
+                                localBrick.taskContext != rBrick.taskContext)
+                        ) {
+                            studyDao.updateBrickDetails(
+                                brickId = localBrick.id,
+                                title = rBrick.title.ifBlank { localBrick.title },
+                                learningGoal = rBrick.learningGoal.ifBlank { localBrick.learningGoal },
+                                difficulty = rBrick.difficulty.coerceIn(1, 3),
+                                brickType = parsedType,
+                                taskContext = rBrick.taskContext,
+                                updatedAt = localBrick.updatedAt
+                            )
+                        }
+                        if (isStudentView && bState != null) {
+                            val remoteNewer = bState.updatedAt > localBrick.updatedAt
+                            val reviewDiffers = localBrick.teacherReview != bState.teacherReview ||
+                                localBrick.teacherFeedback != bState.teacherFeedback
+                            if (remoteNewer || (bState.teacherReview != TeacherBrickReview.NONE && reviewDiffers)) {
+                                studyDao.updateBrickStatusAndReview(
+                                    brickId = localBrick.id,
+                                    status = bState.status,
+                                    teacherReview = bState.teacherReview,
+                                    teacherFeedback = bState.teacherFeedback,
+                                    updatedAt = bState.updatedAt.coerceAtLeast(localBrick.updatedAt)
+                                )
+                            }
+                        }
+                    }
+                }
+                if (newEntities.isNotEmpty()) {
+                    studyDao.insertBricks(newEntities)
+                }
+            }
+        }
+
+        // If a checklist was unassigned from this classroom by the teacher, unlink on student side
+        if (isStudentView) {
+            studyDao.getDecksWithBricksForClassRoom(localClassId)
+                .filter { it.deck.cloudId.isNotBlank() && it.deck.cloudId !in remoteDeckIds }
+                .forEach { studyDao.updateDeckClassRoom(it.deck.id, null) }
+        }
+    }
+
     suspend fun syncTeacherCloudClassroomsToLocal(
-        remoteClassrooms: List<Pair<FirestoreClassroom, List<FirestoreClassStudentProgress>>>,
+        remoteClassrooms: List<TeacherCloudClassroomBundle>,
         currentUid: String
     ) {
-        val remoteCloudIds = remoteClassrooms.map { it.first.classId.ifBlank { it.first.id } }.toSet()
-        for ((remoteClass, remoteStudents) in remoteClassrooms) {
+        val remoteCloudIds = remoteClassrooms.map { it.classroom.classId.ifBlank { it.classroom.id } }.toSet()
+        for (bundle in remoteClassrooms) {
+            val remoteClass = bundle.classroom
+            val remoteStudents = bundle.students
             val remoteClassId = remoteClass.classId.ifBlank { remoteClass.id }
             val cleanCode = remoteClass.joinCode.trim().uppercase()
             val existing = (if (remoteClassId.isNotBlank()) studyDao.getClassRoomByCloudId(remoteClassId) else null)
@@ -483,12 +690,20 @@ class StudyRepository(
                 existing.id
             }
 
+            syncSharedDecksForClass(
+                localClassId = localClassId,
+                sharedDecks = bundle.sharedDecks,
+                brickStates = emptyMap(),
+                isStudentView = false
+            )
+
             val existingStudents = studyDao.getStudentsForClassRoom(localClassId)
             val remoteStudentUids = remoteStudents.map { it.studentUid.ifBlank { it.id } }.filter { it.isNotBlank() }.toSet()
 
             for (remoteStudent in remoteStudents) {
                 val sUid = remoteStudent.studentUid.ifBlank { remoteStudent.id }
                 val sName = remoteStudent.studentName.ifBlank { "Schüler" }
+                val brickStatesEncoded = encodeStudentBrickStates(extractStudentBrickStates(remoteStudent))
                 val match = existingStudents.firstOrNull {
                     (sUid.isNotBlank() && it.studentUid == sUid) ||
                         (it.studentUid.isBlank() && it.name.equals(sName, ignoreCase = true))
@@ -500,20 +715,23 @@ class StudyRepository(
                             name = sName,
                             progressPercent = remoteStudent.progressPercent.coerceIn(0, 100),
                             note = remoteStudent.teacherNote,
-                            studentUid = sUid
+                            studentUid = sUid,
+                            brickStatesJson = brickStatesEncoded
                         )
                     )
                 } else if (match.studentUid != sUid ||
                     match.name != sName ||
                     match.progressPercent != remoteStudent.progressPercent.coerceIn(0, 100) ||
-                    match.note != remoteStudent.teacherNote
+                    match.note != remoteStudent.teacherNote ||
+                    match.brickStatesJson != brickStatesEncoded
                 ) {
                     studyDao.updateClassStudentFromCloud(
                         studentId = match.id,
                         studentUid = sUid,
                         name = sName,
                         progressPercent = remoteStudent.progressPercent.coerceIn(0, 100),
-                        note = remoteStudent.teacherNote
+                        note = remoteStudent.teacherNote,
+                        brickStatesJson = brickStatesEncoded
                     )
                 }
             }
@@ -539,12 +757,14 @@ class StudyRepository(
     }
 
     suspend fun syncStudentCloudClassroomsToLocal(
-        remoteClassrooms: List<Pair<FirestoreClassroom, FirestoreClassStudentProgress?>>,
+        remoteClassrooms: List<StudentCloudClassroomBundle>,
         currentUid: String,
         fallbackStudentName: String
     ) {
-        val remoteCloudIds = remoteClassrooms.map { it.first.classId.ifBlank { it.first.id } }.toSet()
-        for ((remoteClass, myProgress) in remoteClassrooms) {
+        val remoteCloudIds = remoteClassrooms.map { it.classroom.classId.ifBlank { it.classroom.id } }.toSet()
+        for (bundle in remoteClassrooms) {
+            val remoteClass = bundle.classroom
+            val myProgress = bundle.myProgress
             val remoteClassId = remoteClass.classId.ifBlank { remoteClass.id }
             val cleanCode = remoteClass.joinCode.trim().uppercase()
             val existing = (if (remoteClassId.isNotBlank()) studyDao.getClassRoomByCloudId(remoteClassId) else null)
@@ -585,9 +805,18 @@ class StudyRepository(
                 existing.id
             }
 
+            val parsedBrickStates = extractStudentBrickStates(myProgress)
+            syncSharedDecksForClass(
+                localClassId = localClassId,
+                sharedDecks = bundle.sharedDecks,
+                brickStates = parsedBrickStates,
+                isStudentView = remoteClass.teacherId != currentUid
+            )
+
             if (myProgress != null) {
                 val existingStudents = studyDao.getStudentsForClassRoom(localClassId)
                 val sName = myProgress.studentName.ifBlank { fallbackStudentName.ifBlank { "Schüler" } }
+                val brickStatesEncoded = encodeStudentBrickStates(parsedBrickStates)
                 val match = existingStudents.firstOrNull {
                     it.studentUid == currentUid || (it.studentUid.isBlank() && it.name.equals(sName, ignoreCase = true))
                 }
@@ -598,20 +827,23 @@ class StudyRepository(
                             name = sName,
                             progressPercent = myProgress.progressPercent.coerceIn(0, 100),
                             note = myProgress.teacherNote,
-                            studentUid = currentUid
+                            studentUid = currentUid,
+                            brickStatesJson = brickStatesEncoded
                         )
                     )
                 } else if (match.studentUid != currentUid ||
                     match.name != sName ||
                     match.progressPercent != myProgress.progressPercent.coerceIn(0, 100) ||
-                    match.note != myProgress.teacherNote
+                    match.note != myProgress.teacherNote ||
+                    match.brickStatesJson != brickStatesEncoded
                 ) {
                     studyDao.updateClassStudentFromCloud(
                         studentId = match.id,
                         studentUid = currentUid,
                         name = sName,
                         progressPercent = myProgress.progressPercent.coerceIn(0, 100),
-                        note = myProgress.teacherNote
+                        note = myProgress.teacherNote,
+                        brickStatesJson = brickStatesEncoded
                     )
                 }
             }

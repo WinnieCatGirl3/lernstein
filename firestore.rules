@@ -55,7 +55,18 @@ service cloud.firestore {
              data.studentName is string && data.studentName.size() > 0 && data.studentName.size() <= 80 &&
              data.progressPercent is int && data.progressPercent >= 0 && data.progressPercent <= 100 &&
              data.completedOutsideApp is bool &&
-             (!('teacherNote' in data) || (data.teacherNote is string && data.teacherNote.size() <= 500));
+             (!('teacherNote' in data) || (data.teacherNote is string && data.teacherNote.size() <= 500)) &&
+             (!('brickStates' in data) || (data.brickStates is map && data.brickStates.size() <= 200));
+    }
+
+    function isValidSharedDeck(data) {
+      return data.deckCloudId is string && data.deckCloudId.size() > 0 && data.deckCloudId.size() <= 128 &&
+             data.classId is string && data.classId.size() > 0 && data.classId.size() <= 128 &&
+             data.teacherId is string && data.teacherId.size() > 0 && data.teacherId.size() <= 128 &&
+             data.title is string && data.title.size() > 0 && data.title.size() <= 120 &&
+             data.subject is string && data.subject.size() > 0 && data.subject.size() <= 60 &&
+             data.bricks is list && data.bricks.size() <= 100 &&
+             (data.bricks.size() == 0 || data.bricks[0] is map);
     }
 
     function isValidClassroomCodeLookup(data) {
@@ -213,6 +224,41 @@ service cloud.firestore {
 
       allow delete: if isSignedIn() && isValidId(classId) && existing().teacherId == request.auth.uid;
 
+      // --- Shared Checklists / Decks distributed to Classroom ---
+      match /sharedDecks/{deckCloudId} {
+        allow get, list: if isSignedIn() && (
+          get(/databases/$(database)/documents/classrooms/$(classId)).data.teacherId == request.auth.uid ||
+          request.auth.uid in get(/databases/$(database)/documents/classrooms/$(classId)).data.memberUids
+        );
+
+        allow create: if isSignedIn() &&
+                         isValidId(deckCloudId) &&
+                         incoming().deckCloudId == deckCloudId &&
+                         incoming().classId == classId &&
+                         incoming().teacherId == request.auth.uid &&
+                         get(/databases/$(database)/documents/classrooms/$(classId)).data.teacherId == request.auth.uid &&
+                         incoming().keys().hasAll(['deckCloudId', 'classId', 'teacherId', 'title', 'subject', 'bricks', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['deckCloudId', 'classId', 'teacherId', 'title', 'subject', 'bricks', 'createdAt', 'updatedAt']) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidSharedDeck(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(deckCloudId) &&
+                         existing().teacherId == request.auth.uid &&
+                         incoming().deckCloudId == existing().deckCloudId &&
+                         incoming().classId == existing().classId &&
+                         incoming().teacherId == existing().teacherId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidSharedDeck(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'bricks', 'updatedAt']);
+
+        allow delete: if isSignedIn() &&
+                         isValidId(deckCloudId) &&
+                         existing().teacherId == request.auth.uid;
+      }
+
       // --- Student Progress in Classroom ---
       match /studentProgress/{studentUid} {
         allow get: if isSignedIn() &&
@@ -227,7 +273,7 @@ service cloud.firestore {
                          incoming().teacherId == get(/databases/$(database)/documents/classrooms/$(classId)).data.teacherId &&
                          (incoming().teacherId == request.auth.uid || request.auth.uid == studentUid) &&
                          incoming().keys().hasAll(['studentUid', 'teacherId', 'studentName', 'progressPercent', 'completedOutsideApp', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['studentUid', 'teacherId', 'studentName', 'progressPercent', 'completedOutsideApp', 'teacherNote', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['studentUid', 'teacherId', 'studentName', 'progressPercent', 'completedOutsideApp', 'teacherNote', 'brickStates', 'updatedAt']) &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidClassStudentProgress(incoming());
 
@@ -235,10 +281,14 @@ service cloud.firestore {
                          isValidId(studentUid) &&
                          incoming().studentUid == existing().studentUid &&
                          incoming().teacherId == existing().teacherId &&
-                         (existing().teacherId == request.auth.uid || request.auth.uid == studentUid) &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidClassStudentProgress(incoming()) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['studentName', 'progressPercent', 'completedOutsideApp', 'teacherNote', 'updatedAt']);
+                         (
+                           (existing().teacherId == request.auth.uid &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['studentName', 'progressPercent', 'completedOutsideApp', 'teacherNote', 'brickStates', 'updatedAt'])) ||
+                           (request.auth.uid == studentUid &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['studentName', 'progressPercent', 'brickStates', 'updatedAt']))
+                         );
 
         allow delete: if isSignedIn() &&
                          isValidId(studentUid) &&

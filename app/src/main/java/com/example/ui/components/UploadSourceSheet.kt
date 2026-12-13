@@ -68,6 +68,8 @@ fun UploadSourceSheetContent(
     existingDecks: List<DeckWithBricks>,
     selectedTargetDeckId: Long?,
     onSelectTargetDeckId: (Long?) -> Unit,
+    targetClassRoomName: String? = null,
+    onClearTargetClassRoom: (() -> Unit)? = null,
     onCameraClick: () -> Unit,
     onGalleryClick: () -> Unit,
     onPdfClick: () -> Unit,
@@ -100,6 +102,42 @@ fun UploadSourceSheetContent(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+
+        if (!targetClassRoomName.isNullOrBlank()) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("upload_target_classroom_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stringResource(R.string.upload_target_classroom_badge, targetClassRoomName),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (onClearTargetClassRoom != null) {
+                        IconButton(
+                            onClick = onClearTargetClassRoom,
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.action_close),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
 
         // Staged pages queue
         Surface(

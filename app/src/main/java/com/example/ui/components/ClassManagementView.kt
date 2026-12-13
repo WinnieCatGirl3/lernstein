@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.PostAdd
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
@@ -69,7 +70,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.ClassRoomWithDetails
+import com.example.data.ClassStudentEntity
 import com.example.data.DeckWithBricks
+import com.example.data.LearningBrickEntity
 import com.example.ui.theme.LocalBrickColors
 
 @Composable
@@ -79,11 +82,13 @@ fun ClassManagementView(
     onCreateClass: (name: String, subject: String, notes: String) -> Unit,
     onDeleteClass: (Long) -> Unit,
     onAssignDeckToClass: (deckId: Long, classRoomId: Long?) -> Unit,
+    onUploadChecklistForClass: (classRoomId: Long) -> Unit,
     onAddStudent: (classRoomId: Long, name: String, note: String) -> Unit,
     onUpdateStudentProgress: (studentId: Long, newProgressPercent: Int) -> Unit,
     onDeleteStudent: (Long) -> Unit,
     onOpenDeck: (deckId: Long, subject: String) -> Unit,
     onCodeCopied: (String) -> Unit,
+    onReviewStudentBrick: (classRoomId: Long, student: ClassStudentEntity, deck: DeckWithBricks, brick: LearningBrickEntity, approve: Boolean, feedback: String?) -> Unit,
     onUpdateStudentDetails: ((studentId: Long, progressPercent: Int, note: String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -91,7 +96,8 @@ fun ClassManagementView(
     var showCreateClassDialog by rememberSaveable { mutableStateOf(false) }
     var addStudentTargetClassId by rememberSaveable { mutableStateOf<Long?>(null) }
     var assignTopicsTargetClass by remember { mutableStateOf<ClassRoomWithDetails?>(null) }
-    var evaluatingStudent by remember { mutableStateOf<com.example.data.ClassStudentEntity?>(null) }
+    var evaluatingStudent by remember { mutableStateOf<ClassStudentEntity?>(null) }
+    var monitoringTargetIds by rememberSaveable { mutableStateOf<Pair<Long, Long>?>(null) }
 
     Column(
         modifier = modifier
@@ -204,6 +210,7 @@ fun ClassManagementView(
                             onCodeCopied(code)
                         },
                         onAssignTopics = { assignTopicsTargetClass = details },
+                        onUploadChecklist = { onUploadChecklistForClass(details.classRoom.id) },
                         onAddStudent = { addStudentTargetClassId = details.classRoom.id },
                         onUpdateStudentProgress = onUpdateStudentProgress,
                         onDeleteStudent = onDeleteStudent,
@@ -211,10 +218,36 @@ fun ClassManagementView(
                             onOpenDeck(deckId, details.classRoom.subject)
                         },
                         onDeleteClass = { onDeleteClass(details.classRoom.id) },
+                        onInspectStudentBricks = { student ->
+                            monitoringTargetIds = details.classRoom.id to student.id
+                        },
                         onEvaluateStudent = { evaluatingStudent = it }
                     )
                 }
             }
+        }
+    }
+
+    monitoringTargetIds?.let { (classId, studentId) ->
+        val freshClass = classRooms.firstOrNull { it.classRoom.id == classId }
+        val freshStudent = freshClass?.students?.firstOrNull { it.id == studentId }
+        if (freshClass != null && freshStudent != null) {
+            val classDecks = allDecks.filter { it.deck.classRoomId == freshClass.classRoom.id }
+            StudentBrickMonitorSheet(
+                classRoomDetails = freshClass,
+                student = freshStudent,
+                classDecks = classDecks,
+                onReviewBrick = { deck, brick, approve, feedback ->
+                    onReviewStudentBrick(freshClass.classRoom.id, freshStudent, deck, brick, approve, feedback)
+                },
+                onOpenOverallEvaluation = {
+                    monitoringTargetIds = null
+                    evaluatingStudent = freshStudent
+                },
+                onDismiss = { monitoringTargetIds = null }
+            )
+        } else {
+            monitoringTargetIds = null
         }
     }
 
@@ -272,12 +305,14 @@ private fun ClassRoomCard(
     details: ClassRoomWithDetails,
     onCopyCode: (String) -> Unit,
     onAssignTopics: () -> Unit,
+    onUploadChecklist: () -> Unit,
     onAddStudent: () -> Unit,
     onUpdateStudentProgress: (Long, Int) -> Unit,
     onDeleteStudent: (Long) -> Unit,
     onOpenDeck: (Long) -> Unit,
     onDeleteClass: () -> Unit,
-    onEvaluateStudent: (com.example.data.ClassStudentEntity) -> Unit
+    onInspectStudentBricks: (ClassStudentEntity) -> Unit,
+    onEvaluateStudent: (ClassStudentEntity) -> Unit
 ) {
     val brickColors = LocalBrickColors.current
     val classRoom = details.classRoom
@@ -410,29 +445,59 @@ private fun ClassRoomCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Button(
+                    onClick = onUploadChecklist,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("upload_checklist_button_${classRoom.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PostAdd,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.teacher_upload_checklist),
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1
+                    )
+                }
                 OutlinedButton(
                     onClick = onAssignTopics,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     modifier = Modifier
                         .weight(1f)
                         .minimumInteractiveComponentSize()
                         .testTag("assign_topics_button_${classRoom.id}")
                 ) {
-                    Text(stringResource(R.string.teacher_assign_topics), maxLines = 1)
+                    Text(
+                        text = stringResource(R.string.teacher_assign_topics),
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1
+                    )
                 }
                 FilledTonalButton(
                     onClick = onAddStudent,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     modifier = Modifier
-                        .weight(0.85f)
+                        .weight(0.9f)
                         .minimumInteractiveComponentSize()
                         .testTag("add_student_button_${classRoom.id}")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PersonAdd,
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.teacher_add_student), maxLines = 1)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.teacher_add_student),
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1
+                    )
                 }
             }
 
@@ -450,7 +515,7 @@ private fun ClassRoomCard(
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                            onClick = { onEvaluateStudent(student) },
+                            onClick = { onInspectStudentBricks(student) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .minimumInteractiveComponentSize()

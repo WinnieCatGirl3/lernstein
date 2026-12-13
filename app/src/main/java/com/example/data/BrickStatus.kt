@@ -17,6 +17,12 @@ enum class BrickType {
     WORKSHEET
 }
 
+enum class TeacherBrickReview {
+    NONE,
+    CONFIRMED,
+    REJECTED
+}
+
 enum class UploadMaterialKind {
     THEORY_SHEET,
     WORKSHEET,

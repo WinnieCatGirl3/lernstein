@@ -118,8 +118,73 @@ data class FirestoreClassStudentProgress(
     val progressPercent: Int = 0,
     val completedOutsideApp: Boolean = false,
     val teacherNote: String = "",
+    val brickStates: Map<String, Any>? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreSharedBrick(
+    val brickKey: String = "",
+    val title: String = "",
+    val learningGoal: String = "",
+    val difficulty: Int = 1,
+    val orderIndex: Int = 1,
+    val brickType: String = "THEORY",
+    val taskContext: String? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreSharedDeck(
+    @DocumentId val id: String = "",
+    val deckCloudId: String = "",
+    val classId: String = "",
+    val teacherId: String = "",
+    val title: String = "",
+    val subject: String = "",
+    val bricks: List<FirestoreSharedBrick> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class TeacherCloudClassroomBundle(
+    val classroom: FirestoreClassroom,
+    val students: List<FirestoreClassStudentProgress>,
+    val sharedDecks: List<FirestoreSharedDeck>
+)
+
+data class StudentCloudClassroomBundle(
+    val classroom: FirestoreClassroom,
+    val myProgress: FirestoreClassStudentProgress?,
+    val sharedDecks: List<FirestoreSharedDeck>
+)
+
+fun extractStudentBrickStates(progress: FirestoreClassStudentProgress?): Map<String, StudentBrickState> {
+    val raw = progress?.brickStates ?: return emptyMap()
+    val result = linkedMapOf<String, StudentBrickState>()
+    raw.forEach { (key, value) ->
+        val entry = value as? Map<*, *> ?: return@forEach
+        val status = runCatching {
+            BrickStatus.valueOf((entry["status"] as? String).orEmpty())
+        }.getOrDefault(BrickStatus.NOT_LEARNED)
+        val review = runCatching {
+            TeacherBrickReview.valueOf((entry["teacherReview"] as? String).orEmpty())
+        }.getOrDefault(TeacherBrickReview.NONE)
+        val feedback = (entry["teacherFeedback"] as? String)?.takeIf { it.isNotBlank() && it != "null" }
+        val updatedAt = (entry["updatedAt"] as? Number)?.toLong() ?: 0L
+        val deckCloudId = (entry["deckCloudId"] as? String).orEmpty()
+        result[key] = StudentBrickState(
+            brickKey = (entry["brickKey"] as? String)?.ifBlank { key } ?: key,
+            deckCloudId = deckCloudId,
+            status = status,
+            teacherReview = review,
+            teacherFeedback = feedback,
+            updatedAt = updatedAt
+        )
+    }
+    return result
+}
 
 class FirestoreRepository(
     private val db: FirebaseFirestore
@@ -139,6 +204,9 @@ class FirestoreRepository(
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
     }
 
+    private fun sanitizeId(raw: String): String =
+        raw.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(128)
+
     private fun authUidFlow(): Flow<String?> = callbackFlow {
         trySend(auth.currentUser?.uid)
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
@@ -149,7 +217,7 @@ class FirestoreRepository(
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    fun observeTeacherClassroomsWithStudents(): Flow<List<Pair<FirestoreClassroom, List<FirestoreClassStudentProgress>>>> {
+    fun observeTeacherClassroomsWithStudents(): Flow<List<TeacherCloudClassroomBundle>> {
         return authUidFlow().flatMapLatest { uid ->
             if (uid.isNullOrBlank()) {
                 flowOf(emptyList())
@@ -173,25 +241,47 @@ class FirestoreRepository(
                         } else {
                             val perClassFlows = classrooms.map { classroom ->
                                 val classDocId = classroom.classId.ifBlank { classroom.id }
-                                db.collection("classrooms")
-                                    .document(classDocId)
-                                    .collection("studentProgress")
+                                val classRef = db.collection("classrooms").document(classDocId)
+                                val studentsFlow = classRef.collection("studentProgress")
                                     .whereEqualTo("teacherId", uid)
                                     .snapshots()
                                     .map { progressSnap ->
-                                        val students = progressSnap.documents.mapNotNull { sDoc ->
+                                        progressSnap.documents.mapNotNull { sDoc ->
                                             sDoc.toObject(
                                                 FirestoreClassStudentProgress::class.java,
                                                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                                             )
                                         }.sortedBy { it.studentName.lowercase() }
-                                        classroom to students
                                     }
                                     .catch { e ->
                                         if (e is CancellationException) throw e
                                         handleFirestoreError(e, OperationType.LIST, "classrooms/$classDocId/studentProgress")
-                                        emit(classroom to emptyList())
+                                        emit(emptyList())
                                     }
+
+                                val decksFlow = classRef.collection("sharedDecks")
+                                    .snapshots()
+                                    .map { decksSnap ->
+                                        decksSnap.documents.mapNotNull { dDoc ->
+                                            dDoc.toObject(
+                                                FirestoreSharedDeck::class.java,
+                                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                                            )
+                                        }.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                                    }
+                                    .catch { e ->
+                                        if (e is CancellationException) throw e
+                                        handleFirestoreError(e, OperationType.LIST, "classrooms/$classDocId/sharedDecks")
+                                        emit(emptyList())
+                                    }
+
+                                combine(studentsFlow, decksFlow) { students, sharedDecks ->
+                                    TeacherCloudClassroomBundle(
+                                        classroom = classroom,
+                                        students = students,
+                                        sharedDecks = sharedDecks
+                                    )
+                                }
                             }
                             combine(perClassFlows) { array -> array.toList() }
                         }
@@ -206,7 +296,7 @@ class FirestoreRepository(
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    fun observeStudentClassrooms(): Flow<List<Pair<FirestoreClassroom, FirestoreClassStudentProgress?>>> {
+    fun observeStudentClassrooms(): Flow<List<StudentCloudClassroomBundle>> {
         return authUidFlow().flatMapLatest { uid ->
             if (uid.isNullOrBlank()) {
                 flowOf(emptyList())
@@ -230,23 +320,45 @@ class FirestoreRepository(
                         } else {
                             val perClassFlows = classrooms.map { classroom ->
                                 val classDocId = classroom.classId.ifBlank { classroom.id }
-                                db.collection("classrooms")
-                                    .document(classDocId)
-                                    .collection("studentProgress")
+                                val classRef = db.collection("classrooms").document(classDocId)
+                                val progressFlow = classRef.collection("studentProgress")
                                     .whereEqualTo("studentUid", uid)
                                     .snapshots()
                                     .map { progressSnap ->
-                                        val myProgress = progressSnap.documents.firstOrNull()?.toObject(
+                                        progressSnap.documents.firstOrNull()?.toObject(
                                             FirestoreClassStudentProgress::class.java,
                                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                                         )
-                                        classroom to myProgress
                                     }
                                     .catch { e ->
                                         if (e is CancellationException) throw e
                                         handleFirestoreError(e, OperationType.LIST, "classrooms/$classDocId/studentProgress")
-                                        emit(classroom to null)
+                                        emit(null)
                                     }
+
+                                val sharedDecksFlow = classRef.collection("sharedDecks")
+                                    .snapshots()
+                                    .map { decksSnap ->
+                                        decksSnap.documents.mapNotNull { dDoc ->
+                                            dDoc.toObject(
+                                                FirestoreSharedDeck::class.java,
+                                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                                            )
+                                        }.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                                    }
+                                    .catch { e ->
+                                        if (e is CancellationException) throw e
+                                        handleFirestoreError(e, OperationType.LIST, "classrooms/$classDocId/sharedDecks")
+                                        emit(emptyList())
+                                    }
+
+                                combine(progressFlow, sharedDecksFlow) { myProgress, sharedDecks ->
+                                    StudentCloudClassroomBundle(
+                                        classroom = classroom,
+                                        myProgress = myProgress,
+                                        sharedDecks = sharedDecks
+                                    )
+                                }
                             }
                             combine(perClassFlows) { array -> array.toList() }
                         }
@@ -454,7 +566,7 @@ class FirestoreRepository(
     }
 
     suspend fun deleteClassroom(classId: String, joinCode: String): Result<Unit> {
-        val cleanClassId = classId.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        val cleanClassId = sanitizeId(classId)
         val cleanCode = joinCode.trim().uppercase().replace(Regex("[^a-zA-Z0-9_\\-]"), "-")
         if (cleanClassId.isBlank()) return Result.success(Unit)
         val path = "classrooms/$cleanClassId"
@@ -465,8 +577,12 @@ class FirestoreRepository(
                 .whereEqualTo("teacherId", uid)
                 .get()
                 .await()
+            val sharedDeckDocs = classRef.collection("sharedDecks")
+                .get()
+                .await()
             db.runBatch { batch ->
                 progressDocs.documents.forEach { batch.delete(it.reference) }
+                sharedDeckDocs.documents.forEach { batch.delete(it.reference) }
                 batch.delete(classRef)
                 if (cleanCode.isNotBlank()) {
                     batch.delete(db.collection("classroomCodes").document(cleanCode))
@@ -482,8 +598,8 @@ class FirestoreRepository(
     }
 
     suspend fun removeStudentFromClassroom(classId: String, studentUid: String): Result<Unit> {
-        val cleanClassId = classId.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
-        val cleanStudentUid = studentUid.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        val cleanClassId = sanitizeId(classId)
+        val cleanStudentUid = sanitizeId(studentUid)
         if (cleanClassId.isBlank() || cleanStudentUid.isBlank()) return Result.success(Unit)
         val path = "classrooms/$cleanClassId/studentProgress/$cleanStudentUid"
         return try {
@@ -509,6 +625,164 @@ class FirestoreRepository(
         }
     }
 
+    suspend fun publishSharedDeckToClassroom(
+        classId: String,
+        deckCloudId: String,
+        title: String,
+        subject: String,
+        bricks: List<LearningBrickEntity>
+    ): Result<Unit> {
+        val cleanClassId = sanitizeId(classId)
+        val cleanDeckId = sanitizeId(deckCloudId)
+        if (cleanClassId.isBlank() || cleanDeckId.isBlank()) return Result.success(Unit)
+        val path = "classrooms/$cleanClassId/sharedDecks/$cleanDeckId"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("classrooms").document(cleanClassId)
+                .collection("sharedDecks").document(cleanDeckId)
+
+            val brickMaps = bricks.sortedBy { it.orderIndex }.take(100).mapIndexed { idx, brick ->
+                val bKey = brick.cloudKey.ifBlank { "b_${brick.orderIndex}_${brick.id}_${idx + 1}" }
+                    .let { sanitizeId(it) }
+                val map = mutableMapOf<String, Any>(
+                    "brickKey" to bKey,
+                    "title" to brick.title.trim().ifBlank { "Baustein ${idx + 1}" }.take(150),
+                    "learningGoal" to brick.learningGoal.trim().ifBlank { brick.title }.take(500),
+                    "difficulty" to brick.difficulty.coerceIn(1, 3),
+                    "orderIndex" to brick.orderIndex,
+                    "brickType" to brick.brickType.name
+                )
+                if (!brick.taskContext.isNullOrBlank()) {
+                    map["taskContext"] = brick.taskContext.trim().take(1000)
+                }
+                map
+            }
+
+            val existing = docRef.get().await()
+            if (!existing.exists()) {
+                val payload = mapOf(
+                    "deckCloudId" to cleanDeckId,
+                    "classId" to cleanClassId,
+                    "teacherId" to uid,
+                    "title" to title.trim().ifBlank { "Checkliste" }.take(120),
+                    "subject" to subject.trim().ifBlank { "Allgemein" }.take(60),
+                    "bricks" to brickMaps,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(payload).await()
+            } else {
+                val updatePayload = mapOf(
+                    "title" to title.trim().ifBlank { "Checkliste" }.take(120),
+                    "subject" to subject.trim().ifBlank { "Allgemein" }.take(60),
+                    "bricks" to brickMaps,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.update(updatePayload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSharedDeckFromClassroom(classId: String, deckCloudId: String): Result<Unit> {
+        val cleanClassId = sanitizeId(classId)
+        val cleanDeckId = sanitizeId(deckCloudId)
+        if (cleanClassId.isBlank() || cleanDeckId.isBlank()) return Result.success(Unit)
+        val path = "classrooms/$cleanClassId/sharedDecks/$cleanDeckId"
+        return try {
+            requireUserId()
+            db.collection("classrooms").document(cleanClassId)
+                .collection("sharedDecks").document(cleanDeckId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateStudentBrickState(
+        classId: String,
+        studentUid: String,
+        studentName: String,
+        brickKey: String,
+        deckCloudId: String,
+        status: BrickStatus,
+        teacherReview: TeacherBrickReview,
+        teacherFeedback: String?,
+        overallProgressPercent: Int
+    ): Result<Unit> {
+        val cleanClassId = sanitizeId(classId)
+        val cleanStudentUid = sanitizeId(studentUid)
+        val safeBrickKey = sanitizeId(brickKey)
+        val safeDeckId = sanitizeId(deckCloudId)
+        if (cleanClassId.isBlank() || cleanStudentUid.isBlank() || safeBrickKey.isBlank()) {
+            return Result.success(Unit)
+        }
+        val path = "classrooms/$cleanClassId/studentProgress/$cleanStudentUid"
+        return try {
+            val uid = requireUserId()
+            val classRef = db.collection("classrooms").document(cleanClassId)
+            val docRef = classRef.collection("studentProgress").document(cleanStudentUid)
+
+            val entryMap = mutableMapOf<String, Any>(
+                "brickKey" to safeBrickKey,
+                "deckCloudId" to safeDeckId,
+                "status" to status.name,
+                "teacherReview" to teacherReview.name,
+                "updatedAt" to System.currentTimeMillis()
+            )
+            if (!teacherFeedback.isNullOrBlank()) {
+                entryMap["teacherFeedback"] = teacherFeedback.trim().take(200)
+            }
+
+            val existing = classRef.collection("studentProgress")
+                .whereEqualTo("studentUid", cleanStudentUid)
+                .limit(1)
+                .get()
+                .await()
+
+            if (existing.isEmpty) {
+                val teacherId = classRef.get().await().getString("teacherId").orEmpty().ifBlank { uid }
+                val payload = mapOf(
+                    "studentUid" to cleanStudentUid,
+                    "teacherId" to teacherId,
+                    "studentName" to studentName.trim().ifBlank { "Schüler" }.take(80),
+                    "progressPercent" to overallProgressPercent.coerceIn(0, 100),
+                    "completedOutsideApp" to false,
+                    "teacherNote" to "",
+                    "brickStates" to mapOf(safeBrickKey to entryMap),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(payload).await()
+            } else {
+                val updatePayload = mutableMapOf<String, Any>(
+                    "brickStates.$safeBrickKey" to entryMap,
+                    "progressPercent" to overallProgressPercent.coerceIn(0, 100),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (studentName.isNotBlank()) {
+                    updatePayload["studentName"] = studentName.trim().take(80)
+                }
+                docRef.update(updatePayload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateStudentProgress(
         classId: String,
         studentUid: String,
@@ -517,8 +791,8 @@ class FirestoreRepository(
         completedOutsideApp: Boolean,
         teacherNote: String
     ): Result<Unit> {
-        val cleanClassId = classId.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
-        val cleanStudentUid = studentUid.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        val cleanClassId = sanitizeId(classId)
+        val cleanStudentUid = sanitizeId(studentUid)
         val path = "classrooms/$cleanClassId/studentProgress/$cleanStudentUid"
         return try {
             val uid = requireUserId()

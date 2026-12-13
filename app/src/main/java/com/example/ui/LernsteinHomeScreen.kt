@@ -520,8 +520,8 @@ fun LernsteinHomeScreen(
             }
         },
         floatingActionButton = {
-            if (uiState.mainNavTab == MainNavTab.LEARN &&
-                uiState.userProfile.role == UserRole.STUDENT &&
+            if ((uiState.mainNavTab == MainNavTab.LEARN ||
+                    (uiState.mainNavTab == MainNavTab.CLASSES && uiState.userProfile.role == UserRole.TEACHER)) &&
                 !uiState.isAnalyzingSheet &&
                 !uiState.isShowingStatistics &&
                 !uiState.isShowingSearch
@@ -667,6 +667,9 @@ fun LernsteinHomeScreen(
                                             onCreateClass = viewModel::createClassRoom,
                                             onDeleteClass = viewModel::deleteClassRoom,
                                             onAssignDeckToClass = viewModel::assignDeckToClassRoom,
+                                            onUploadChecklistForClass = { classRoomId ->
+                                                viewModel.openUploadSheet(targetClassRoomId = classRoomId)
+                                            },
                                             onAddStudent = viewModel::addStudentToClass,
                                             onUpdateStudentProgress = viewModel::updateStudentProgress,
                                             onDeleteStudent = viewModel::deleteStudentFromClass,
@@ -677,6 +680,16 @@ fun LernsteinHomeScreen(
                                             onCodeCopied = { code ->
                                                 viewModel.notifyMessage(
                                                     context.getString(R.string.teacher_code_copied, code)
+                                                )
+                                            },
+                                            onReviewStudentBrick = { classRoomId, student, deck, brick, approve, feedback ->
+                                                viewModel.reviewStudentBrick(
+                                                    classRoomId = classRoomId,
+                                                    student = student,
+                                                    deck = deck,
+                                                    brick = brick,
+                                                    approve = approve,
+                                                    feedback = feedback
                                                 )
                                             },
                                             onUpdateStudentDetails = { studentId, progress, note ->
@@ -1002,6 +1015,9 @@ fun LernsteinHomeScreen(
             sheetState = uploadSheetState,
             containerColor = MaterialTheme.colorScheme.surface
         ) {
+            val targetClassName = uiState.stagedTargetClassRoomId?.let { targetId ->
+                uiState.classRooms.firstOrNull { it.classRoom.id == targetId }?.classRoom?.name
+            }
             UploadSourceSheetContent(
                 stagedItems = uiState.stagedUploads,
                 existingSubjects = uiState.subjects.map { it.name },
@@ -1012,6 +1028,8 @@ fun LernsteinHomeScreen(
                 existingDecks = uiState.allDecks,
                 selectedTargetDeckId = uiState.stagedTargetDeckId,
                 onSelectTargetDeckId = viewModel::setStagedTargetDeckId,
+                targetClassRoomName = targetClassName,
+                onClearTargetClassRoom = { viewModel.setStagedTargetClassRoomId(null) },
                 onCameraClick = { launchCamera() },
                 onGalleryClick = { launchGallery() },
                 onPdfClick = { launchPdfOrFile() },

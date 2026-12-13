@@ -14,6 +14,7 @@ import com.example.data.BrickLayoutMode
 import com.example.data.BrickStatus
 import com.example.data.BrickType
 import com.example.data.ClassRoomWithDetails
+import com.example.data.ClassStudentEntity
 import com.example.data.DeckWithBricks
 import com.example.data.LearningBrickEntity
 import com.example.data.LearningFocusMode
@@ -21,10 +22,12 @@ import com.example.data.MainNavTab
 import com.example.data.StagedUploadItem
 import com.example.data.StudyDatabase
 import com.example.data.StudyRepository
+import com.example.data.TeacherBrickReview
 import com.example.data.UploadMaterialKind
 import com.example.data.UserPreferencesRepository
 import com.example.data.UserProfileConfig
 import com.example.data.UserRole
+import com.example.data.decodeStudentBrickStates
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
@@ -115,6 +118,7 @@ data class LernsteinUiState(
     val stagedSubjectOverride: String? = null,
     val stagedMaterialKind: UploadMaterialKind = UploadMaterialKind.THEORY_SHEET,
     val stagedTargetDeckId: Long? = null,
+    val stagedTargetClassRoomId: Long? = null,
     val isUploadSheetOpen: Boolean = false,
     val isAnalyzingSheet: Boolean = false,
     val analysisError: String? = null,
@@ -279,8 +283,59 @@ class LernsteinViewModel @JvmOverloads constructor(
 
     private fun syncDeckIdToCloud(deckId: Long) {
         viewModelScope.launch {
-            val deck = repository.getDeckWithBricksById(deckId) ?: return@launch
+            val uid = currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
+            val deck = repository.ensureDeckAndBrickCloudKeys(deckId, uid) ?: return@launch
             firestoreRepository.syncDeckToCloud(deck)
+            val assignedClassId = deck.deck.classRoomId
+            if (assignedClassId != null && uid.isNotBlank()) {
+                val room = repository.getClassRoomById(assignedClassId)
+                if (room != null && room.cloudId.isNotBlank() && room.teacherId == uid) {
+                    firestoreRepository.publishSharedDeckToClassroom(
+                        classId = room.cloudId,
+                        deckCloudId = deck.deck.cloudId,
+                        title = deck.deck.title,
+                        subject = deck.deck.subject,
+                        bricks = deck.bricks
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun syncStudentBrickChangesToClassroom(deckId: Long, changedBrickIds: Set<Long>) {
+        if (changedBrickIds.isEmpty()) return
+        val uid = currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
+        if (uid.isBlank()) return
+        val deck = repository.ensureDeckAndBrickCloudKeys(deckId, uid) ?: return
+        val classRoomId = deck.deck.classRoomId ?: return
+        val room = repository.getClassRoomById(classRoomId) ?: return
+        if (room.cloudId.isBlank()) return
+        if (room.teacherId == uid && uiState.value.userProfile.role == UserRole.TEACHER) return
+
+        val classDecks = repository.getDecksWithBricksForClassRoom(classRoomId)
+        val allBricks = classDecks.flatMap { it.bricks }
+        val overallPercent = if (allBricks.isEmpty()) {
+            0
+        } else {
+            ((allBricks.count { it.status == BrickStatus.MASTERED } * 100f) / allBricks.size).toInt().coerceIn(0, 100)
+        }
+        val studentName = uiState.value.userProfile.profileName.ifBlank {
+            Firebase.auth.currentUser?.displayName ?: "Schüler"
+        }
+
+        val targetBricks = deck.bricks.filter { it.id in changedBrickIds }
+        for (brick in targetBricks) {
+            firestoreRepository.updateStudentBrickState(
+                classId = room.cloudId,
+                studentUid = uid,
+                studentName = studentName,
+                brickKey = brick.cloudKey,
+                deckCloudId = deck.deck.cloudId,
+                status = brick.status,
+                teacherReview = brick.teacherReview,
+                teacherFeedback = brick.teacherFeedback,
+                overallProgressPercent = overallPercent
+            )
         }
     }
 
@@ -294,6 +349,7 @@ class LernsteinViewModel @JvmOverloads constructor(
     private val _stagedSubjectOverride = MutableStateFlow<String?>(null)
     private val _stagedMaterialKind = MutableStateFlow(UploadMaterialKind.THEORY_SHEET)
     private val _stagedTargetDeckId = MutableStateFlow<Long?>(null)
+    private val _stagedTargetClassRoomId = MutableStateFlow<Long?>(null)
     private val _isUploadSheetOpen = MutableStateFlow(false)
     private val _isShowingSubjectsOverview = MutableStateFlow(false)
     private val _isShowingStatistics = MutableStateFlow(false)
@@ -324,6 +380,7 @@ class LernsteinViewModel @JvmOverloads constructor(
         val subjectOverride: String?,
         val materialKind: UploadMaterialKind,
         val targetDeckId: Long?,
+        val targetClassRoomId: Long?,
         val isOpen: Boolean
     )
 
@@ -361,9 +418,18 @@ class LernsteinViewModel @JvmOverloads constructor(
         _stagedSubjectOverride,
         _stagedMaterialKind,
         _stagedTargetDeckId,
+        _stagedTargetClassRoomId,
         _isUploadSheetOpen
-    ) { items, subjectOverride, materialKind, targetDeckId, isOpen ->
-        StagingState(items, subjectOverride, materialKind, targetDeckId, isOpen)
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        StagingState(
+            items = values[0] as List<StagedUploadItem>,
+            subjectOverride = values[1] as String?,
+            materialKind = values[2] as UploadMaterialKind,
+            targetDeckId = values[3] as Long?,
+            targetClassRoomId = values[4] as Long?,
+            isOpen = values[5] as Boolean
+        )
     }
 
     private val searchFlow = combine(
@@ -482,6 +548,7 @@ class LernsteinViewModel @JvmOverloads constructor(
             stagedSubjectOverride = staging.subjectOverride,
             stagedMaterialKind = staging.materialKind,
             stagedTargetDeckId = staging.targetDeckId,
+            stagedTargetClassRoomId = staging.targetClassRoomId,
             isUploadSheetOpen = staging.isOpen,
             isAnalyzingSheet = transient.isAnalyzing,
             analysisError = transient.analysisError,
@@ -507,11 +574,19 @@ class LernsteinViewModel @JvmOverloads constructor(
 
     fun openUploadSheet(
         targetDeckId: Long? = null,
-        initialKind: UploadMaterialKind? = null
+        initialKind: UploadMaterialKind? = null,
+        targetClassRoomId: Long? = null
     ) {
         _stagedTargetDeckId.value = targetDeckId
+        _stagedTargetClassRoomId.value = targetClassRoomId
         if (initialKind != null) {
             _stagedMaterialKind.value = initialKind
+        }
+        if (targetClassRoomId != null && _stagedSubjectOverride.value == null) {
+            val room = uiState.value.classRooms.firstOrNull { it.classRoom.id == targetClassRoomId }?.classRoom
+            if (room != null && room.subject.isNotBlank()) {
+                _stagedSubjectOverride.value = room.subject
+            }
         }
         _isUploadSheetOpen.value = true
     }
@@ -552,6 +627,10 @@ class LernsteinViewModel @JvmOverloads constructor(
         _stagedTargetDeckId.value = deckId
     }
 
+    fun setStagedTargetClassRoomId(classRoomId: Long?) {
+        _stagedTargetClassRoomId.value = classRoomId
+    }
+
     fun analyzeStagedUploads() {
         val items = _stagedUploads.value
         if (items.isEmpty() || _isAnalyzingSheet.value) return
@@ -561,6 +640,7 @@ class LernsteinViewModel @JvmOverloads constructor(
         val targetDeck = _stagedTargetDeckId.value?.let { targetId ->
             uiState.value.allDecks.firstOrNull { it.deck.id == targetId }
         }
+        val targetClassRoomId = _stagedTargetClassRoomId.value
         _isUploadSheetOpen.value = false
 
         viewModelScope.launch {
@@ -590,7 +670,8 @@ class LernsteinViewModel @JvmOverloads constructor(
                         existingSubjects = existingSubjects,
                         subjectOverride = subjectOverride,
                         materialKind = materialKind,
-                        profile = activeProfile
+                        profile = activeProfile,
+                        classRoomId = targetClassRoomId
                     )
                     savedDeckId = saved.deckId
                     savedSubject = saved.subject
@@ -603,9 +684,13 @@ class LernsteinViewModel @JvmOverloads constructor(
                 _isShowingStatistics.value = false
                 _isShowingSearch.value = false
                 _isShowingClassManagement.value = false
+                if (targetClassRoomId == null) {
+                    _mainNavTab.value = MainNavTab.LEARN
+                }
                 _stagedUploads.value = emptyList()
                 _stagedSubjectOverride.value = null
                 _stagedTargetDeckId.value = null
+                _stagedTargetClassRoomId.value = null
                 _stagedMaterialKind.value = UploadMaterialKind.THEORY_SHEET
                 _selectedBrickId.value = null
                 _helpState.value = HelpUiState.Idle
@@ -613,6 +698,11 @@ class LernsteinViewModel @JvmOverloads constructor(
                 _topicQuizState.value = TopicQuizUiState.Closed
 
                 syncDeckIdToCloud(savedDeckId)
+                if (targetClassRoomId != null) {
+                    _backupEvents.send(
+                        getApplication<Application>().getString(R.string.teacher_checklist_distributed)
+                    )
+                }
 
                 // Pre-generate quiz questions in the background so they are ready when bricks are opened
                 viewModelScope.launch {
@@ -857,7 +947,96 @@ class LernsteinViewModel @JvmOverloads constructor(
 
     fun assignDeckToClassRoom(deckId: Long, classRoomId: Long?) {
         viewModelScope.launch {
+            val uid = currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
+            val previousDeck = repository.getDeckWithBricksById(deckId)
+            val prevRoomId = previousDeck?.deck?.classRoomId
             repository.assignDeckToClassRoom(deckId = deckId, classRoomId = classRoomId)
+
+            val updatedDeck = repository.ensureDeckAndBrickCloudKeys(deckId, uid)
+            if (prevRoomId != null && prevRoomId != classRoomId && previousDeck.deck.cloudId.isNotBlank()) {
+                val prevRoom = repository.getClassRoomById(prevRoomId)
+                if (prevRoom != null && prevRoom.cloudId.isNotBlank() && prevRoom.teacherId == uid) {
+                    firestoreRepository.deleteSharedDeckFromClassroom(prevRoom.cloudId, previousDeck.deck.cloudId)
+                }
+            }
+            if (classRoomId != null && updatedDeck != null) {
+                val newRoom = repository.getClassRoomById(classRoomId)
+                if (newRoom != null && newRoom.cloudId.isNotBlank() && newRoom.teacherId == uid) {
+                    firestoreRepository.publishSharedDeckToClassroom(
+                        classId = newRoom.cloudId,
+                        deckCloudId = updatedDeck.deck.cloudId,
+                        title = updatedDeck.deck.title,
+                        subject = updatedDeck.deck.subject,
+                        bricks = updatedDeck.bricks
+                    )
+                }
+            }
+        }
+    }
+
+    fun reviewStudentBrick(
+        classRoomId: Long,
+        student: ClassStudentEntity,
+        deck: DeckWithBricks,
+        brick: LearningBrickEntity,
+        approve: Boolean,
+        feedback: String? = null
+    ) {
+        viewModelScope.launch {
+            val uid = currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
+            val ensuredDeck = repository.ensureDeckAndBrickCloudKeys(deck.deck.id, uid) ?: deck
+            val targetBrick = ensuredDeck.bricks.firstOrNull { it.id == brick.id } ?: brick
+            val brickKey = targetBrick.cloudKey.ifBlank { "b_${targetBrick.orderIndex}_${targetBrick.id}" }
+            val deckCloudId = ensuredDeck.deck.cloudId.ifBlank { "deck_${ensuredDeck.deck.id}" }
+
+            val newStatus = if (approve) BrickStatus.MASTERED else BrickStatus.IN_PROGRESS
+            val newReview = if (approve) TeacherBrickReview.CONFIRMED else TeacherBrickReview.REJECTED
+
+            val classDecks = repository.getDecksWithBricksForClassRoom(classRoomId)
+            val stateMap = decodeStudentBrickStates(student.brickStatesJson).toMutableMap()
+            stateMap[brickKey] = com.example.data.StudentBrickState(
+                brickKey = brickKey,
+                deckCloudId = deckCloudId,
+                status = newStatus,
+                teacherReview = newReview,
+                teacherFeedback = feedback?.trim()?.takeIf { it.isNotBlank() },
+                updatedAt = System.currentTimeMillis()
+            )
+            val allClassBricks = classDecks.flatMap { it.bricks }
+            val masteredCount = allClassBricks.count { b ->
+                val bKey = b.cloudKey.ifBlank { "b_${b.orderIndex}_${b.id}" }
+                stateMap[bKey]?.status == BrickStatus.MASTERED
+            }
+            val overallPercent = if (allClassBricks.isEmpty()) {
+                if (approve) 100 else 0
+            } else {
+                ((masteredCount * 100f) / allClassBricks.size).toInt().coerceIn(0, 100)
+            }
+
+            repository.applyLocalStudentBrickReview(
+                studentId = student.id,
+                brickKey = brickKey,
+                deckCloudId = deckCloudId,
+                status = newStatus,
+                review = newReview,
+                feedback = feedback,
+                overallProgressPercent = overallPercent
+            )
+
+            val room = repository.getClassRoomById(classRoomId)
+            if (room != null && room.cloudId.isNotBlank() && student.studentUid.isNotBlank()) {
+                firestoreRepository.updateStudentBrickState(
+                    classId = room.cloudId,
+                    studentUid = student.studentUid,
+                    studentName = student.name,
+                    brickKey = brickKey,
+                    deckCloudId = deckCloudId,
+                    status = newStatus,
+                    teacherReview = newReview,
+                    teacherFeedback = feedback,
+                    overallProgressPercent = overallPercent
+                )
+            }
         }
     }
 
@@ -1123,13 +1302,19 @@ class LernsteinViewModel @JvmOverloads constructor(
 
     fun setBrickStatus(brickId: Long, status: BrickStatus) {
         viewModelScope.launch {
-            repository.updateBrickStatus(brickId = brickId, status = status)
+            repository.updateBrickStatusAndReview(
+                brickId = brickId,
+                status = status,
+                teacherReview = TeacherBrickReview.NONE,
+                teacherFeedback = null
+            )
             val deckId = uiState.value.allDecks
                 .firstOrNull { deck -> deck.bricks.any { it.id == brickId } }
                 ?.deck
                 ?.id
             if (deckId != null) {
                 syncDeckIdToCloud(deckId)
+                syncStudentBrickChangesToClassroom(deckId, setOf(brickId))
             }
         }
     }
@@ -1320,15 +1505,20 @@ class LernsteinViewModel @JvmOverloads constructor(
     fun markBricksMastered(brickIds: Set<Long>) {
         if (brickIds.isEmpty()) return
         viewModelScope.launch {
-            val affectedDeckIds = uiState.value.allDecks
+            val affectedDecks = uiState.value.allDecks
                 .filter { deck -> deck.bricks.any { it.id in brickIds } }
-                .map { it.deck.id }
-                .distinct()
             brickIds.forEach { brickId ->
-                repository.updateBrickStatus(brickId = brickId, status = BrickStatus.MASTERED)
+                repository.updateBrickStatusAndReview(
+                    brickId = brickId,
+                    status = BrickStatus.MASTERED,
+                    teacherReview = TeacherBrickReview.NONE,
+                    teacherFeedback = null
+                )
             }
-            affectedDeckIds.forEach { deckId ->
-                syncDeckIdToCloud(deckId)
+            affectedDecks.forEach { deck ->
+                val deckBrickIds = deck.bricks.map { it.id }.filter { it in brickIds }.toSet()
+                syncDeckIdToCloud(deck.deck.id)
+                syncStudentBrickChangesToClassroom(deck.deck.id, deckBrickIds)
             }
         }
     }
