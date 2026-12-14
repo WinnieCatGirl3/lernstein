@@ -123,6 +123,7 @@ fun attemptAutoSignIn(
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 runCatching {
                     val prefs = UserPreferencesRepository(context)
+                    Firebase.auth.currentUser?.uid?.let { prefs.ensureSessionForUser(it) }
                     prefs.setKeycloakTeacherHint(false)
                     prefs.setKeycloakAdminHint(false)
                     prefs.setKeycloakProfileName(null)
@@ -170,6 +171,7 @@ fun onGoogleSignInClicked(
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 runCatching {
                     val prefs = UserPreferencesRepository(context)
+                    Firebase.auth.currentUser?.uid?.let { prefs.ensureSessionForUser(it) }
                     prefs.setKeycloakTeacherHint(false)
                     prefs.setKeycloakAdminHint(false)
                     prefs.setKeycloakProfileName(null)
@@ -180,12 +182,11 @@ fun onGoogleSignInClicked(
                 onAuthError("Unerwarteter Anmelde-Typ empfangen.")
             }
         } catch (e: GetCredentialCancellationException) {
-            Log.w(TAG, "Google Sign-In abgebrochen oder geschlossen: ${e.message}", e)
-            onAuthCancelled()
-            val detail = e.message?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
             val sha1 = getAppSigningSha1(context) ?: "unbekannt"
+            Log.w(TAG, "Google Sign-In abgebrochen oder geschlossen (SHA-1=$sha1): ${e.message}", e)
+            onAuthCancelled()
             onAuthCancelledReason?.invoke(
-                "Anmeldung abgebrochen$detail. Falls ein Konto ausgewählt wurde, prüfe ob dieser App-SHA-1 in Firebase & google-services.json hinterlegt ist:\n$sha1"
+                "Anmeldung abgebrochen. Falls ein Konto ausgewählt wurde, melde dich erneut an oder kontaktiere deine Schule."
             )
         } catch (e: CancellationException) {
             throw e
@@ -211,11 +212,7 @@ fun signOut(
             } finally {
                 if (context != null) {
                     runCatching {
-                        val prefs = UserPreferencesRepository(context)
-                        prefs.setKeycloakTeacherHint(false)
-                        prefs.setKeycloakAdminHint(false)
-                        prefs.setKeycloakProfileName(null)
-                        prefs.setKeycloakGradeLevel(null)
+                        UserPreferencesRepository(context).clearUserSession()
                     }
                 }
                 Firebase.auth.signOut()
@@ -387,19 +384,40 @@ object KeycloakClaimsExtractor {
         jwtJson: JSONObject?
     ): List<String> {
         val collected = mutableListOf<String>()
+
+        fun addRoleGroups(rawGroups: List<String>) {
+            rawGroups.forEach { rawGroup ->
+                val clean = rawGroup.trim().trim('/')
+                if (clean.isEmpty()) return@forEach
+                val lower = clean.lowercase()
+                // Only accept top-level role groups (e.g. "/teacher") or explicit "roles/<role>" groups,
+                // never arbitrary nested subgroups like "/projects/admin".
+                if (!lower.contains('/') || lower.startsWith("roles/")) {
+                    collected += lower.removePrefix("roles/")
+                }
+            }
+        }
+
+        fun isAppResourceClient(clientId: String): Boolean {
+            val lower = clientId.trim().lowercase()
+            return lower.contains("lernstein")
+        }
+
         if (profileMap != null) {
             collected += extractStringList(profileMap["roles"])
-            collected += extractStringList(profileMap["groups"])
+            addRoleGroups(extractStringList(profileMap["groups"]))
             collected += extractStringList(profileMap["role"])
             collected += extractStringList((profileMap["realm_access"] as? Map<*, *>)?.get("roles"))
             val resAccess = profileMap["resource_access"] as? Map<*, *>
-            resAccess?.values?.forEach { clientObj ->
-                collected += extractStringList((clientObj as? Map<*, *>)?.get("roles"))
+            resAccess?.forEach { (clientKey, clientObj) ->
+                if (clientKey is String && isAppResourceClient(clientKey)) {
+                    collected += extractStringList((clientObj as? Map<*, *>)?.get("roles"))
+                }
             }
         }
         if (jwtJson != null) {
             collected += extractStringList(jwtJson.opt("roles"))
-            collected += extractStringList(jwtJson.opt("groups"))
+            addRoleGroups(extractStringList(jwtJson.opt("groups")))
             collected += extractStringList(jwtJson.opt("role"))
             jwtJson.optJSONObject("realm_access")?.let { realm ->
                 collected += extractStringList(realm.opt("roles"))
@@ -407,9 +425,12 @@ object KeycloakClaimsExtractor {
             jwtJson.optJSONObject("resource_access")?.let { res ->
                 val keys = res.keys()
                 while (keys.hasNext()) {
-                    val clientObj = res.optJSONObject(keys.next())
-                    if (clientObj != null) {
-                        collected += extractStringList(clientObj.opt("roles"))
+                    val clientKey = keys.next()
+                    if (isAppResourceClient(clientKey)) {
+                        val clientObj = res.optJSONObject(clientKey)
+                        if (clientObj != null) {
+                            collected += extractStringList(clientObj.opt("roles"))
+                        }
                     }
                 }
             }
@@ -495,10 +516,11 @@ private suspend fun persistKeycloakClaims(context: Context?, result: AuthResult)
         fallbackDisplayName = result.user?.displayName
     )
     val prefs = UserPreferencesRepository(context)
+    result.user?.uid?.let { prefs.ensureSessionForUser(it) }
     prefs.setKeycloakTeacherHint(claims.hasTeacherRole)
     prefs.setKeycloakAdminHint(claims.hasAdminRole)
-    claims.profileName?.let { prefs.setKeycloakProfileName(it) }
-    claims.gradeLevel?.let { prefs.setKeycloakGradeLevel(it) }
+    prefs.setKeycloakProfileName(claims.profileName)
+    prefs.setKeycloakGradeLevel(claims.gradeLevel)
 }
 
 fun checkPendingOidcSignIn(
@@ -573,30 +595,30 @@ fun onKeycloakOidcSignInClicked(
 private fun formatOidcError(context: Context?, e: Exception, providerId: String): String {
     val raw = e.localizedMessage ?: e.message ?: "Unbekannter Fehler"
     val errorCode = (e as? FirebaseAuthException)?.errorCode.orEmpty()
+    val sha1 = context?.let(::getAppSigningSha1) ?: "unbekannt"
+    val sha256 = context?.let(::getAppSigningSha256) ?: "unbekannt"
+    Log.e(TAG, "OIDC-Fehler (provider=$providerId, code=$errorCode, sha1=$sha1, sha256=$sha256): $raw", e)
     return when {
         errorCode == "ERROR_INVALID_CERT_HASH" ||
             raw.contains("INVALID_CERT_HASH", ignoreCase = true) ||
             raw.contains("certificate hash", ignoreCase = true) -> {
-            val sha1 = context?.let(::getAppSigningSha1) ?: "unbekannt"
-            val sha256 = context?.let(::getAppSigningSha256) ?: "unbekannt"
-            "App-Zertifikat (SHA-1 / SHA-256) ist in Firebase oder bei der API-Key-Einschränkung nicht hinterlegt. " +
-                "Bitte in der Firebase Console (Projekteinstellungen → Android-App) ergänzen:\nSHA-1: $sha1\nSHA-256: $sha256"
+            "Schulanmeldung derzeit nicht verfügbar (App-Signaturprüfung fehlgeschlagen). Bitte kontaktiere die Administration."
         }
         raw.contains("OPERATION_NOT_ALLOWED", ignoreCase = true) ||
             raw.contains("CONFIGURATION_NOT_FOUND", ignoreCase = true) ||
             raw.contains("not enabled", ignoreCase = true) ||
             raw.contains("does not exist", ignoreCase = true) -> {
-            "OIDC-Provider „$providerId“ ist in Firebase noch nicht aktiv. Prüfe Firebase Authentication (Identity Platform) und die Provider-ID."
+            "Schulanmeldung ist für diese App-Konfiguration noch nicht freigeschaltet."
         }
         raw.contains("redirect_uri", ignoreCase = true) -> {
-            "Keycloak Redirect-URI stimmt nicht. Trage in Keycloak die Firebase Callback-URL (/__/auth/handler) ein."
+            "Schulanmeldung fehlgeschlagen (ungültige Weiterleitung). Bitte Administration informieren."
         }
         raw.contains("Unable to resolve host", ignoreCase = true) ||
             raw.contains("timeout", ignoreCase = true) ||
             raw.contains("network", ignoreCase = true) -> {
-            "Keycloak-Server nicht erreichbar. Prüfe, ob dein Cloudflare-HTTPS-Tunnel und Docker-Container laufen."
+            "Anmeldeserver ist momentan nicht erreichbar. Bitte prüfe deine Internetverbindung oder versuche es später erneut."
         }
-        else -> "Keycloak-Anmeldung fehlgeschlagen: $raw"
+        else -> "Schulanmeldung fehlgeschlagen. Bitte versuche es erneut."
     }
 }
 

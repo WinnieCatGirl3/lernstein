@@ -31,7 +31,6 @@ android {
     versionName = ciVersionName
     buildConfigField("String", "GITHUB_REPO", "\"$ciGithubRepo\"")
     buildConfigField("String", "OIDC_PROVIDER_ID", "\"$ciOidcProviderId\"")
-    buildConfigField("String", "APPCHECK_DEBUG_TOKEN", "\"$ciAppCheckDebugToken\"")
     buildConfigField("String", "RECAPTCHA_SITE_KEY", "\"$ciRecaptchaSiteKey\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -59,12 +58,14 @@ android {
     release {
       isCrunchPngs = false
       isMinifyEnabled = false
+      buildConfigField("String", "APPCHECK_DEBUG_TOKEN", "\"\"")
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
+      buildConfigField("String", "APPCHECK_DEBUG_TOKEN", "\"$ciAppCheckDebugToken\"")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")

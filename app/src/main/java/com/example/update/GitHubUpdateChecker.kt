@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 
 data class AppUpdateInfo(
@@ -29,6 +30,15 @@ sealed interface UpdateCheckResult {
 object GitHubUpdateChecker {
     private const val CONNECT_TIMEOUT_MS = 8_000
     private const val READ_TIMEOUT_MS = 8_000
+    private val VALID_SLUG_SEGMENT = Regex("^[A-Za-z0-9._-]+$")
+    private val ALLOWED_UPDATE_HOSTS = setOf(
+        "github.com",
+        "www.github.com",
+        "api.github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+        "github-releases.githubusercontent.com"
+    )
 
     fun normalizeRepoSlug(raw: String): String {
         val trimmed = raw.trim()
@@ -38,8 +48,29 @@ object GitHubUpdateChecker {
             .trim('/')
             .removeSuffix(".git")
             .trim('/')
+        if (trimmed.contains('?') || trimmed.contains('#') || trimmed.contains("..")) {
+            return ""
+        }
         val parts = trimmed.split('/').filter { it.isNotBlank() }
-        return if (parts.size >= 2) "${parts[0]}/${parts[1]}" else ""
+        if (parts.size != 2) return ""
+        return if (parts.all { VALID_SLUG_SEGMENT.matches(it) && it != "." && it != ".." }) {
+            "${parts[0]}/${parts[1]}"
+        } else {
+            ""
+        }
+    }
+
+    fun isTrustedGitHubUrl(rawUrl: String?): Boolean {
+        val candidate = rawUrl?.trim().orEmpty()
+        if (candidate.isBlank()) return false
+        return runCatching {
+            val uri = URI(candidate)
+            val scheme = uri.scheme?.lowercase().orEmpty()
+            val host = uri.host?.lowercase().orEmpty()
+            scheme == "https" &&
+                uri.userInfo.isNullOrEmpty() &&
+                host in ALLOWED_UPDATE_HOSTS
+        }.getOrDefault(false)
     }
 
     suspend fun checkLatestRelease(
@@ -88,7 +119,9 @@ object GitHubUpdateChecker {
             val tagName = json.optString("tag_name", "").trim()
             val releaseName = json.optString("name", tagName).trim().ifBlank { tagName }
             val releaseNotes = json.optString("body", "").trim()
-            val htmlUrl = json.optString("html_url", "https://github.com/$cleanRepo/releases").trim()
+            val rawHtmlUrl = json.optString("html_url", "").trim()
+            val fallbackReleaseUrl = "https://github.com/$cleanRepo/releases"
+            val htmlUrl = if (isTrustedGitHubUrl(rawHtmlUrl)) rawHtmlUrl else fallbackReleaseUrl
             val publishedAt = json.optString("published_at", "").trim()
 
             var apkUrl: String? = null
@@ -98,7 +131,7 @@ object GitHubUpdateChecker {
                     val asset = assets.optJSONObject(i) ?: continue
                     val assetName = asset.optString("name", "")
                     val downloadUrl = asset.optString("browser_download_url", "").trim()
-                    if (assetName.endsWith(".apk", ignoreCase = true) && downloadUrl.isNotBlank()) {
+                    if (assetName.endsWith(".apk", ignoreCase = true) && isTrustedGitHubUrl(downloadUrl)) {
                         apkUrl = downloadUrl
                         break
                     }

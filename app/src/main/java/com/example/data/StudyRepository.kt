@@ -21,6 +21,9 @@ import java.io.ByteArrayOutputStream
 import kotlin.math.max
 
 private const val MAX_INLINE_BYTES = 18 * 1024 * 1024 // Stay safely under Gemini's 20 MB inline limit
+private const val MAX_BACKUP_BYTES = 5 * 1024 * 1024 // Cap backup JSON imports at 5 MB
+private const val MAX_BACKUP_DECKS = 200
+private const val MAX_BACKUP_BRICKS_PER_DECK = 150
 private const val MAX_IMAGE_DIMENSION_SINGLE = 1600
 private const val MAX_IMAGE_DIMENSION_MULTI = 1280
 
@@ -1021,6 +1024,7 @@ class StudyRepository(
             put("decks", decksArray)
         }
 
+        requireSafeContentUri(uri)
         withContext(Dispatchers.IO) {
             context.contentResolver.openOutputStream(uri)?.use { out ->
                 out.write(root.toString(2).toByteArray(Charsets.UTF_8))
@@ -1031,11 +1035,27 @@ class StudyRepository(
     }
 
     suspend fun importBackupFromUri(uri: Uri): Int {
-        val rawJson = withContext(Dispatchers.IO) {
+        requireSafeReadableUri(uri)
+        val rawBytes = withContext(Dispatchers.IO) {
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                stream.bufferedReader(Charsets.UTF_8).readText()
+                val buffer = ByteArrayOutputStream()
+                val chunk = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val read = stream.read(chunk)
+                    if (read <= 0) break
+                    total += read
+                    if (total > MAX_BACKUP_BYTES) {
+                        throw IllegalArgumentException(
+                            "Die Backup-Datei ist größer als 5 MB und kann nicht importiert werden."
+                        )
+                    }
+                    buffer.write(chunk, 0, read)
+                }
+                buffer.toByteArray()
             } ?: throw IllegalStateException("Die Backup-Datei konnte nicht gelesen werden.")
         }
+        val rawJson = rawBytes.toString(Charsets.UTF_8)
         if (rawJson.isBlank()) {
             throw IllegalStateException("Die ausgewählte Backup-Datei ist leer.")
         }
@@ -1049,10 +1069,11 @@ class StudyRepository(
             .toMutableSet()
 
         var importedCount = 0
-        for (i in 0 until decksArray.length()) {
+        val deckLimit = minOf(decksArray.length(), MAX_BACKUP_DECKS)
+        for (i in 0 until deckLimit) {
             val deckObj = decksArray.getJSONObject(i)
-            val title = deckObj.optString("title", "").trim().ifBlank { "Lernzettel" }
-            val subject = deckObj.optString("subject", "").trim().ifBlank { "Allgemein" }
+            val title = deckObj.optString("title", "").trim().ifBlank { "Lernzettel" }.take(120)
+            val subject = deckObj.optString("subject", "").trim().ifBlank { "Allgemein" }.take(60)
             val createdAt = deckObj.optLong("createdAt", System.currentTimeMillis())
             val key = Triple(title.lowercase(), subject.lowercase(), createdAt)
             if (key in existingKeys) {
@@ -1061,6 +1082,7 @@ class StudyRepository(
             existingKeys.add(key)
 
             val bricksArray = deckObj.optJSONArray("bricks") ?: JSONArray()
+            val brickLimit = minOf(bricksArray.length(), MAX_BACKUP_BRICKS_PER_DECK)
             studyDao.insertDeckWithBricks(
                 deck = StudyDeckEntity(
                     title = title,
@@ -1068,7 +1090,7 @@ class StudyRepository(
                     createdAt = createdAt
                 ),
                 bricksFactory = { createdDeckId ->
-                    (0 until bricksArray.length()).map { bIdx ->
+                    (0 until brickLimit).map { bIdx ->
                         val bObj = bricksArray.getJSONObject(bIdx)
                         val status = runCatching {
                             BrickStatus.valueOf(bObj.optString("status", BrickStatus.NOT_LEARNED.name))
@@ -1078,17 +1100,17 @@ class StudyRepository(
                         }.getOrDefault(BrickType.THEORY)
                         val taskContext = bObj.optString("taskContext", "").trim().takeIf {
                             it.isNotBlank() && it != "null"
-                        }
+                        }?.take(1000)
                         val cachedHelp = bObj.optString("cachedHelpJson", "").trim().takeIf {
                             it.isNotBlank() && it != "null"
-                        }
+                        }?.take(32_000)
                         val cachedQuiz = bObj.optString("cachedQuizJson", "").trim().takeIf {
                             it.isNotBlank() && it != "null"
-                        }
+                        }?.take(32_000)
                         LearningBrickEntity(
                             deckId = createdDeckId,
-                            title = bObj.optString("title", "Baustein ${bIdx + 1}").trim(),
-                            learningGoal = bObj.optString("learningGoal", "").trim(),
+                            title = bObj.optString("title", "Baustein ${bIdx + 1}").trim().take(150),
+                            learningGoal = bObj.optString("learningGoal", "").trim().take(1000),
                             difficulty = bObj.optInt("difficulty", 1).coerceIn(1, 3),
                             orderIndex = bObj.optInt("orderIndex", bIdx + 1),
                             status = status,
@@ -1105,7 +1127,22 @@ class StudyRepository(
         return importedCount
     }
 
+    private fun requireSafeReadableUri(uri: Uri) {
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        if (scheme != "content" && scheme != "android.resource") {
+            throw IllegalArgumentException("Nicht unterstützte Dateiquelle.")
+        }
+    }
+
+    private fun requireSafeContentUri(uri: Uri) {
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        if (scheme != "content") {
+            throw IllegalArgumentException("Nicht unterstütztes Speicherziel.")
+        }
+    }
+
     private fun loadMultimodalInput(uri: Uri, maxDimension: Int): Pair<MultimodalInput, Int> {
+        requireSafeReadableUri(uri)
         val resolver = context.contentResolver
         val rawMime = resolver.getType(uri)
         val mimeType = when {

@@ -119,6 +119,7 @@ data class FirestoreClassStudentProgress(
     val completedOutsideApp: Boolean = false,
     val teacherNote: String = "",
     val brickStates: Map<String, Any>? = null,
+    val teacherReviews: Map<String, Any>? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
@@ -161,27 +162,61 @@ data class StudentCloudClassroomBundle(
 )
 
 fun extractStudentBrickStates(progress: FirestoreClassStudentProgress?): Map<String, StudentBrickState> {
-    val raw = progress?.brickStates ?: return emptyMap()
+    if (progress == null) return emptyMap()
     val result = linkedMapOf<String, StudentBrickState>()
-    raw.forEach { (key, value) ->
+
+    // 1. Student-writable brickStates: strictly ignore any teacherReview/teacherFeedback fields inside
+    progress.brickStates?.forEach { (key, value) ->
         val entry = value as? Map<*, *> ?: return@forEach
         val status = runCatching {
             BrickStatus.valueOf((entry["status"] as? String).orEmpty())
         }.getOrDefault(BrickStatus.NOT_LEARNED)
-        val review = runCatching {
-            TeacherBrickReview.valueOf((entry["teacherReview"] as? String).orEmpty())
-        }.getOrDefault(TeacherBrickReview.NONE)
-        val feedback = (entry["teacherFeedback"] as? String)?.takeIf { it.isNotBlank() && it != "null" }
         val updatedAt = (entry["updatedAt"] as? Number)?.toLong() ?: 0L
         val deckCloudId = (entry["deckCloudId"] as? String).orEmpty()
         result[key] = StudentBrickState(
             brickKey = (entry["brickKey"] as? String)?.ifBlank { key } ?: key,
             deckCloudId = deckCloudId,
             status = status,
-            teacherReview = review,
-            teacherFeedback = feedback,
+            teacherReview = TeacherBrickReview.NONE,
+            teacherFeedback = null,
             updatedAt = updatedAt
         )
+    }
+
+    // 2. Authoritative teacher-only teacherReviews map (enforced by Firestore rules)
+    progress.teacherReviews?.forEach { (key, value) ->
+        val entry = value as? Map<*, *> ?: return@forEach
+        val revStatus = runCatching {
+            BrickStatus.valueOf((entry["status"] as? String).orEmpty())
+        }.getOrDefault(BrickStatus.NOT_LEARNED)
+        val review = runCatching {
+            TeacherBrickReview.valueOf((entry["teacherReview"] as? String).orEmpty())
+        }.getOrDefault(TeacherBrickReview.NONE)
+        val feedback = (entry["teacherFeedback"] as? String)?.takeIf { it.isNotBlank() && it != "null" }
+        val revUpdatedAt = (entry["updatedAt"] as? Number)?.toLong() ?: 0L
+        val deckCloudId = (entry["deckCloudId"] as? String).orEmpty()
+        val brickKey = (entry["brickKey"] as? String)?.ifBlank { key } ?: key
+
+        val existing = result[key]
+        if (existing == null) {
+            result[key] = StudentBrickState(
+                brickKey = brickKey,
+                deckCloudId = deckCloudId,
+                status = revStatus,
+                teacherReview = review,
+                teacherFeedback = feedback,
+                updatedAt = revUpdatedAt
+            )
+        } else {
+            val effectiveStatus = if (revUpdatedAt >= existing.updatedAt) revStatus else existing.status
+            result[key] = existing.copy(
+                deckCloudId = existing.deckCloudId.ifBlank { deckCloudId },
+                status = effectiveStatus,
+                teacherReview = review,
+                teacherFeedback = feedback,
+                updatedAt = maxOf(existing.updatedAt, revUpdatedAt)
+            )
+        }
     }
     return result
 }
@@ -759,7 +794,8 @@ class FirestoreRepository(
         status: BrickStatus,
         teacherReview: TeacherBrickReview,
         teacherFeedback: String?,
-        overallProgressPercent: Int
+        overallProgressPercent: Int,
+        isTeacherReviewWrite: Boolean = false
     ): Result<Unit> {
         val cleanClassId = sanitizeId(classId)
         val cleanStudentUid = sanitizeId(studentUid)
@@ -774,15 +810,18 @@ class FirestoreRepository(
             val classRef = db.collection("classrooms").document(cleanClassId)
             val docRef = classRef.collection("studentProgress").document(cleanStudentUid)
 
+            val targetMapField = if (isTeacherReviewWrite) "teacherReviews" else "brickStates"
             val entryMap = mutableMapOf<String, Any>(
                 "brickKey" to safeBrickKey,
                 "deckCloudId" to safeDeckId,
                 "status" to status.name,
-                "teacherReview" to teacherReview.name,
                 "updatedAt" to System.currentTimeMillis()
             )
-            if (!teacherFeedback.isNullOrBlank()) {
-                entryMap["teacherFeedback"] = teacherFeedback.trim().take(200)
+            if (isTeacherReviewWrite) {
+                entryMap["teacherReview"] = teacherReview.name
+                if (!teacherFeedback.isNullOrBlank()) {
+                    entryMap["teacherFeedback"] = teacherFeedback.trim().take(200)
+                }
             }
 
             val existing = classRef.collection("studentProgress")
@@ -793,21 +832,23 @@ class FirestoreRepository(
 
             if (existing.isEmpty) {
                 val teacherId = classRef.get().await().getString("teacherId").orEmpty().ifBlank { uid }
-                val payload = mapOf(
+                val payload = mutableMapOf<String, Any>(
                     "studentUid" to cleanStudentUid,
                     "teacherId" to teacherId,
                     "studentName" to studentName.trim().ifBlank { "Schüler" }.take(80),
                     "progressPercent" to overallProgressPercent.coerceIn(0, 100),
                     "completedOutsideApp" to false,
-                    "teacherNote" to "",
-                    "brickStates" to mapOf(safeBrickKey to entryMap),
+                    targetMapField to mapOf(safeBrickKey to entryMap),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (isTeacherReviewWrite) {
+                    payload["teacherNote"] = ""
+                }
                 docRef.set(payload).await()
             } else {
                 val targetRef = existing.documents.first().reference
                 val updatePayload = mutableMapOf<String, Any>(
-                    "brickStates.$safeBrickKey" to entryMap,
+                    "$targetMapField.$safeBrickKey" to entryMap,
                     "progressPercent" to overallProgressPercent.coerceIn(0, 100),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )

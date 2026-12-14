@@ -137,6 +137,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.BuildConfig
 import com.example.R
 import com.example.update.AppUpdateInfo
+import com.example.update.GitHubUpdateChecker
 import com.example.data.BrickLayoutMode
 import com.example.data.BrickStatus
 import com.example.data.BrickType
@@ -267,14 +268,21 @@ fun LernsteinHomeScreen(
     val openUpdateFailedMsg = stringResource(R.string.update_open_failed)
     fun openAppUpdateUrl(info: AppUpdateInfo) {
         val targetUrl = info.preferredOpenUrl
-        val launched = runCatching {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-        }.isSuccess
+        val launched = if (GitHubUpdateChecker.isTrustedGitHubUrl(targetUrl)) {
+            runCatching {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            }.isSuccess
+        } else {
+            false
+        }
         if (!launched) {
-            val fallbackLaunched = if (info.releasePageUrl.isNotBlank() && info.releasePageUrl != targetUrl) {
+            val fallbackLaunched = if (info.releasePageUrl.isNotBlank() &&
+                info.releasePageUrl != targetUrl &&
+                GitHubUpdateChecker.isTrustedGitHubUrl(info.releasePageUrl)
+            ) {
                 runCatching {
                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(info.releasePageUrl)).apply {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

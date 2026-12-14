@@ -27,11 +27,10 @@ service cloud.firestore {
 
     function hasTeacherClaim() {
       return isSignedIn() && (
-        ('role' in request.auth.token && request.auth.token.role in ['teacher', 'lehrer', 'admin']) ||
+        ('role' in request.auth.token && request.auth.token.role in ['teacher', 'lehrer']) ||
         ('roles' in request.auth.token && (
           'teacher' in request.auth.token.roles ||
-          'lehrer' in request.auth.token.roles ||
-          'admin' in request.auth.token.roles
+          'lehrer' in request.auth.token.roles
         ))
       );
     }
@@ -85,7 +84,8 @@ service cloud.firestore {
              data.progressPercent is int && data.progressPercent >= 0 && data.progressPercent <= 100 &&
              data.completedOutsideApp is bool &&
              (!('teacherNote' in data) || (data.teacherNote is string && data.teacherNote.size() <= 500)) &&
-             (!('brickStates' in data) || (data.brickStates is map && data.brickStates.size() <= 200));
+             (!('brickStates' in data) || (data.brickStates is map && data.brickStates.size() <= 200)) &&
+             (!('teacherReviews' in data) || (data.teacherReviews is map && data.teacherReviews.size() <= 200));
     }
 
     function isValidSharedDeck(data) {
@@ -221,7 +221,9 @@ service cloud.firestore {
                        incoming().keys().hasAll(['joinCode', 'classId', 'teacherId', 'name', 'subject', 'createdAt']) &&
                        incoming().keys().hasOnly(['joinCode', 'classId', 'teacherId', 'name', 'subject', 'createdAt']) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
-                       isValidClassroomCodeLookup(incoming());
+                       isValidClassroomCodeLookup(incoming()) &&
+                       getAfter(/databases/$(database)/documents/classrooms/$(incoming().classId)).data.teacherId == request.auth.uid &&
+                       getAfter(/databases/$(database)/documents/classrooms/$(incoming().classId)).data.joinCode == joinCode;
 
       allow delete: if isSignedIn() && existing().teacherId == request.auth.uid;
     }
@@ -252,12 +254,16 @@ service cloud.firestore {
                          // Case 1: Teacher updates class metadata
                          (existing().teacherId == request.auth.uid &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'subject', 'teacherName', 'notes', 'memberUids', 'updatedAt'])) ||
-                         // Case 2: Student joins class by appending themselves to memberUids
+                         // Case 2: Student joins class by appending only themselves to memberUids
                          (incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
                           incoming().memberUids.hasAll(existing().memberUids) &&
-                          (incoming().memberUids.size() == existing().memberUids.size() + 1 ||
-                           (request.auth.uid in existing().memberUids && incoming().memberUids.size() == existing().memberUids.size())) &&
-                          request.auth.uid in incoming().memberUids)
+                          request.auth.uid in incoming().memberUids &&
+                          (
+                            (!(request.auth.uid in existing().memberUids) &&
+                             incoming().memberUids.size() == existing().memberUids.size() + 1) ||
+                            (request.auth.uid in existing().memberUids &&
+                             incoming().memberUids == existing().memberUids)
+                          ))
                        );
 
       allow delete: if isSignedIn() && isValidId(classId) && existing().teacherId == request.auth.uid;
@@ -310,11 +316,18 @@ service cloud.firestore {
                          isValidId(studentUid) &&
                          incoming().studentUid == studentUid &&
                          incoming().teacherId == get(/databases/$(database)/documents/classrooms/$(classId)).data.teacherId &&
-                         (incoming().teacherId == request.auth.uid || request.auth.uid == studentUid) &&
                          incoming().keys().hasAll(['studentUid', 'teacherId', 'studentName', 'progressPercent', 'completedOutsideApp', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['studentUid', 'teacherId', 'studentName', 'progressPercent', 'completedOutsideApp', 'teacherNote', 'brickStates', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['studentUid', 'teacherId', 'studentName', 'progressPercent', 'completedOutsideApp', 'teacherNote', 'brickStates', 'teacherReviews', 'updatedAt']) &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                         isValidClassStudentProgress(incoming());
+                         isValidClassStudentProgress(incoming()) &&
+                         (
+                           incoming().teacherId == request.auth.uid ||
+                           (request.auth.uid == studentUid &&
+                            request.auth.uid in get(/databases/$(database)/documents/classrooms/$(classId)).data.memberUids &&
+                            incoming().completedOutsideApp == false &&
+                            (!('teacherNote' in incoming()) || incoming().teacherNote == '') &&
+                            !('teacherReviews' in incoming()))
+                         );
 
         allow update: if isSignedIn() &&
                          isValidId(studentUid) &&
@@ -324,7 +337,7 @@ service cloud.firestore {
                          isValidClassStudentProgress(incoming()) &&
                          (
                            (existing().teacherId == request.auth.uid &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['studentName', 'progressPercent', 'completedOutsideApp', 'teacherNote', 'brickStates', 'updatedAt'])) ||
+                            incoming().diff(existing()).affectedKeys().hasOnly(['studentName', 'progressPercent', 'completedOutsideApp', 'teacherNote', 'brickStates', 'teacherReviews', 'updatedAt'])) ||
                            (request.auth.uid == studentUid &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['studentName', 'progressPercent', 'brickStates', 'updatedAt']))
                          );

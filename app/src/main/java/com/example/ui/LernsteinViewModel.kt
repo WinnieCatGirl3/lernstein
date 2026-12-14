@@ -153,7 +153,10 @@ class LernsteinViewModel @JvmOverloads constructor(
     private val currentUserId: String = ""
 ) : AndroidViewModel(application) {
 
-    private val database = StudyDatabase.getInstance(application)
+    private val database = StudyDatabase.getInstance(
+        application,
+        currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
+    )
     private val aiService = LernsteinAiService()
     private val repository = StudyRepository(
         context = application,
@@ -170,6 +173,9 @@ class LernsteinViewModel @JvmOverloads constructor(
             var appliedInitialTab = false
             var createdMissingProfile = false
             val user = Firebase.auth.currentUser
+            if (user != null) {
+                preferences.ensureSessionForUser(user.uid)
+            }
             val hasAdminClaim = hasFirebaseAdminClaim(user)
             val hasTeacherClaim = hasFirebaseTeacherClaim(user)
 
@@ -973,7 +979,21 @@ class LernsteinViewModel @JvmOverloads constructor(
 
     fun setGitHubRepo(repo: String) {
         viewModelScope.launch {
-            preferences.setGitHubRepo(repo)
+            if (uiState.value.userProfile.role != UserRole.ADMIN) {
+                _backupEvents.send("Nur Administratoren können das Update-Repository ändern.")
+                return@launch
+            }
+            val trimmed = repo.trim()
+            if (trimmed.isBlank()) {
+                preferences.setGitHubRepo("")
+                return@launch
+            }
+            val normalized = GitHubUpdateChecker.normalizeRepoSlug(trimmed)
+            if (normalized.isBlank()) {
+                _backupEvents.send("Ungültiges GitHub-Repository-Format (erwartet: owner/repo).")
+                return@launch
+            }
+            preferences.setGitHubRepo(normalized)
         }
     }
 
@@ -982,7 +1002,12 @@ class LernsteinViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             _isCheckingUpdates.value = true
             try {
-                val configuredRepo = repoOverride
+                val allowedOverride = if (uiState.value.userProfile.role == UserRole.ADMIN) {
+                    repoOverride
+                } else {
+                    null
+                }
+                val configuredRepo = allowedOverride
                     ?: preferences.updateSettings.firstOrNull()?.githubRepo
                     ?: uiState.value.updateSettings.githubRepo
                 val result = GitHubUpdateChecker.checkLatestRelease(configuredRepo)
@@ -1053,6 +1078,10 @@ class LernsteinViewModel @JvmOverloads constructor(
 
     fun deleteClassRoom(classRoomId: Long) {
         viewModelScope.launch {
+            if (uiState.value.userProfile.role != UserRole.TEACHER) {
+                _backupEvents.send("Nur Lehrkräfte können Klassen löschen.")
+                return@launch
+            }
             val room = repository.getClassRoomById(classRoomId)
             repository.deleteClassRoom(classRoomId)
             if (room != null) {
@@ -1064,6 +1093,10 @@ class LernsteinViewModel @JvmOverloads constructor(
 
     fun assignDeckToClassRoom(deckId: Long, classRoomId: Long?) {
         viewModelScope.launch {
+            if (uiState.value.userProfile.role != UserRole.TEACHER) {
+                _backupEvents.send("Nur Lehrkräfte können Klassen-Checklisten zuweisen.")
+                return@launch
+            }
             val uid = currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
             val previousDeck = repository.getDeckWithBricksById(deckId)
             val prevRoomId = previousDeck?.deck?.classRoomId
@@ -1100,6 +1133,10 @@ class LernsteinViewModel @JvmOverloads constructor(
         feedback: String? = null
     ) {
         viewModelScope.launch {
+            if (uiState.value.userProfile.role != UserRole.TEACHER) {
+                _backupEvents.send("Nur Lehrkräfte können Schüler-Bausteine bewerten.")
+                return@launch
+            }
             val uid = currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
             val ensuredDeck = repository.ensureDeckAndBrickCloudKeys(deck.deck.id, uid) ?: deck
             val targetBrick = ensuredDeck.bricks.firstOrNull { it.id == brick.id } ?: brick
@@ -1201,7 +1238,8 @@ class LernsteinViewModel @JvmOverloads constructor(
                     status = newStatus,
                     teacherReview = newReview,
                     teacherFeedback = feedback,
-                    overallProgressPercent = overallPercent
+                    overallProgressPercent = overallPercent,
+                    isTeacherReviewWrite = true
                 )
                 syncResult.fold(
                     onSuccess = {
@@ -1227,12 +1265,14 @@ class LernsteinViewModel @JvmOverloads constructor(
 
     fun addStudentToClass(classRoomId: Long, name: String, note: String) {
         viewModelScope.launch {
+            if (uiState.value.userProfile.role != UserRole.TEACHER) return@launch
             repository.addStudentToClass(classRoomId = classRoomId, name = name, note = note)
         }
     }
 
     fun updateStudentProgress(studentId: Long, progressPercent: Int) {
         viewModelScope.launch {
+            if (uiState.value.userProfile.role != UserRole.TEACHER) return@launch
             val cleanProgress = progressPercent.coerceIn(0, 100)
             repository.updateStudentProgress(studentId = studentId, progressPercent = cleanProgress)
             val student = repository.getClassStudentById(studentId)
@@ -1259,6 +1299,7 @@ class LernsteinViewModel @JvmOverloads constructor(
         classRoomId: Long? = null
     ) {
         viewModelScope.launch {
+            if (uiState.value.userProfile.role != UserRole.TEACHER) return@launch
             val cleanProgress = progressPercent.coerceIn(0, 100)
             repository.updateStudentDetails(studentId = studentId, progressPercent = cleanProgress, note = note)
             val student = repository.getClassStudentById(studentId)
@@ -1281,6 +1322,7 @@ class LernsteinViewModel @JvmOverloads constructor(
 
     fun deleteStudentFromClass(studentId: Long) {
         viewModelScope.launch {
+            if (uiState.value.userProfile.role != UserRole.TEACHER) return@launch
             val student = repository.getClassStudentById(studentId)
             val room = student?.let { repository.getClassRoomById(it.classRoomId) }
             repository.deleteStudentFromClass(studentId)
@@ -1502,11 +1544,17 @@ class LernsteinViewModel @JvmOverloads constructor(
             return
         }
         viewModelScope.launch {
+            val existingBrick = uiState.value.allDecks
+                .asSequence()
+                .flatMap { it.bricks.asSequence() }
+                .firstOrNull { it.id == brickId }
+            val preservedReview = if (isTeacher) TeacherBrickReview.NONE else (existingBrick?.teacherReview ?: TeacherBrickReview.NONE)
+            val preservedFeedback = if (isTeacher) null else existingBrick?.teacherFeedback
             repository.updateBrickStatusAndReview(
                 brickId = brickId,
                 status = status,
-                teacherReview = TeacherBrickReview.NONE,
-                teacherFeedback = null
+                teacherReview = preservedReview,
+                teacherFeedback = preservedFeedback
             )
             val deckId = uiState.value.allDecks
                 .firstOrNull { deck -> deck.bricks.any { it.id == brickId } }
@@ -1704,15 +1752,20 @@ class LernsteinViewModel @JvmOverloads constructor(
 
     fun markBricksMastered(brickIds: Set<Long>) {
         if (brickIds.isEmpty()) return
+        val isTeacher = uiState.value.userProfile.role == UserRole.TEACHER
         viewModelScope.launch {
             val affectedDecks = uiState.value.allDecks
                 .filter { deck -> deck.bricks.any { it.id in brickIds } }
+            val allBricksById = affectedDecks.flatMap { it.bricks }.associateBy { it.id }
             brickIds.forEach { brickId ->
+                val existingBrick = allBricksById[brickId]
+                val preservedReview = if (isTeacher) TeacherBrickReview.NONE else (existingBrick?.teacherReview ?: TeacherBrickReview.NONE)
+                val preservedFeedback = if (isTeacher) null else existingBrick?.teacherFeedback
                 repository.updateBrickStatusAndReview(
                     brickId = brickId,
                     status = BrickStatus.MASTERED,
-                    teacherReview = TeacherBrickReview.NONE,
-                    teacherFeedback = null
+                    teacherReview = preservedReview,
+                    teacherFeedback = preservedFeedback
                 )
             }
             affectedDecks.forEach { deck ->

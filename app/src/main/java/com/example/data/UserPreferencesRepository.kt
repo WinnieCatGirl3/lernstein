@@ -42,6 +42,7 @@ class UserPreferencesRepository(private val context: Context) {
         val KEYCLOAK_ADMIN_HINT = booleanPreferencesKey("keycloak_admin_hint")
         val KEYCLOAK_PROFILE_NAME = stringPreferencesKey("keycloak_profile_name")
         val KEYCLOAK_GRADE_LEVEL = stringPreferencesKey("keycloak_grade_level")
+        val LAST_USER_ID = stringPreferencesKey("last_user_id")
     }
 
     val selectedDeckId: Flow<Long?> = context.lernsteinDataStore.data.map { prefs ->
@@ -218,5 +219,37 @@ class UserPreferencesRepository(private val context: Context) {
                 prefs[Keys.GRADE_LEVEL] = trimmed
             }
         }
+    }
+
+    suspend fun ensureSessionForUser(userId: String) {
+        val cleanUid = userId.trim()
+        if (cleanUid.isBlank()) return
+        context.lernsteinDataStore.edit { prefs ->
+            val previousUid = prefs[Keys.LAST_USER_ID]
+            if (previousUid != cleanUid) {
+                clearSessionKeys(prefs)
+                prefs[Keys.LAST_USER_ID] = cleanUid
+            }
+        }
+    }
+
+    suspend fun clearUserSession() {
+        context.lernsteinDataStore.edit { prefs ->
+            clearSessionKeys(prefs)
+            prefs.remove(Keys.LAST_USER_ID)
+        }
+    }
+
+    private fun clearSessionKeys(prefs: androidx.datastore.preferences.core.MutablePreferences) {
+        prefs.remove(Keys.SELECTED_DECK_ID)
+        prefs.remove(Keys.SELECTED_SUBJECT)
+        prefs.remove(Keys.USER_ROLE)
+        prefs.remove(Keys.PROFILE_NAME)
+        prefs.remove(Keys.GRADE_LEVEL)
+        prefs.remove(Keys.LEARNING_FOCUS)
+        prefs.remove(Keys.KEYCLOAK_TEACHER_HINT)
+        prefs.remove(Keys.KEYCLOAK_ADMIN_HINT)
+        prefs.remove(Keys.KEYCLOAK_PROFILE_NAME)
+        prefs.remove(Keys.KEYCLOAK_GRADE_LEVEL)
     }
 }

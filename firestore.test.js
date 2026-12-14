@@ -398,7 +398,7 @@ test("Classrooms & join codes: teacher creates class+code, student looks up code
       .get()
   );
 
-  // Teacher revokes Alice's checkmark on brick_1
+  // Teacher writes authoritative review to teacherReviews.brick_1 (REJECTED with feedback)
   await assertSucceeds(
     teacherDb
       .collection("classrooms")
@@ -406,7 +406,7 @@ test("Classrooms & join codes: teacher creates class+code, student looks up code
       .collection("studentProgress")
       .doc(ALICE_UID)
       .update({
-        "brickStates.brick_1": {
+        "teacherReviews.brick_1": {
           brickKey: "brick_1",
           deckCloudId: "deck_shared_1",
           status: "IN_PROGRESS",
@@ -419,7 +419,7 @@ test("Classrooms & join codes: teacher creates class+code, student looks up code
       })
   );
 
-  // Teacher confirms brick_1 as MASTERED without teacherFeedback
+  // Teacher confirms brick_1 as MASTERED via teacherReviews without teacherFeedback
   await assertSucceeds(
     teacherDb
       .collection("classrooms")
@@ -427,7 +427,7 @@ test("Classrooms & join codes: teacher creates class+code, student looks up code
       .collection("studentProgress")
       .doc(ALICE_UID)
       .update({
-        "brickStates.brick_1": {
+        "teacherReviews.brick_1": {
           brickKey: "brick_1",
           deckCloudId: "deck_shared_1",
           status: "MASTERED",
@@ -437,5 +437,75 @@ test("Classrooms & join codes: teacher creates class+code, student looks up code
         progressPercent: 100,
         updatedAt: new Date(Date.now() - 100),
       })
+  );
+
+  // Student Alice CANNOT forge teacherReviews on update
+  await assertFails(
+    aliceDb
+      .collection("classrooms")
+      .doc("class_101")
+      .collection("studentProgress")
+      .doc(ALICE_UID)
+      .update({
+        "teacherReviews.brick_1": {
+          brickKey: "brick_1",
+          deckCloudId: "deck_shared_1",
+          status: "MASTERED",
+          teacherReview: "CONFIRMED",
+          updatedAt: Date.now(),
+        },
+        updatedAt: new Date(Date.now() - 50),
+      })
+  );
+
+  // Already-enrolled Alice CANNOT inject Bob into classroom memberUids
+  await assertFails(
+    aliceDb.collection("classrooms").doc("class_101").update({
+      memberUids: [ALICE_UID, BOB_UID],
+      updatedAt: new Date(Date.now() - 40),
+    })
+  );
+
+  // Non-member Bob CANNOT create studentProgress directly in class_101
+  await assertFails(
+    bobDb
+      .collection("classrooms")
+      .doc("class_101")
+      .collection("studentProgress")
+      .doc(BOB_UID)
+      .set({
+        studentUid: BOB_UID,
+        teacherId: TEACHER_UID,
+        studentName: "Bob",
+        progressPercent: 100,
+        completedOutsideApp: true,
+        teacherNote: "Gefälscht",
+        updatedAt: new Date(Date.now() - 30),
+      })
+  );
+
+  // Admin-only claim cannot create teacher classrooms or orphan join codes
+  await assertFails(
+    adminDb.collection("classrooms").doc("class_admin_fake").set({
+      classId: "class_admin_fake",
+      teacherId: "admin_001",
+      teacherName: "Admin",
+      name: "Admin Fake Class",
+      subject: "Informatik",
+      joinCode: "ADM-999",
+      memberUids: [],
+      createdAt: new Date(Date.now() - 20),
+      updatedAt: new Date(Date.now() - 20),
+    })
+  );
+  await assertFails(
+    teacherDb.collection("classroomCodes").doc("ORPHAN-1").set({
+      joinCode: "ORPHAN-1",
+      classId: "nonexistent_class",
+      teacherId: TEACHER_UID,
+      name: "Orphan",
+      subject: "Informatik",
+      createdAt: new Date(Date.now() - 10),
+    })
   );
 });

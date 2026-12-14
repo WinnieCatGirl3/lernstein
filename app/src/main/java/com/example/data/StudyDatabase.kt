@@ -105,19 +105,24 @@ abstract class StudyDatabase : RoomDatabase() {
     abstract fun studyDao(): StudyDao
 
     companion object {
-        @Volatile
-        private var instance: StudyDatabase? = null
+        private val instances = mutableMapOf<String, StudyDatabase>()
 
-        fun getInstance(context: Context): StudyDatabase =
-            instance ?: synchronized(this) {
-                instance ?: Room.databaseBuilder(
-                    context.applicationContext,
-                    StudyDatabase::class.java,
-                    "lernstein_db"
-                )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
-                    .build()
-                    .also { instance = it }
+        fun getInstance(context: Context, userId: String = ""): StudyDatabase {
+            val safeKey = userId.trim()
+                .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+                .take(64)
+            val dbName = if (safeKey.isBlank()) "lernstein_db" else "lernstein_db_$safeKey"
+            return synchronized(this) {
+                instances.getOrPut(dbName) {
+                    Room.databaseBuilder(
+                        context.applicationContext,
+                        StudyDatabase::class.java,
+                        dbName
+                    )
+                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                        .build()
+                }
             }
+        }
     }
 }

@@ -3,8 +3,10 @@ package com.example
 import com.example.ai.QuizQuestion
 import com.example.auth.KeycloakClaimsExtractor
 import com.example.data.BrickStatus
+import com.example.data.FirestoreClassStudentProgress
 import com.example.data.StudentBrickState
 import com.example.data.TeacherBrickReview
+import com.example.data.extractStudentBrickStates
 import com.example.data.resolveStudentBrickState
 import com.example.data.sanitizeCloudKey
 import com.example.ui.components.shuffled
@@ -121,6 +123,83 @@ class LernsteinLogicUnitTest {
 
         val missing = resolveStudentBrickState(states, "non_existent_brick", "deck_cloud_1")
         assertNull(missing)
+    }
+
+    @Test
+    fun extractStudentBrickStates_ignoresSpoofedBrickStateReviewsAndUsesTeacherReviews() {
+        val progress = FirestoreClassStudentProgress(
+            studentUid = "alice_123",
+            teacherId = "teacher_789",
+            studentName = "Alice",
+            brickStates = mapOf(
+                "brick_1" to mapOf(
+                    "brickKey" to "brick_1",
+                    "deckCloudId" to "deck_1",
+                    "status" to "MASTERED",
+                    "teacherReview" to "CONFIRMED",
+                    "teacherFeedback" to "Gefälscht",
+                    "updatedAt" to 100L
+                )
+            ),
+            teacherReviews = mapOf(
+                "brick_1" to mapOf(
+                    "brickKey" to "brick_1",
+                    "deckCloudId" to "deck_1",
+                    "status" to "IN_PROGRESS",
+                    "teacherReview" to "REJECTED",
+                    "teacherFeedback" to "Bitte nochmal üben",
+                    "updatedAt" to 200L
+                )
+            )
+        )
+
+        val states = extractStudentBrickStates(progress)
+        val state = states["brick_1"]
+        assertNotNull(state)
+        assertEquals(TeacherBrickReview.REJECTED, state?.teacherReview)
+        assertEquals("Bitte nochmal üben", state?.teacherFeedback)
+        assertEquals(BrickStatus.IN_PROGRESS, state?.status)
+
+        val spoofOnlyProgress = FirestoreClassStudentProgress(
+            studentUid = "alice_123",
+            teacherId = "teacher_789",
+            studentName = "Alice",
+            brickStates = progress.brickStates,
+            teacherReviews = null
+        )
+        val spoofOnlyState = extractStudentBrickStates(spoofOnlyProgress)["brick_1"]
+        assertEquals(TeacherBrickReview.NONE, spoofOnlyState?.teacherReview)
+        assertNull(spoofOnlyState?.teacherFeedback)
+    }
+
+    @Test
+    fun keycloakClaimsExtractor_ignoresNestedSubgroupsAndThirdPartyClients() {
+        val untrustedClaims = KeycloakClaimsExtractor.extract(
+            profileMap = mapOf(
+                "name" to "Student User",
+                "groups" to listOf("/projects/admin", "/Klassen/teacher-ag/10a"),
+                "resource_access" to mapOf(
+                    "other-service" to mapOf("roles" to listOf("admin", "teacher"))
+                ),
+                "realm_access" to mapOf("roles" to listOf("student"))
+            ),
+            idTokenJwt = null,
+            fallbackDisplayName = null
+        )
+        assertFalse(untrustedClaims.hasAdminRole)
+        assertFalse(untrustedClaims.hasTeacherRole)
+
+        val lernsteinClientClaims = KeycloakClaimsExtractor.extract(
+            profileMap = mapOf(
+                "name" to "Lernstein Admin",
+                "resource_access" to mapOf(
+                    "lernstein-android" to mapOf("roles" to listOf("admin"))
+                )
+            ),
+            idTokenJwt = null,
+            fallbackDisplayName = null
+        )
+        assertTrue(lernsteinClientClaims.hasAdminRole)
     }
 }
 

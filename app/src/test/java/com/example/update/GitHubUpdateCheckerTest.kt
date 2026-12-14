@@ -7,11 +7,26 @@ import org.junit.Test
 
 class GitHubUpdateCheckerTest {
     @Test
-    fun normalizeRepoSlug_handlesFullUrlsAndPlainSlugs() {
+    fun normalizeRepoSlug_handlesFullUrlsAndRejectsInjection() {
         assertEquals("owner/repo", GitHubUpdateChecker.normalizeRepoSlug("owner/repo"))
         assertEquals("owner/repo", GitHubUpdateChecker.normalizeRepoSlug("https://github.com/owner/repo"))
         assertEquals("owner/repo", GitHubUpdateChecker.normalizeRepoSlug("https://github.com/owner/repo.git/"))
         assertEquals("", GitHubUpdateChecker.normalizeRepoSlug("invalid"))
+        assertEquals("", GitHubUpdateChecker.normalizeRepoSlug("owner/repo?tab=1"))
+        assertEquals("", GitHubUpdateChecker.normalizeRepoSlug("owner/repo#frag"))
+        assertEquals("", GitHubUpdateChecker.normalizeRepoSlug("../evil/repo"))
+        assertEquals("", GitHubUpdateChecker.normalizeRepoSlug("owner/repo/extra"))
+    }
+
+    @Test
+    fun isTrustedGitHubUrl_allowsOnlyHttpsGitHubHosts() {
+        assertTrue(GitHubUpdateChecker.isTrustedGitHubUrl("https://github.com/owner/repo/releases/latest"))
+        assertTrue(GitHubUpdateChecker.isTrustedGitHubUrl("https://objects.githubusercontent.com/github-production-release-asset/app.apk"))
+        assertFalse(GitHubUpdateChecker.isTrustedGitHubUrl("http://github.com/owner/repo/releases"))
+        assertFalse(GitHubUpdateChecker.isTrustedGitHubUrl("https://evil.example/app.apk"))
+        assertFalse(GitHubUpdateChecker.isTrustedGitHubUrl("https://github.com@evil.example/app.apk"))
+        assertFalse(GitHubUpdateChecker.isTrustedGitHubUrl("file:///sdcard/app.apk"))
+        assertFalse(GitHubUpdateChecker.isTrustedGitHubUrl("javascript:alert(1)"))
     }
 
     @Test
