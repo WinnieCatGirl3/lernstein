@@ -115,6 +115,27 @@ data class StudentBrickState(
     val updatedAt: Long = 0L
 )
 
+fun sanitizeCloudKey(raw: String): String =
+    raw.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(128)
+
+fun resolveStudentBrickState(
+    states: Map<String, StudentBrickState>,
+    brickKey: String,
+    deckCloudId: String = ""
+): StudentBrickState? {
+    if (states.isEmpty() || brickKey.isBlank()) return null
+    states[brickKey]?.let { return it }
+    val safeKey = sanitizeCloudKey(brickKey)
+    states[safeKey]?.let { return it }
+    val safeDeckId = sanitizeCloudKey(deckCloudId)
+    return states.values.firstOrNull { state ->
+        sanitizeCloudKey(state.brickKey) == safeKey &&
+            (safeDeckId.isBlank() || state.deckCloudId.isBlank() || sanitizeCloudKey(state.deckCloudId) == safeDeckId)
+    } ?: states.values.firstOrNull { state ->
+        sanitizeCloudKey(state.brickKey) == safeKey
+    }
+}
+
 fun decodeStudentBrickStates(rawJson: String): Map<String, StudentBrickState> {
     if (rawJson.isBlank()) return emptyMap()
     return runCatching {

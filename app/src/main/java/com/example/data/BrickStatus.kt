@@ -43,7 +43,8 @@ enum class BrickLayoutMode {
 
 enum class UserRole {
     STUDENT,
-    TEACHER
+    TEACHER,
+    ADMIN
 }
 
 enum class LearningFocusMode {

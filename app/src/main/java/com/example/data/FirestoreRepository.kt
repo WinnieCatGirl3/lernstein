@@ -322,17 +322,21 @@ class FirestoreRepository(
                                 val classDocId = classroom.classId.ifBlank { classroom.id }
                                 val classRef = db.collection("classrooms").document(classDocId)
                                 val progressFlow = classRef.collection("studentProgress")
-                                    .whereEqualTo("studentUid", uid)
+                                    .document(uid)
                                     .snapshots()
-                                    .map { progressSnap ->
-                                        progressSnap.documents.firstOrNull()?.toObject(
-                                            FirestoreClassStudentProgress::class.java,
-                                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                                        )
+                                    .map { progressDoc ->
+                                        if (!progressDoc.exists()) {
+                                            null
+                                        } else {
+                                            progressDoc.toObject(
+                                                FirestoreClassStudentProgress::class.java,
+                                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                                            )
+                                        }
                                     }
                                     .catch { e ->
                                         if (e is CancellationException) throw e
-                                        handleFirestoreError(e, OperationType.LIST, "classrooms/$classDocId/studentProgress")
+                                        handleFirestoreError(e, OperationType.GET, "classrooms/$classDocId/studentProgress/$uid")
                                         emit(null)
                                     }
 
@@ -428,7 +432,8 @@ class FirestoreRepository(
         schoolDomain: String?,
         schoolClass: String?,
         learningFocus: String,
-        allowTeacherRoleWrite: Boolean = false
+        allowTeacherRoleWrite: Boolean = false,
+        allowAdminRoleWrite: Boolean = false
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
         val docRef = db.collection("users").document(uid)
@@ -437,7 +442,13 @@ class FirestoreRepository(
             val snapshot = docRef.get().await()
             val cleanName = displayName.trim().ifBlank { "Lernstein Nutzer" }.take(80)
             val cleanEmail = email.trim().ifBlank { "unknown@lernstein.app" }.take(120)
-            val cleanRole = if (allowTeacherRoleWrite && role == "teacher") "teacher" else "student"
+            val cleanRole = when {
+                allowAdminRoleWrite && role == "admin" -> "admin"
+                allowTeacherRoleWrite && role == "teacher" -> "teacher"
+                else -> "student"
+            }
+            val allowRoleChange = (allowAdminRoleWrite && cleanRole == "admin") ||
+                (allowTeacherRoleWrite && cleanRole == "teacher")
             val cleanFocus = if (learningFocus in listOf("balanced", "exam", "step_by_step")) learningFocus else "balanced"
 
             if (!snapshot.exists()) {
@@ -463,7 +474,7 @@ class FirestoreRepository(
                     "learningFocus" to cleanFocus,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                if (allowTeacherRoleWrite) {
+                if (allowRoleChange) {
                     updatePayload["role"] = cleanRole
                 }
                 if (!schoolDomain.isNullOrBlank()) {
@@ -794,6 +805,7 @@ class FirestoreRepository(
                 )
                 docRef.set(payload).await()
             } else {
+                val targetRef = existing.documents.first().reference
                 val updatePayload = mutableMapOf<String, Any>(
                     "brickStates.$safeBrickKey" to entryMap,
                     "progressPercent" to overallProgressPercent.coerceIn(0, 100),
@@ -802,7 +814,7 @@ class FirestoreRepository(
                 if (studentName.isNotBlank()) {
                     updatePayload["studentName"] = studentName.trim().take(80)
                 }
-                docRef.update(updatePayload).await()
+                targetRef.update(updatePayload).await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {

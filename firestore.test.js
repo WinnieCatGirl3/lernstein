@@ -367,6 +367,37 @@ test("Classrooms & join codes: teacher creates class+code, student looks up code
       })
   );
 
+  // Reject self-promotion to admin without admin custom claim
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      role: "admin",
+      updatedAt: new Date(Date.now() - 425),
+    })
+  );
+
+  // Admin custom claim allows creating/updating role: "admin"
+  const adminDb = testEnv.authenticatedContext("admin_001", { role: "admin" }).firestore();
+  await assertSucceeds(
+    adminDb.collection("users").doc("admin_001").set({
+      userId: "admin_001",
+      displayName: "System Admin",
+      email: "admin@school.de",
+      role: "admin",
+      createdAt: new Date(Date.now() - 1000),
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Reading non-existent studentProgress doc by student owner succeeds safely
+  await assertSucceeds(
+    bobDb
+      .collection("classrooms")
+      .doc("class_101")
+      .collection("studentProgress")
+      .doc(BOB_UID)
+      .get()
+  );
+
   // Teacher revokes Alice's checkmark on brick_1
   await assertSucceeds(
     teacherDb
@@ -385,6 +416,26 @@ test("Classrooms & join codes: teacher creates class+code, student looks up code
         },
         progressPercent: 0,
         updatedAt: new Date(Date.now() - 200),
+      })
+  );
+
+  // Teacher confirms brick_1 as MASTERED without teacherFeedback
+  await assertSucceeds(
+    teacherDb
+      .collection("classrooms")
+      .doc("class_101")
+      .collection("studentProgress")
+      .doc(ALICE_UID)
+      .update({
+        "brickStates.brick_1": {
+          brickKey: "brick_1",
+          deckCloudId: "deck_shared_1",
+          status: "MASTERED",
+          teacherReview: "CONFIRMED",
+          updatedAt: Date.now(),
+        },
+        progressPercent: 100,
+        updatedAt: new Date(Date.now() - 100),
       })
   );
 });

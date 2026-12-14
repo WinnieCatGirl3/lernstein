@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Class
@@ -362,18 +363,29 @@ fun RoleProfileSheetContent(
                             }
                         }
 
-                        val roleLabel = if (profile.role == UserRole.TEACHER) {
-                            stringResource(R.string.role_teacher)
-                        } else {
-                            stringResource(R.string.role_student)
+                        val roleLabel = when (profile.role) {
+                            UserRole.ADMIN -> stringResource(R.string.role_admin)
+                            UserRole.TEACHER -> stringResource(R.string.role_teacher)
+                            UserRole.STUDENT -> stringResource(R.string.role_student)
+                        }
+                        val roleBadgeContainer = when (profile.role) {
+                            UserRole.ADMIN -> MaterialTheme.colorScheme.tertiaryContainer
+                            UserRole.TEACHER -> MaterialTheme.colorScheme.primaryContainer
+                            UserRole.STUDENT -> MaterialTheme.colorScheme.secondaryContainer
+                        }
+                        val roleBadgeContent = when (profile.role) {
+                            UserRole.ADMIN -> MaterialTheme.colorScheme.onTertiaryContainer
+                            UserRole.TEACHER -> MaterialTheme.colorScheme.onPrimaryContainer
+                            UserRole.STUDENT -> MaterialTheme.colorScheme.onSecondaryContainer
+                        }
+                        val roleBadgeIcon = when (profile.role) {
+                            UserRole.ADMIN -> Icons.Rounded.AdminPanelSettings
+                            UserRole.TEACHER -> Icons.Rounded.Groups
+                            UserRole.STUDENT -> Icons.Rounded.VerifiedUser
                         }
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = if (profile.role == UserRole.TEACHER) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            },
+                            color = roleBadgeContainer,
                             modifier = Modifier.testTag("role_badge_${profile.role.name.lowercase()}")
                         ) {
                             Row(
@@ -382,46 +394,50 @@ fun RoleProfileSheetContent(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (profile.role == UserRole.TEACHER) Icons.Rounded.Groups else Icons.Rounded.VerifiedUser,
+                                    imageVector = roleBadgeIcon,
                                     contentDescription = null,
-                                    tint = if (profile.role == UserRole.TEACHER) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    },
+                                    tint = roleBadgeContent,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
                                     text = stringResource(R.string.profile_role_badge, roleLabel),
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = if (profile.role == UserRole.TEACHER) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    }
+                                    color = roleBadgeContent
                                 )
                             }
                         }
                     }
 
-                    if (keycloakPendingTeacherRole && currentUser != null) {
+                    if (profile.role == UserRole.ADMIN && currentUser != null) {
                         val copiedUidMsg = stringResource(R.string.role_uid_copied)
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("keycloak_pending_teacher_banner")
+                                .testTag("admin_system_info_card")
                         ) {
                             Column(
                                 modifier = Modifier.padding(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = stringResource(R.string.role_keycloak_pending_hint, currentUser.uid),
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = stringResource(R.string.admin_system_info_title),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                     color = MaterialTheme.colorScheme.onTertiaryContainer
                                 )
+                                Text(
+                                    text = stringResource(R.string.admin_uid_label, currentUser.uid),
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                                if (keycloakPendingTeacherRole) {
+                                    Text(
+                                        text = stringResource(R.string.role_keycloak_pending_hint, currentUser.uid),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                                    )
+                                }
                                 OutlinedButton(
                                     onClick = {
                                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -519,7 +535,7 @@ fun RoleProfileSheetContent(
                             .testTag("profile_name_input")
                     )
 
-                    if (profile.role != UserRole.TEACHER) {
+                    if (profile.role == UserRole.STUDENT) {
                         OutlinedTextField(
                             value = profile.gradeLevel,
                             onValueChange = {},
@@ -618,47 +634,70 @@ fun RoleProfileSheetContent(
                 }
             }
 
-            // 4. Quick Action Button (Klasse beitreten / Klassen verwalten)
-            if (profile.role == UserRole.TEACHER) {
-                Button(
-                    onClick = onOpenClassManagement,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .minimumInteractiveComponentSize()
-                        .testTag("open_class_management_from_sheet")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Groups,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.teacher_open_classes))
+            // 4. Quick Action Button (Admin-Einstellungen / Klassen verwalten / Klasse beitreten)
+            when (profile.role) {
+                UserRole.ADMIN -> {
+                    Button(
+                        onClick = { selectedSubTab = 1 },
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("open_admin_settings_from_sheet")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Security,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.admin_open_settings))
+                    }
                 }
-            } else {
-                Button(
-                    onClick = { showJoinDialog = true },
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .minimumInteractiveComponentSize()
-                        .testTag("student_join_class_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PersonAdd,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.teacher_join_class))
+                UserRole.TEACHER -> {
+                    Button(
+                        onClick = onOpenClassManagement,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("open_class_management_from_sheet")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Groups,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.teacher_open_classes))
+                    }
+                }
+                UserRole.STUDENT -> {
+                    Button(
+                        onClick = { showJoinDialog = true },
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("student_join_class_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PersonAdd,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.teacher_join_class))
+                    }
                 }
             }
         } else {
             // Einstellungen Tab
             SettingsTabContent(
+                isAdmin = profile.role == UserRole.ADMIN,
                 updateSettings = updateSettings,
                 isCheckingUpdates = isCheckingUpdates,
                 updateCheckResult = updateCheckResult,
@@ -689,6 +728,7 @@ fun RoleProfileSheetContent(
 
 @Composable
 private fun SettingsTabContent(
+    isAdmin: Boolean,
     updateSettings: UpdateSettingsConfig,
     isCheckingUpdates: Boolean,
     updateCheckResult: UpdateCheckResult?,
@@ -765,21 +805,23 @@ private fun SettingsTabContent(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_build_label),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "#${BuildConfig.VERSION_CODE}",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                if (isAdmin) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_build_label),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "#${BuildConfig.VERSION_CODE}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
         }
@@ -838,20 +880,22 @@ private fun SettingsTabContent(
                     )
                 }
 
-                OutlinedTextField(
-                    value = repoInput,
-                    onValueChange = {
-                        repoInput = it
-                        onGitHubRepoChange(it)
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    label = { Text(stringResource(R.string.settings_github_repo_label)) },
-                    placeholder = { Text(stringResource(R.string.settings_github_repo_hint)) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("github_repo_input")
-                )
+                if (isAdmin) {
+                    OutlinedTextField(
+                        value = repoInput,
+                        onValueChange = {
+                            repoInput = it
+                            onGitHubRepoChange(it)
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        label = { Text(stringResource(R.string.settings_github_repo_label)) },
+                        placeholder = { Text(stringResource(R.string.settings_github_repo_hint)) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("github_repo_input")
+                    )
+                }
 
                 Button(
                     onClick = { onCheckUpdatesNow(repoInput) },
@@ -1072,323 +1116,325 @@ private fun SettingsTabContent(
             }
         }
 
-        // 4. Keycloak / OIDC Settings Card
-        val context = LocalContext.current
-        val scope = rememberCoroutineScope()
-        val preferences = remember(context) { UserPreferencesRepository(context) }
-        val savedOidcProviderId by preferences.oidcProviderId.collectAsStateWithLifecycle(
-            initialValue = BuildConfig.OIDC_PROVIDER_ID.ifBlank { "oidc.keycloak" }
-        )
-        var oidcInput by rememberSaveable(savedOidcProviderId) {
-            mutableStateOf(savedOidcProviderId)
-        }
-        val callbackUrl = remember(context) { resolveFirebaseAuthCallbackUrl(context) }
-
-        Card(
-            shape = RoundedCornerShape(22.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("settings_oidc_card")
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.VpnKey,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.auth_oidc_dialog_title),
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                OutlinedTextField(
-                    value = oidcInput,
-                    onValueChange = { oidcInput = it },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    label = { Text(stringResource(R.string.auth_oidc_provider_label)) },
-                    placeholder = { Text(stringResource(R.string.auth_oidc_provider_hint)) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("settings_oidc_provider_input")
-                )
-
-                Text(
-                    text = "${stringResource(R.string.auth_oidc_callback_label)} $callbackUrl",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                OutlinedButton(
-                    onClick = {
-                        val normalized = normalizeOidcProviderId(oidcInput)
-                        oidcInput = normalized
-                        scope.launch { preferences.setOidcProviderId(normalized) }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                        .testTag("settings_save_oidc_button")
-                ) {
-                    Text(stringResource(R.string.action_save))
-                }
+        if (isAdmin) {
+            // 4. Keycloak / OIDC Settings Card (Admin-only)
+            val context = LocalContext.current
+            val scope = rememberCoroutineScope()
+            val preferences = remember(context) { UserPreferencesRepository(context) }
+            val savedOidcProviderId by preferences.oidcProviderId.collectAsStateWithLifecycle(
+                initialValue = BuildConfig.OIDC_PROVIDER_ID.ifBlank { "oidc.keycloak" }
+            )
+            var oidcInput by rememberSaveable(savedOidcProviderId) {
+                mutableStateOf(savedOidcProviderId)
             }
-        }
+            val callbackUrl = remember(context) { resolveFirebaseAuthCallbackUrl(context) }
 
-        // 5. Firebase App Check Diagnostics & Debug Token Card
-        var diagnostics by remember(context) { mutableStateOf(getAppCheckDiagnostics(context)) }
-        var customDebugTokenInput by rememberSaveable { mutableStateOf("") }
-        var isTestingAppCheck by remember { mutableStateOf(false) }
-        var appCheckTestStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
-
-        val providerModeText = when (diagnostics.source) {
-            AppCheckProviderSource.INTENT_EXTRA -> stringResource(R.string.settings_appcheck_mode_intent)
-            AppCheckProviderSource.CI_SECRET -> stringResource(R.string.settings_appcheck_mode_ci)
-            AppCheckProviderSource.MANUAL_OVERRIDE -> stringResource(R.string.settings_appcheck_mode_manual)
-            AppCheckProviderSource.LOCAL_GENERATED -> stringResource(R.string.settings_appcheck_mode_local)
-            AppCheckProviderSource.RECAPTCHA_ENTERPRISE -> stringResource(R.string.settings_appcheck_mode_recaptcha)
-            AppCheckProviderSource.UNINITIALIZED -> stringResource(R.string.settings_appcheck_mode_unknown)
-        }
-        val tokenCopiedToast = stringResource(R.string.settings_appcheck_token_copied)
-        val tokenValidMessage = stringResource(R.string.settings_appcheck_test_ok)
-
-        Card(
-            shape = RoundedCornerShape(22.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("settings_appcheck_card")
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_oidc_card")
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Security,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.settings_appcheck_section),
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VpnKey,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.auth_oidc_dialog_title),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                    OutlinedTextField(
+                        value = oidcInput,
+                        onValueChange = { oidcInput = it },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        label = { Text(stringResource(R.string.auth_oidc_provider_label)) },
+                        placeholder = { Text(stringResource(R.string.auth_oidc_provider_hint)) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_oidc_provider_input")
+                    )
+
                     Text(
-                        text = stringResource(R.string.settings_appcheck_mode_label),
+                        text = "${stringResource(R.string.auth_oidc_callback_label)} $callbackUrl",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
-                    ) {
-                        Text(
-                            text = providerModeText,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                                .testTag("settings_appcheck_mode_value")
-                        )
-                    }
-                }
-
-                if (diagnostics.isDebugBuild && !diagnostics.debugToken.isNullOrBlank()) {
-                    val activeToken = diagnostics.debugToken.orEmpty()
-                    Text(
-                        text = stringResource(R.string.settings_appcheck_token_label),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = activeToken,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                                .testTag("settings_appcheck_token_value")
-                        )
-                    }
 
                     OutlinedButton(
                         onClick = {
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            clipboard?.setPrimaryClip(ClipData.newPlainText("Firebase App Check Debug Token", activeToken))
-                            Toast.makeText(context, tokenCopiedToast, Toast.LENGTH_SHORT).show()
+                            val normalized = normalizeOidcProviderId(oidcInput)
+                            oidcInput = normalized
+                            scope.launch { preferences.setOidcProviderId(normalized) }
                         },
                         modifier = Modifier
                             .fillMaxWidth()
                             .minimumInteractiveComponentSize()
-                            .testTag("settings_appcheck_copy_button")
+                            .testTag("settings_save_oidc_button")
+                    ) {
+                        Text(stringResource(R.string.action_save))
+                    }
+                }
+            }
+
+            // 5. Firebase App Check Diagnostics & Debug Token Card (Admin-only)
+            var diagnostics by remember(context) { mutableStateOf(getAppCheckDiagnostics(context)) }
+            var customDebugTokenInput by rememberSaveable { mutableStateOf("") }
+            var isTestingAppCheck by remember { mutableStateOf(false) }
+            var appCheckTestStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+            val providerModeText = when (diagnostics.source) {
+                AppCheckProviderSource.INTENT_EXTRA -> stringResource(R.string.settings_appcheck_mode_intent)
+                AppCheckProviderSource.CI_SECRET -> stringResource(R.string.settings_appcheck_mode_ci)
+                AppCheckProviderSource.MANUAL_OVERRIDE -> stringResource(R.string.settings_appcheck_mode_manual)
+                AppCheckProviderSource.LOCAL_GENERATED -> stringResource(R.string.settings_appcheck_mode_local)
+                AppCheckProviderSource.RECAPTCHA_ENTERPRISE -> stringResource(R.string.settings_appcheck_mode_recaptcha)
+                AppCheckProviderSource.UNINITIALIZED -> stringResource(R.string.settings_appcheck_mode_unknown)
+            }
+            val tokenCopiedToast = stringResource(R.string.settings_appcheck_token_copied)
+            val tokenValidMessage = stringResource(R.string.settings_appcheck_test_ok)
+
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_appcheck_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.ContentCopy,
+                            imageVector = Icons.Rounded.Security,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(stringResource(R.string.settings_appcheck_copy_token))
+                        Text(
+                            text = stringResource(R.string.settings_appcheck_section),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                     }
-
-                    Text(
-                        text = stringResource(R.string.settings_appcheck_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    OutlinedTextField(
-                        value = customDebugTokenInput,
-                        onValueChange = { customDebugTokenInput = it },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        label = { Text(stringResource(R.string.settings_appcheck_custom_label)) },
-                        placeholder = { Text(stringResource(R.string.settings_appcheck_custom_hint)) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("settings_appcheck_custom_input")
-                    )
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedButton(
-                            onClick = {
-                                if (saveCustomAppCheckDebugToken(context, customDebugTokenInput)) {
-                                    customDebugTokenInput = ""
-                                    diagnostics = getAppCheckDiagnostics(context)
-                                    appCheckTestStatus = null
-                                }
-                            },
-                            enabled = customDebugTokenInput.isNotBlank(),
-                            modifier = Modifier
-                                .weight(1f)
-                                .minimumInteractiveComponentSize()
-                                .testTag("settings_appcheck_save_button")
+                        Text(
+                            text = stringResource(R.string.settings_appcheck_mode_label),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
                         ) {
                             Text(
-                                text = stringResource(R.string.settings_appcheck_save_token),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = providerModeText,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .testTag("settings_appcheck_mode_value")
                             )
                         }
-                        if (diagnostics.source == AppCheckProviderSource.MANUAL_OVERRIDE) {
+                    }
+
+                    if (diagnostics.isDebugBuild && !diagnostics.debugToken.isNullOrBlank()) {
+                        val activeToken = diagnostics.debugToken.orEmpty()
+                        Text(
+                            text = stringResource(R.string.settings_appcheck_token_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = activeToken,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    .testTag("settings_appcheck_token_value")
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                clipboard?.setPrimaryClip(ClipData.newPlainText("Firebase App Check Debug Token", activeToken))
+                                Toast.makeText(context, tokenCopiedToast, Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_appcheck_copy_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.settings_appcheck_copy_token))
+                        }
+
+                        Text(
+                            text = stringResource(R.string.settings_appcheck_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        OutlinedTextField(
+                            value = customDebugTokenInput,
+                            onValueChange = { customDebugTokenInput = it },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            label = { Text(stringResource(R.string.settings_appcheck_custom_label)) },
+                            placeholder = { Text(stringResource(R.string.settings_appcheck_custom_hint)) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_appcheck_custom_input")
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             OutlinedButton(
                                 onClick = {
-                                    resetAppCheckDebugToken(context)
-                                    diagnostics = getAppCheckDiagnostics(context)
-                                    appCheckTestStatus = null
+                                    if (saveCustomAppCheckDebugToken(context, customDebugTokenInput)) {
+                                        customDebugTokenInput = ""
+                                        diagnostics = getAppCheckDiagnostics(context)
+                                        appCheckTestStatus = null
+                                    }
                                 },
+                                enabled = customDebugTokenInput.isNotBlank(),
                                 modifier = Modifier
+                                    .weight(1f)
                                     .minimumInteractiveComponentSize()
-                                    .testTag("settings_appcheck_reset_button")
+                                    .testTag("settings_appcheck_save_button")
                             ) {
-                                Text(stringResource(R.string.settings_appcheck_reset_token))
+                                Text(
+                                    text = stringResource(R.string.settings_appcheck_save_token),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (diagnostics.source == AppCheckProviderSource.MANUAL_OVERRIDE) {
+                                OutlinedButton(
+                                    onClick = {
+                                        resetAppCheckDebugToken(context)
+                                        diagnostics = getAppCheckDiagnostics(context)
+                                        appCheckTestStatus = null
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("settings_appcheck_reset_button")
+                                ) {
+                                    Text(stringResource(R.string.settings_appcheck_reset_token))
+                                }
                             }
                         }
                     }
-                }
 
-                Button(
-                    onClick = {
-                        scope.launch {
-                            isTestingAppCheck = true
-                            appCheckTestStatus = null
-                            val res = verifyAppCheckToken(forceRefresh = true)
-                            appCheckTestStatus = res.fold(
-                                onSuccess = { true to tokenValidMessage },
-                                onFailure = { err ->
-                                    false to (err.localizedMessage ?: "App Check fehlgeschlagen")
-                                }
-                            )
-                            isTestingAppCheck = false
-                        }
-                    },
-                    enabled = !isTestingAppCheck,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .minimumInteractiveComponentSize()
-                        .testTag("settings_appcheck_test_button")
-                ) {
-                    if (isTestingAppCheck) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(stringResource(R.string.settings_appcheck_testing))
-                    } else {
-                        Text(stringResource(R.string.settings_appcheck_test_button))
-                    }
-                }
-
-                appCheckTestStatus?.let { (ok, statusMsg) ->
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (ok) {
-                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
-                        } else {
-                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f)
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                isTestingAppCheck = true
+                                appCheckTestStatus = null
+                                val res = verifyAppCheckToken(forceRefresh = true)
+                                appCheckTestStatus = res.fold(
+                                    onSuccess = { true to tokenValidMessage },
+                                    onFailure = { err ->
+                                        false to (err.localizedMessage ?: "App Check fehlgeschlagen")
+                                    }
+                                )
+                                isTestingAppCheck = false
+                            }
                         },
+                        enabled = !isTestingAppCheck,
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("settings_appcheck_test_result")
+                            .height(48.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("settings_appcheck_test_button")
                     ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        if (isTestingAppCheck) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.settings_appcheck_testing))
+                        } else {
+                            Text(stringResource(R.string.settings_appcheck_test_button))
+                        }
+                    }
+
+                    appCheckTestStatus?.let { (ok, statusMsg) ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (ok) {
+                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                            } else {
+                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_appcheck_test_result")
                         ) {
-                            Icon(
-                                imageVector = if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
-                                contentDescription = null,
-                                tint = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = statusMsg,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (ok) {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onErrorContainer
-                                }
-                            )
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = statusMsg,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (ok) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    }
+                                )
+                            }
                         }
                     }
                 }

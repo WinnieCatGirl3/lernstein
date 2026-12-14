@@ -53,18 +53,16 @@ interface StudyDao {
     @Query("SELECT * FROM learning_bricks WHERE deckId = :deckId ORDER BY orderIndex ASC")
     suspend fun getBricksForDeck(deckId: Long): List<LearningBrickEntity>
 
-    @Query("UPDATE learning_bricks SET cachedHelpJson = :helpJson, updatedAt = :updatedAt WHERE id = :brickId")
+    @Query("UPDATE learning_bricks SET cachedHelpJson = :helpJson WHERE id = :brickId")
     suspend fun updateBrickHelp(
         brickId: Long,
-        helpJson: String,
-        updatedAt: Long = System.currentTimeMillis()
+        helpJson: String
     )
 
-    @Query("UPDATE learning_bricks SET cachedQuizJson = :quizJson, updatedAt = :updatedAt WHERE id = :brickId")
+    @Query("UPDATE learning_bricks SET cachedQuizJson = :quizJson WHERE id = :brickId")
     suspend fun updateBrickQuiz(
         brickId: Long,
-        quizJson: String,
-        updatedAt: Long = System.currentTimeMillis()
+        quizJson: String
     )
 
     @Query("UPDATE study_decks SET classRoomId = :classRoomId WHERE id = :deckId")

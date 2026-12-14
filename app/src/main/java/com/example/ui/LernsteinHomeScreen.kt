@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -46,6 +48,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddAPhoto
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -70,6 +73,7 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -140,6 +144,7 @@ import com.example.data.ClassRoomWithDetails
 import com.example.data.DeckWithBricks
 import com.example.data.LearningFocusMode
 import com.example.data.MainNavTab
+import com.example.data.TeacherBrickReview
 import com.example.data.UploadMaterialKind
 import com.example.data.UserProfileConfig
 import com.example.data.UserRole
@@ -2191,32 +2196,135 @@ private fun StudentClassesView(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(details.decks, key = { it.id }) { deck ->
+                            val brickColors = LocalBrickColors.current
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                details.decks.forEach { deck ->
+                                    val fullDeck = allDecks.firstOrNull { it.deck.id == deck.id }
+                                    val bricks = fullDeck?.bricks.orEmpty().sortedBy { it.orderIndex }
+                                    val masteredCount = bricks.count { it.status == BrickStatus.MASTERED }
+                                    val confirmedCount = bricks.count { it.teacherReview == TeacherBrickReview.CONFIRMED }
+                                    val reviewedBricks = bricks.filter { it.teacherReview != TeacherBrickReview.NONE }
+
                                     Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
                                         onClick = { onOpenDeck(deck.id, details.classRoom.subject) },
-                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("student_class_deck_${deck.id}")
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Text(
-                                                text = deck.title,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                modifier = Modifier.size(16.dp)
-                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = deck.title,
+                                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    if (bricks.isNotEmpty()) {
+                                                        Text(
+                                                            text = stringResource(
+                                                                R.string.student_class_bricks_summary,
+                                                                masteredCount,
+                                                                bricks.size,
+                                                                confirmedCount
+                                                            ),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+
+                                            if (reviewedBricks.isNotEmpty()) {
+                                                @OptIn(ExperimentalLayoutApi::class)
+                                                FlowRow(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    reviewedBricks.forEach { rBrick ->
+                                                        val isConfirmed = rBrick.teacherReview == TeacherBrickReview.CONFIRMED
+                                                        val chipBg = if (isConfirmed) {
+                                                            brickColors.masteredFill
+                                                        } else {
+                                                            MaterialTheme.colorScheme.errorContainer
+                                                        }
+                                                        val chipFg = if (isConfirmed) {
+                                                            brickColors.masteredAccent
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onErrorContainer
+                                                        }
+                                                        Surface(
+                                                            shape = RoundedCornerShape(8.dp),
+                                                            color = chipBg,
+                                                            modifier = Modifier.testTag("student_class_brick_review_${rBrick.id}")
+                                                        ) {
+                                                            Column(
+                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                            ) {
+                                                                Row(
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = if (isConfirmed) {
+                                                                            Icons.Rounded.Verified
+                                                                        } else {
+                                                                            Icons.Rounded.Cancel
+                                                                        },
+                                                                        contentDescription = null,
+                                                                        tint = chipFg,
+                                                                        modifier = Modifier.size(13.dp)
+                                                                    )
+                                                                    Text(
+                                                                        text = stringResource(
+                                                                            if (isConfirmed) {
+                                                                                R.string.student_class_brick_confirmed_chip
+                                                                            } else {
+                                                                                R.string.student_class_brick_rejected_chip
+                                                                            },
+                                                                            rBrick.title
+                                                                        ),
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        color = chipFg,
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis
+                                                                    )
+                                                                }
+                                                                val feedback = rBrick.teacherFeedback
+                                                                if (!feedback.isNullOrBlank()) {
+                                                                    Text(
+                                                                        text = feedback,
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        color = chipFg.copy(alpha = 0.85f),
+                                                                        maxLines = 2,
+                                                                        overflow = TextOverflow.Ellipsis
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }

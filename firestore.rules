@@ -15,6 +15,16 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function hasAdminClaim() {
+      return isSignedIn() && (
+        ('role' in request.auth.token && request.auth.token.role in ['admin', 'lernstein-admin']) ||
+        ('roles' in request.auth.token && (
+          'admin' in request.auth.token.roles ||
+          'lernstein-admin' in request.auth.token.roles
+        ))
+      );
+    }
+
     function hasTeacherClaim() {
       return isSignedIn() && (
         ('role' in request.auth.token && request.auth.token.role in ['teacher', 'lehrer', 'admin']) ||
@@ -50,7 +60,7 @@ service cloud.firestore {
       return data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
              data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 80 &&
              data.email is string && data.email.size() > 0 && data.email.size() <= 120 &&
-             (data.role == 'student' || data.role == 'teacher') &&
+             (data.role == 'student' || data.role == 'teacher' || data.role == 'admin') &&
              (!('schoolDomain' in data) || (data.schoolDomain is string && data.schoolDomain.size() <= 120)) &&
              (!('schoolClass' in data) || (data.schoolClass is string && data.schoolClass.size() <= 60)) &&
              (!('learningFocus' in data) || (data.learningFocus in ['balanced', 'exam', 'step_by_step']));
@@ -128,7 +138,9 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'role', 'schoolDomain', 'schoolClass', 'learningFocus', 'createdAt', 'updatedAt']) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                       (incoming().role == 'student' || hasTeacherClaim()) &&
+                       (incoming().role == 'student' ||
+                        (incoming().role == 'teacher' && hasTeacherClaim()) ||
+                        (incoming().role == 'admin' && hasAdminClaim())) &&
                        isValidUserProfile(incoming());
 
       allow update: if isOwner(userId) &&
@@ -138,7 +150,9 @@ service cloud.firestore {
                        isValidUserProfile(incoming()) &&
                        (
                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'schoolDomain', 'schoolClass', 'learningFocus', 'updatedAt']) ||
-                         (hasTeacherClaim() &&
+                         (hasTeacherClaim() && incoming().role == 'teacher' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'schoolDomain', 'schoolClass', 'learningFocus', 'updatedAt'])) ||
+                         (hasAdminClaim() && incoming().role == 'admin' &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'schoolDomain', 'schoolClass', 'learningFocus', 'updatedAt']))
                        );
 
@@ -287,8 +301,9 @@ service cloud.firestore {
       match /studentProgress/{studentUid} {
         allow get: if isSignedIn() &&
                       isValidId(studentUid) &&
-                      (existing().teacherId == request.auth.uid || request.auth.uid == studentUid);
+                      (request.auth.uid == studentUid || (resource != null && existing().teacherId == request.auth.uid));
         allow list: if isSignedIn() &&
+                       resource != null &&
                        (existing().teacherId == request.auth.uid || existing().studentUid == request.auth.uid);
 
         allow create: if isSignedIn() &&

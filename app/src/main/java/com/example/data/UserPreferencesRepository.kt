@@ -39,6 +39,7 @@ class UserPreferencesRepository(private val context: Context) {
         val GITHUB_REPO = stringPreferencesKey("github_repo")
         val OIDC_PROVIDER_ID = stringPreferencesKey("oidc_provider_id")
         val KEYCLOAK_TEACHER_HINT = booleanPreferencesKey("keycloak_teacher_hint")
+        val KEYCLOAK_ADMIN_HINT = booleanPreferencesKey("keycloak_admin_hint")
         val KEYCLOAK_PROFILE_NAME = stringPreferencesKey("keycloak_profile_name")
         val KEYCLOAK_GRADE_LEVEL = stringPreferencesKey("keycloak_grade_level")
     }
@@ -90,6 +91,10 @@ class UserPreferencesRepository(private val context: Context) {
 
     val keycloakTeacherHint: Flow<Boolean> = context.lernsteinDataStore.data.map { prefs ->
         prefs[Keys.KEYCLOAK_TEACHER_HINT] ?: false
+    }
+
+    val keycloakAdminHint: Flow<Boolean> = context.lernsteinDataStore.data.map { prefs ->
+        prefs[Keys.KEYCLOAK_ADMIN_HINT] ?: false
     }
 
     val keycloakProfileName: Flow<String> = context.lernsteinDataStore.data.map { prefs ->
@@ -182,6 +187,12 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setKeycloakTeacherHint(isTeacher: Boolean) {
         context.lernsteinDataStore.edit { prefs ->
             prefs[Keys.KEYCLOAK_TEACHER_HINT] = isTeacher
+        }
+    }
+
+    suspend fun setKeycloakAdminHint(isAdmin: Boolean) {
+        context.lernsteinDataStore.edit { prefs ->
+            prefs[Keys.KEYCLOAK_ADMIN_HINT] = isAdmin
         }
     }
 

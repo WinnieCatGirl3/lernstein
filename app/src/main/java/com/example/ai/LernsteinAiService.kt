@@ -252,7 +252,7 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
         }
 
         private fun buildProfileTailoringInstruction(profile: UserProfileConfig): String {
-            val gradeHint = if (profile.role != UserRole.TEACHER) {
+            val gradeHint = if (profile.role == UserRole.STUDENT) {
                 profile.gradeLevel.takeIf { it.isNotBlank() }?.let {
                     "Niveau / Klassenstufe: $it."
                 }.orEmpty()
@@ -260,7 +260,7 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
                 ""
             }
             val roleHint = when (profile.role) {
-                UserRole.STUDENT -> when (profile.focusMode) {
+                UserRole.STUDENT, UserRole.ADMIN -> when (profile.focusMode) {
                     LearningFocusMode.BALANCED ->
                         "Schüler-Profil: Formuliere verständlich, motivierend und mit alltagsnahen Beispielen."
                     LearningFocusMode.EXAM_PREP ->
@@ -473,7 +473,8 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
         val raw = if (causeMsg != null) "$base ($causeMsg)" else base
         val lower = raw.lowercase()
         return if ("app check" in lower || "appcheck" in lower || "attestation" in lower) {
-            "$raw\n\nHinweis: Öffne Profil → Einstellungen → Firebase App Check, kopiere dort den Debug-Token und registriere ihn einmalig in der Firebase Console unter App Check → Debug-Tokens (oder als GitHub Secret FIREBASE_APPCHECK_DEBUG_TOKEN)."
+            Log.e(TAG, "App Check attestation failed: $raw")
+            "Sicherheitsprüfung (App Check) fehlgeschlagen. Bitte wende dich an einen Administrator."
         } else {
             raw
         }

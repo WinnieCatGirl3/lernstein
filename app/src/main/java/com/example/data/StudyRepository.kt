@@ -210,17 +210,31 @@ class StudyRepository(
     suspend fun ensureDeckAndBrickCloudKeys(deckId: Long, uidPrefix: String): DeckWithBricks? {
         val deckWithBricks = studyDao.getDeckWithBricksById(deckId) ?: return null
         var changed = false
-        if (deckWithBricks.deck.cloudId.isBlank()) {
+        val currentDeckCloudId = deckWithBricks.deck.cloudId
+        if (currentDeckCloudId.isBlank()) {
             val prefix = uidPrefix.take(8).replace(Regex("[^a-zA-Z0-9_\\-]"), "").ifBlank { "local" }
-            val generatedDeckId = "deck_${prefix}_${deckId}_${System.currentTimeMillis()}"
+            val generatedDeckId = sanitizeCloudKey("deck_${prefix}_${deckId}_${System.currentTimeMillis()}")
             studyDao.updateDeckCloudId(deckId, generatedDeckId)
             changed = true
+        } else {
+            val sanitizedDeckId = sanitizeCloudKey(currentDeckCloudId)
+            if (sanitizedDeckId != currentDeckCloudId) {
+                studyDao.updateDeckCloudId(deckId, sanitizedDeckId)
+                changed = true
+            }
         }
         deckWithBricks.bricks.forEachIndexed { idx, brick ->
-            if (brick.cloudKey.isBlank()) {
-                val key = "b_${brick.orderIndex}_${brick.id}_${idx + 1}"
+            val currentKey = brick.cloudKey
+            if (currentKey.isBlank()) {
+                val key = sanitizeCloudKey("b_${brick.orderIndex}_${brick.id}_${idx + 1}")
                 studyDao.updateBrickCloudKey(brick.id, key)
                 changed = true
+            } else {
+                val sanitizedKey = sanitizeCloudKey(currentKey)
+                if (sanitizedKey != currentKey) {
+                    studyDao.updateBrickCloudKey(brick.id, sanitizedKey)
+                    changed = true
+                }
             }
         }
         val latest = if (changed) studyDao.getDeckWithBricksById(deckId) else deckWithBricks
@@ -494,10 +508,12 @@ class StudyRepository(
         overallProgressPercent: Int
     ) {
         val student = studyDao.getClassStudentById(studentId) ?: return
+        val safeBrickKey = sanitizeCloudKey(brickKey)
+        val safeDeckId = sanitizeCloudKey(deckCloudId)
         val map = decodeStudentBrickStates(student.brickStatesJson).toMutableMap()
-        map[brickKey] = StudentBrickState(
-            brickKey = brickKey,
-            deckCloudId = deckCloudId,
+        map[safeBrickKey] = StudentBrickState(
+            brickKey = safeBrickKey,
+            deckCloudId = safeDeckId,
             status = status,
             teacherReview = review,
             teacherFeedback = feedback?.trim()?.takeIf { it.isNotBlank() },
@@ -531,8 +547,8 @@ class StudyRepository(
                     ),
                     bricksFactory = { createdDeckId ->
                         remoteDeck.bricks.mapIndexed { idx, rBrick ->
-                            val bKey = rBrick.brickKey.ifBlank { "b_${rBrick.orderIndex}_${idx + 1}" }
-                            val bState = brickStates[bKey]
+                            val bKey = sanitizeCloudKey(rBrick.brickKey.ifBlank { "b_${rBrick.orderIndex}_${idx + 1}" })
+                            val bState = resolveStudentBrickState(brickStates, bKey, remoteDeckId)
                             val parsedType = runCatching {
                                 BrickType.valueOf(rBrick.brickType)
                             }.getOrDefault(BrickType.THEORY)
@@ -566,15 +582,18 @@ class StudyRepository(
                     )
                 }
 
-                val existingBricksByKey = existingDeck.bricks.associateBy { it.cloudKey }
+                val existingBricksBySanitizedKey = existingDeck.bricks.associateBy { sanitizeCloudKey(it.cloudKey) }
                 val newEntities = mutableListOf<LearningBrickEntity>()
                 remoteDeck.bricks.forEachIndexed { idx, rBrick ->
-                    val bKey = rBrick.brickKey.ifBlank { "b_${rBrick.orderIndex}_${idx + 1}" }
-                    val bState = brickStates[bKey]
+                    val bKey = sanitizeCloudKey(rBrick.brickKey.ifBlank { "b_${rBrick.orderIndex}_${idx + 1}" })
+                    val bState = resolveStudentBrickState(brickStates, bKey, remoteDeckId)
                     val parsedType = runCatching {
                         BrickType.valueOf(rBrick.brickType)
                     }.getOrDefault(BrickType.THEORY)
-                    val localBrick = existingBricksByKey[bKey]
+                    val localBrick = existingBricksBySanitizedKey[bKey]
+                        ?: existingDeck.bricks.firstOrNull {
+                            it.orderIndex == rBrick.orderIndex && it.title.equals(rBrick.title, ignoreCase = true)
+                        }
                     if (localBrick == null) {
                         newEntities.add(
                             LearningBrickEntity(
@@ -593,6 +612,9 @@ class StudyRepository(
                             )
                         )
                     } else {
+                        if (localBrick.cloudKey != bKey && bKey.isNotBlank()) {
+                            studyDao.updateBrickCloudKey(localBrick.id, bKey)
+                        }
                         if (isStudentView &&
                             (localBrick.title != rBrick.title ||
                                 localBrick.learningGoal != rBrick.learningGoal ||
@@ -612,9 +634,10 @@ class StudyRepository(
                         }
                         if (isStudentView && bState != null) {
                             val remoteNewer = bState.updatedAt > localBrick.updatedAt
-                            val reviewDiffers = localBrick.teacherReview != bState.teacherReview ||
-                                localBrick.teacherFeedback != bState.teacherFeedback
-                            if (remoteNewer || (bState.teacherReview != TeacherBrickReview.NONE && reviewDiffers)) {
+                            val stateDiffers = localBrick.teacherReview != bState.teacherReview ||
+                                localBrick.teacherFeedback != bState.teacherFeedback ||
+                                (bState.teacherReview != TeacherBrickReview.NONE && localBrick.status != bState.status)
+                            if (remoteNewer || (bState.teacherReview != TeacherBrickReview.NONE && stateDiffers)) {
                                 studyDao.updateBrickStatusAndReview(
                                     brickId = localBrick.id,
                                     status = bState.status,

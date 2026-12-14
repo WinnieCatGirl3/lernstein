@@ -121,6 +121,13 @@ fun attemptAutoSignIn(
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                runCatching {
+                    val prefs = UserPreferencesRepository(context)
+                    prefs.setKeycloakTeacherHint(false)
+                    prefs.setKeycloakAdminHint(false)
+                    prefs.setKeycloakProfileName(null)
+                    prefs.setKeycloakGradeLevel(null)
+                }
                 onAuthSuccess()
             } else {
                 onUnauthenticated()
@@ -161,6 +168,13 @@ fun onGoogleSignInClicked(
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                runCatching {
+                    val prefs = UserPreferencesRepository(context)
+                    prefs.setKeycloakTeacherHint(false)
+                    prefs.setKeycloakAdminHint(false)
+                    prefs.setKeycloakProfileName(null)
+                    prefs.setKeycloakGradeLevel(null)
+                }
                 onAuthSuccess()
             } else {
                 onAuthError("Unerwarteter Anmelde-Typ empfangen.")
@@ -199,6 +213,7 @@ fun signOut(
                     runCatching {
                         val prefs = UserPreferencesRepository(context)
                         prefs.setKeycloakTeacherHint(false)
+                        prefs.setKeycloakAdminHint(false)
                         prefs.setKeycloakProfileName(null)
                         prefs.setKeycloakGradeLevel(null)
                     }
@@ -249,18 +264,46 @@ fun isKeycloakOidcUser(user: FirebaseUser?): Boolean {
     return user?.providerData?.any { it.providerId.startsWith("oidc.") } == true
 }
 
-suspend fun hasFirebaseTeacherClaim(user: FirebaseUser?, forceRefresh: Boolean = false): Boolean {
+private val ADMIN_ROLE_NAMES = setOf(
+    "admin", "lernstein-admin", "lernstein_admin", "app-admin", "realm-admin"
+)
+
+private val TEACHER_ROLE_NAMES = setOf(
+    "teacher", "lehrer", "lehrkraft", "faculty", "dozent"
+)
+
+suspend fun hasFirebaseAdminClaim(user: FirebaseUser?, forceRefresh: Boolean = false): Boolean {
     if (user == null) return false
     return try {
         val claims = user.getIdToken(forceRefresh).await()?.claims ?: return false
         val singleRole = (claims["role"] as? String)?.trim()?.lowercase()
-        if (singleRole in setOf("teacher", "lehrer", "admin")) {
+        if (singleRole in ADMIN_ROLE_NAMES) {
             return true
         }
         val rolesList = (claims["roles"] as? List<*>)
             ?.mapNotNull { (it as? String)?.trim()?.lowercase() }
             ?: emptyList()
-        rolesList.any { it in setOf("teacher", "lehrer", "admin") }
+        rolesList.any { it in ADMIN_ROLE_NAMES }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Konnte Firebase Admin-Claims nicht lesen: ${e.message}")
+        false
+    }
+}
+
+suspend fun hasFirebaseTeacherClaim(user: FirebaseUser?, forceRefresh: Boolean = false): Boolean {
+    if (user == null) return false
+    return try {
+        val claims = user.getIdToken(forceRefresh).await()?.claims ?: return false
+        val singleRole = (claims["role"] as? String)?.trim()?.lowercase()
+        if (singleRole in TEACHER_ROLE_NAMES) {
+            return true
+        }
+        val rolesList = (claims["roles"] as? List<*>)
+            ?.mapNotNull { (it as? String)?.trim()?.lowercase() }
+            ?: emptyList()
+        rolesList.any { it in TEACHER_ROLE_NAMES }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -269,13 +312,19 @@ suspend fun hasFirebaseTeacherClaim(user: FirebaseUser?, forceRefresh: Boolean =
     }
 }
 
+private fun isAdminRoleName(rawRole: String): Boolean {
+    val clean = rawRole.trim().lowercase().substringAfterLast("/").removePrefix("role_")
+    return clean in ADMIN_ROLE_NAMES
+}
+
 private fun isTeacherRoleName(rawRole: String): Boolean {
     val clean = rawRole.trim().lowercase().substringAfterLast("/").removePrefix("role_")
-    return clean in setOf("teacher", "lehrer", "lehrkraft", "faculty", "dozent", "admin")
+    return clean in TEACHER_ROLE_NAMES
 }
 
 data class KeycloakOidcClaims(
     val hasTeacherRole: Boolean = false,
+    val hasAdminRole: Boolean = false,
     val profileName: String? = null,
     val gradeLevel: String? = null
 )
@@ -298,7 +347,8 @@ object KeycloakClaimsExtractor {
     )
 
     private val ignoredGroupNames = setOf(
-        "teacher", "lehrer", "lehrkraft", "faculty", "dozent", "admin",
+        "teacher", "lehrer", "lehrkraft", "faculty", "dozent",
+        "admin", "lernstein-admin", "lernstein_admin", "app-admin", "realm-admin",
         "student", "schueler", "schüler", "users", "user",
         "offline_access", "uma_authorization"
     )
@@ -309,11 +359,14 @@ object KeycloakClaimsExtractor {
         fallbackDisplayName: String? = null
     ): KeycloakOidcClaims {
         val jwtJson = decodeJwtPayload(idTokenJwt)
-        val hasTeacher = hasTeacherRole(profileMap, jwtJson)
+        val collectedRoles = collectRoleAndGroupStrings(profileMap, jwtJson)
+        val hasAdmin = collectedRoles.any(::isAdminRoleName)
+        val hasTeacher = collectedRoles.any(::isTeacherRoleName)
         val profileName = extractProfileName(profileMap, jwtJson, fallbackDisplayName)
         val gradeLevel = extractGradeLevel(profileMap, jwtJson)
         return KeycloakOidcClaims(
             hasTeacherRole = hasTeacher,
+            hasAdminRole = hasAdmin,
             profileName = profileName,
             gradeLevel = gradeLevel
         )
@@ -329,7 +382,10 @@ object KeycloakClaimsExtractor {
         }.getOrNull()
     }
 
-    private fun hasTeacherRole(profileMap: Map<String, Any?>?, jwtJson: JSONObject?): Boolean {
+    private fun collectRoleAndGroupStrings(
+        profileMap: Map<String, Any?>?,
+        jwtJson: JSONObject?
+    ): List<String> {
         val collected = mutableListOf<String>()
         if (profileMap != null) {
             collected += extractStringList(profileMap["roles"])
@@ -358,7 +414,7 @@ object KeycloakClaimsExtractor {
                 }
             }
         }
-        return collected.any(::isTeacherRoleName)
+        return collected
     }
 
     private fun extractProfileName(
@@ -440,6 +496,7 @@ private suspend fun persistKeycloakClaims(context: Context?, result: AuthResult)
     )
     val prefs = UserPreferencesRepository(context)
     prefs.setKeycloakTeacherHint(claims.hasTeacherRole)
+    prefs.setKeycloakAdminHint(claims.hasAdminRole)
     claims.profileName?.let { prefs.setKeycloakProfileName(it) }
     claims.gradeLevel?.let { prefs.setKeycloakGradeLevel(it) }
 }

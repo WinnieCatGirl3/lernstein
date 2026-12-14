@@ -256,7 +256,11 @@ fun StudentBrickMonitorSheet(
                             key = { "brick_${deckItem.deck.id}_${it.id}" }
                         ) { brick ->
                             val bKey = brick.cloudKey.ifBlank { "b_${brick.orderIndex}_${brick.id}" }
-                            val studentState = brickStates[bKey]
+                            val studentState = com.example.data.resolveStudentBrickState(
+                                states = brickStates,
+                                brickKey = bKey,
+                                deckCloudId = deckItem.deck.cloudId
+                            )
                             val effectiveStatus = studentState?.status ?: BrickStatus.NOT_LEARNED
                             val review = studentState?.teacherReview ?: TeacherBrickReview.NONE
                             val feedback = studentState?.teacherFeedback

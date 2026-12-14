@@ -41,10 +41,13 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 import com.example.auth.detectSchoolDomain
+import com.example.auth.hasFirebaseAdminClaim
 import com.example.auth.hasFirebaseTeacherClaim
 import com.example.auth.isKeycloakOidcUser
 import com.example.data.FirestoreRepository
 import com.example.data.UpdateSettingsConfig
+import com.example.data.resolveStudentBrickState
+import com.example.data.sanitizeCloudKey
 import com.example.update.AppUpdateInfo
 import com.example.update.GitHubUpdateChecker
 import com.example.update.UpdateCheckResult
@@ -167,34 +170,61 @@ class LernsteinViewModel @JvmOverloads constructor(
             var appliedInitialTab = false
             var createdMissingProfile = false
             val user = Firebase.auth.currentUser
+            val hasAdminClaim = hasFirebaseAdminClaim(user)
             val hasTeacherClaim = hasFirebaseTeacherClaim(user)
 
             firestoreRepository.observeUserProfile().collect { cloudProfile ->
                 val activeUser = Firebase.auth.currentUser
                 if (activeUser == null) return@collect
 
+                val isOidc = isKeycloakOidcUser(activeUser)
+                val keycloakAdminHint = if (isOidc) {
+                    preferences.keycloakAdminHint.firstOrNull() == true
+                } else {
+                    false
+                }
+
                 if (cloudProfile != null) {
-                    val resolvedRole = if (hasTeacherClaim || cloudProfile.role == "teacher") {
-                        UserRole.TEACHER
-                    } else {
-                        UserRole.STUDENT
+                    val resolvedRole = when {
+                        hasAdminClaim || cloudProfile.role == "admin" || keycloakAdminHint -> UserRole.ADMIN
+                        hasTeacherClaim || cloudProfile.role == "teacher" -> UserRole.TEACHER
+                        else -> UserRole.STUDENT
                     }
                     preferences.setUserRole(resolvedRole)
-                    if (resolvedRole == UserRole.TEACHER) {
-                        if (!appliedInitialTab) {
-                            _mainNavTab.value = MainNavTab.CLASSES
-                            appliedInitialTab = true
+                    when (resolvedRole) {
+                        UserRole.ADMIN -> {
+                            _isShowingClassManagement.value = false
+                            if (!appliedInitialTab) {
+                                _mainNavTab.value = MainNavTab.PROFILE
+                                appliedInitialTab = true
+                            }
+                            if (hasAdminClaim && cloudProfile.role != "admin") {
+                                syncProfileToCloud(
+                                    allowAdminRoleWrite = true,
+                                    forcedRole = UserRole.ADMIN
+                                )
+                            }
                         }
-                        if (hasTeacherClaim && cloudProfile.role != "teacher") {
-                            syncProfileToCloud(allowTeacherRoleWrite = true, forcedRole = UserRole.TEACHER)
+                        UserRole.TEACHER -> {
+                            if (!appliedInitialTab) {
+                                _mainNavTab.value = MainNavTab.CLASSES
+                                appliedInitialTab = true
+                            }
+                            if (hasTeacherClaim && cloudProfile.role != "teacher") {
+                                syncProfileToCloud(
+                                    allowTeacherRoleWrite = true,
+                                    forcedRole = UserRole.TEACHER
+                                )
+                            }
                         }
-                    } else {
-                        _isShowingClassManagement.value = false
-                        if (!appliedInitialTab) {
-                            appliedInitialTab = true
+                        UserRole.STUDENT -> {
+                            _isShowingClassManagement.value = false
+                            if (!appliedInitialTab) {
+                                appliedInitialTab = true
+                            }
                         }
                     }
-                    val isOidc = isKeycloakOidcUser(activeUser)
+
                     val keycloakName = if (isOidc) {
                         preferences.keycloakProfileName.firstOrNull()?.takeIf { it.isNotBlank() }
                             ?: activeUser.displayName?.takeIf { it.isNotBlank() }
@@ -234,19 +264,29 @@ class LernsteinViewModel @JvmOverloads constructor(
                     }
                 } else if (!createdMissingProfile) {
                     createdMissingProfile = true
-                    val resolvedRole = if (hasTeacherClaim) UserRole.TEACHER else UserRole.STUDENT
+                    val resolvedRole = when {
+                        hasAdminClaim || keycloakAdminHint -> UserRole.ADMIN
+                        hasTeacherClaim -> UserRole.TEACHER
+                        else -> UserRole.STUDENT
+                    }
                     preferences.setUserRole(resolvedRole)
-                    if (resolvedRole == UserRole.TEACHER) {
-                        _mainNavTab.value = MainNavTab.CLASSES
+                    when (resolvedRole) {
+                        UserRole.ADMIN -> _mainNavTab.value = MainNavTab.PROFILE
+                        UserRole.TEACHER -> _mainNavTab.value = MainNavTab.CLASSES
+                        UserRole.STUDENT -> Unit
                     }
                     appliedInitialTab = true
                     val current = preferences.userProfile.firstOrNull() ?: UserProfileConfig()
-                    if (isKeycloakOidcUser(activeUser) && current.profileName.isBlank() && !activeUser.displayName.isNullOrBlank()) {
+                    if (isOidc && current.profileName.isBlank() && !activeUser.displayName.isNullOrBlank()) {
                         preferences.setKeycloakProfileName(activeUser.displayName!!)
                     } else if (current.profileName.isBlank() && !activeUser.displayName.isNullOrBlank()) {
                         preferences.setProfileName(activeUser.displayName!!)
                     }
-                    syncProfileToCloud(allowTeacherRoleWrite = hasTeacherClaim, forcedRole = resolvedRole)
+                    syncProfileToCloud(
+                        allowTeacherRoleWrite = hasTeacherClaim,
+                        allowAdminRoleWrite = hasAdminClaim,
+                        forcedRole = resolvedRole
+                    )
                 }
             }
         }
@@ -317,12 +357,24 @@ class LernsteinViewModel @JvmOverloads constructor(
                     notes = room.notes,
                     isJoinedAsStudent = false
                 )
+                val assignedDecks = repository.getDecksWithBricksForClassRoom(room.id)
+                for (assigned in assignedDecks) {
+                    val ensured = repository.ensureDeckAndBrickCloudKeys(assigned.deck.id, uid) ?: continue
+                    firestoreRepository.publishSharedDeckToClassroom(
+                        classId = generatedCloudId,
+                        deckCloudId = ensured.deck.cloudId,
+                        title = ensured.deck.title,
+                        subject = ensured.deck.subject,
+                        bricks = ensured.bricks
+                    )
+                }
             }
         }
     }
 
     private fun syncProfileToCloud(
         allowTeacherRoleWrite: Boolean = false,
+        allowAdminRoleWrite: Boolean = false,
         forcedRole: UserRole? = null
     ) {
         viewModelScope.launch {
@@ -330,19 +382,26 @@ class LernsteinViewModel @JvmOverloads constructor(
             val current = preferences.userProfile.firstOrNull() ?: uiState.value.userProfile
             val detectedDomain = detectSchoolDomain(user.email)
             val canWriteTeacher = allowTeacherRoleWrite || hasFirebaseTeacherClaim(user)
+            val canWriteAdmin = allowAdminRoleWrite || hasFirebaseAdminClaim(user)
             val effectiveRole = forcedRole ?: current.role
+            val roleValue = when (effectiveRole) {
+                UserRole.ADMIN -> if (canWriteAdmin) "admin" else "student"
+                UserRole.TEACHER -> if (canWriteTeacher) "teacher" else "student"
+                UserRole.STUDENT -> "student"
+            }
             firestoreRepository.saveUserProfile(
                 displayName = current.profileName.ifBlank { user.displayName.orEmpty() },
                 email = user.email.orEmpty(),
-                role = if (effectiveRole == UserRole.TEACHER) "teacher" else "student",
+                role = roleValue,
                 schoolDomain = detectedDomain,
-                schoolClass = if (effectiveRole == UserRole.TEACHER) "" else current.gradeLevel,
+                schoolClass = if (effectiveRole == UserRole.STUDENT) current.gradeLevel else "",
                 learningFocus = when (current.focusMode) {
                     LearningFocusMode.BALANCED -> "balanced"
                     LearningFocusMode.EXAM_PREP -> "exam"
                     LearningFocusMode.STEP_BY_STEP -> "step_by_step"
                 },
-                allowTeacherRoleWrite = canWriteTeacher
+                allowTeacherRoleWrite = canWriteTeacher,
+                allowAdminRoleWrite = canWriteAdmin
             )
         }
     }
@@ -1044,8 +1103,12 @@ class LernsteinViewModel @JvmOverloads constructor(
             val uid = currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
             val ensuredDeck = repository.ensureDeckAndBrickCloudKeys(deck.deck.id, uid) ?: deck
             val targetBrick = ensuredDeck.bricks.firstOrNull { it.id == brick.id } ?: brick
-            val brickKey = targetBrick.cloudKey.ifBlank { "b_${targetBrick.orderIndex}_${targetBrick.id}" }
-            val deckCloudId = ensuredDeck.deck.cloudId.ifBlank { "deck_${ensuredDeck.deck.id}" }
+            val brickKey = sanitizeCloudKey(
+                targetBrick.cloudKey.ifBlank { "b_${targetBrick.orderIndex}_${targetBrick.id}" }
+            )
+            val deckCloudId = sanitizeCloudKey(
+                ensuredDeck.deck.cloudId.ifBlank { "deck_${ensuredDeck.deck.id}" }
+            )
 
             val newStatus = if (approve) BrickStatus.MASTERED else BrickStatus.IN_PROGRESS
             val newReview = if (approve) TeacherBrickReview.CONFIRMED else TeacherBrickReview.REJECTED
@@ -1062,8 +1125,8 @@ class LernsteinViewModel @JvmOverloads constructor(
             )
             val allClassBricks = classDecks.flatMap { it.bricks }
             val masteredCount = allClassBricks.count { b ->
-                val bKey = b.cloudKey.ifBlank { "b_${b.orderIndex}_${b.id}" }
-                stateMap[bKey]?.status == BrickStatus.MASTERED
+                val bKey = sanitizeCloudKey(b.cloudKey.ifBlank { "b_${b.orderIndex}_${b.id}" })
+                resolveStudentBrickState(stateMap, bKey, deckCloudId)?.status == BrickStatus.MASTERED
             }
             val overallPercent = if (allClassBricks.isEmpty()) {
                 if (approve) 100 else 0
@@ -1081,9 +1144,55 @@ class LernsteinViewModel @JvmOverloads constructor(
                 overallProgressPercent = overallPercent
             )
 
-            val room = repository.getClassRoomById(classRoomId)
-            if (room != null && room.cloudId.isNotBlank() && student.studentUid.isNotBlank()) {
-                firestoreRepository.updateStudentBrickState(
+            var room = repository.getClassRoomById(classRoomId)
+            if (room != null && room.cloudId.isBlank() && uid.isNotBlank() && !room.isJoinedAsStudent) {
+                val teacherName = uiState.value.userProfile.profileName.ifBlank {
+                    Firebase.auth.currentUser?.displayName ?: "Lehrkraft"
+                }
+                val generatedCloudId = "class_${uid.take(8)}_${room.id}_${System.currentTimeMillis()}"
+                val createRes = firestoreRepository.createClassroom(
+                    classId = generatedCloudId,
+                    name = room.name,
+                    subject = room.subject,
+                    teacherName = teacherName,
+                    joinCode = room.joinCode,
+                    notes = room.notes
+                )
+                if (createRes.isSuccess) {
+                    repository.updateClassRoomCloudMetadata(
+                        classRoomId = room.id,
+                        cloudId = generatedCloudId,
+                        teacherId = uid,
+                        name = room.name,
+                        subject = room.subject,
+                        joinCode = room.joinCode,
+                        notes = room.notes,
+                        isJoinedAsStudent = false
+                    )
+                    room = repository.getClassRoomById(classRoomId)
+                }
+            }
+
+            val keysChanged = deck.deck.cloudId != ensuredDeck.deck.cloudId ||
+                ensuredDeck.bricks.any { eb ->
+                    deck.bricks.firstOrNull { it.id == eb.id }?.cloudKey != eb.cloudKey
+                }
+            if (room != null && room.cloudId.isNotBlank() && room.teacherId == uid && keysChanged) {
+                firestoreRepository.publishSharedDeckToClassroom(
+                    classId = room.cloudId,
+                    deckCloudId = deckCloudId,
+                    title = ensuredDeck.deck.title,
+                    subject = ensuredDeck.deck.subject,
+                    bricks = ensuredDeck.bricks
+                )
+            }
+
+            if (student.studentUid.isBlank()) {
+                _backupEvents.send(
+                    getApplication<Application>().getString(R.string.teacher_review_local_only_unlinked)
+                )
+            } else if (room != null && room.cloudId.isNotBlank()) {
+                val syncResult = firestoreRepository.updateStudentBrickState(
                     classId = room.cloudId,
                     studentUid = student.studentUid,
                     studentName = student.name,
@@ -1093,6 +1202,24 @@ class LernsteinViewModel @JvmOverloads constructor(
                     teacherReview = newReview,
                     teacherFeedback = feedback,
                     overallProgressPercent = overallPercent
+                )
+                syncResult.fold(
+                    onSuccess = {
+                        _backupEvents.send(
+                            getApplication<Application>().getString(
+                                if (approve) R.string.teacher_review_saved_confirmed else R.string.teacher_review_saved_revoked,
+                                student.name
+                            )
+                        )
+                    },
+                    onFailure = { err ->
+                        _backupEvents.send(
+                            getApplication<Application>().getString(
+                                R.string.teacher_review_cloud_error,
+                                err.localizedMessage ?: "Unbekannt"
+                            )
+                        )
+                    }
                 )
             }
         }
