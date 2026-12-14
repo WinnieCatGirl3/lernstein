@@ -369,36 +369,23 @@ fun LernsteinHomeScreen(
                     }
                 },
                 title = {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = when {
-                                uiState.isShowingStatistics -> stringResource(R.string.stats_title)
-                                uiState.isShowingSearch -> stringResource(R.string.search_screen_title)
-                                uiState.mainNavTab == MainNavTab.CLASSES -> {
-                                    if (uiState.userProfile.role == UserRole.TEACHER) {
-                                        stringResource(R.string.teacher_classes_title)
-                                    } else {
-                                        stringResource(R.string.student_classes_title)
-                                    }
+                    Text(
+                        text = when {
+                            uiState.isShowingStatistics -> stringResource(R.string.stats_title)
+                            uiState.isShowingSearch -> stringResource(R.string.search_screen_title)
+                            uiState.mainNavTab == MainNavTab.CLASSES -> {
+                                if (uiState.userProfile.role == UserRole.TEACHER) {
+                                    stringResource(R.string.teacher_classes_title)
+                                } else {
+                                    stringResource(R.string.student_classes_title)
                                 }
-                                uiState.mainNavTab == MainNavTab.PROFILE -> stringResource(R.string.nav_profile)
-                                else -> stringResource(R.string.app_name)
-                            },
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        val hideSubtitle = uiState.mainNavTab == MainNavTab.LEARN &&
-                            uiState.activeDeck != null &&
-                            !uiState.isShowingStatistics &&
-                            !uiState.isShowingSearch
-                        if (!hideSubtitle) {
-                            Text(
-                                text = stringResource(R.string.top_bar_subtitle),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
+                            }
+                            uiState.mainNavTab == MainNavTab.PROFILE -> stringResource(R.string.nav_profile)
+                            else -> stringResource(R.string.app_name)
+                        },
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
                 },
                 actions = {
                     if (uiState.allDecks.isNotEmpty() &&
@@ -494,8 +481,9 @@ fun LernsteinHomeScreen(
             NavigationBar(
                 modifier = Modifier.testTag("main_bottom_nav_bar")
             ) {
+                val isOverlayActive = uiState.isShowingStatistics || uiState.isShowingSearch
                 NavigationBarItem(
-                    selected = uiState.mainNavTab == MainNavTab.CLASSES,
+                    selected = !isOverlayActive && uiState.mainNavTab == MainNavTab.CLASSES,
                     onClick = { viewModel.setMainNavTab(MainNavTab.CLASSES) },
                     icon = {
                         Icon(
@@ -507,7 +495,7 @@ fun LernsteinHomeScreen(
                     modifier = Modifier.testTag("nav_item_classes")
                 )
                 NavigationBarItem(
-                    selected = uiState.mainNavTab == MainNavTab.LEARN,
+                    selected = !isOverlayActive && uiState.mainNavTab == MainNavTab.LEARN,
                     onClick = { viewModel.setMainNavTab(MainNavTab.LEARN) },
                     icon = {
                         Icon(
@@ -519,7 +507,7 @@ fun LernsteinHomeScreen(
                     modifier = Modifier.testTag("nav_item_learn")
                 )
                 NavigationBarItem(
-                    selected = uiState.mainNavTab == MainNavTab.PROFILE,
+                    selected = !isOverlayActive && uiState.mainNavTab == MainNavTab.PROFILE,
                     onClick = { viewModel.setMainNavTab(MainNavTab.PROFILE) },
                     icon = {
                         Icon(
@@ -675,8 +663,8 @@ fun LernsteinHomeScreen(
                                 ) {
                                     if (uiState.userProfile.role == UserRole.TEACHER) {
                                         ClassManagementView(
-                                            classRooms = uiState.classRooms,
-                                            allDecks = uiState.allDecks,
+                                             classRooms = uiState.classRooms,
+                                             allDecks = uiState.allDecks,
                                             onCreateClass = viewModel::createClassRoom,
                                             onDeleteClass = viewModel::deleteClassRoom,
                                             onAssignDeckToClass = viewModel::assignDeckToClassRoom,
@@ -714,8 +702,8 @@ fun LernsteinHomeScreen(
                                         )
                                     } else {
                                         StudentClassesView(
-                                            classRooms = uiState.classRooms,
-                                            allDecks = uiState.allDecks,
+                                             classRooms = uiState.classRooms,
+                                             allDecks = uiState.allDecks,
                                             currentUserId = userId,
                                             onOpenDeck = { deckId, subject ->
                                                 viewModel.selectDeck(deckId, subject)
@@ -775,7 +763,7 @@ fun LernsteinHomeScreen(
                                             .weight(1f)
                                             .fillMaxHeight()
                                             .widthIn(max = 680.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         if (activeDeck == null) {
                                             EmptyStudyState(
@@ -1258,9 +1246,9 @@ fun LernsteinHomeScreen(
     if (showAssignClassDialog && uiState.activeDeck != null) {
         val currentDeck = uiState.activeDeck!!.deck
         AssignDeckToClassDialog(
+            classRooms = uiState.classRooms,
             deckTitle = currentDeck.title,
             currentClassRoomId = currentDeck.classRoomId,
-            classRooms = uiState.classRooms,
             onSelectClassRoom = { classRoomId ->
                 showAssignClassDialog = false
                 viewModel.assignDeckToClassRoom(currentDeck.id, classRoomId)
@@ -1620,7 +1608,7 @@ private fun DeckProgressHeader(
     val progressTarget = mastered.toFloat() / total.toFloat()
     val animatedProgress by animateFloatAsState(
         targetValue = progressTarget,
-        animationSpec = tween(durationMillis = 450),
+        animationSpec = tween(durationMillis = 200),
         label = "deckProgress"
     )
     val allDone = mastered == deckWithBricks.bricks.size && deckWithBricks.bricks.isNotEmpty()
@@ -1679,14 +1667,25 @@ private fun DeckProgressHeader(
                                 onClick = onAssignClassClick,
                                 modifier = Modifier.testTag("deck_assign_class_pill")
                             ) {
-                                Text(
-                                    text = assignedClassName ?: stringResource(R.string.teacher_unassigned_class),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Groups,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = if (assignedClassName != null) "Klasse: $assignedClassName" else stringResource(R.string.teacher_unassigned_class),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -1737,86 +1736,92 @@ private fun DeckProgressHeader(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    FilledTonalButton(
-                        onClick = onStartTopicQuiz,
-                        enabled = deckWithBricks.bricks.isNotEmpty(),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier
-                            .height(34.dp)
-                            .minimumInteractiveComponentSize()
-                            .testTag("topic_quiz_button")
+                if (allDone) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Quiz,
+                            imageVector = Icons.Rounded.Celebration,
                             contentDescription = null,
-                            modifier = Modifier.size(15.dp)
+                            tint = brickColors.masteredAccent,
+                            modifier = Modifier.size(14.dp)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = stringResource(R.string.action_topic_quiz),
-                            style = MaterialTheme.typography.labelSmall
+                            text = stringResource(R.string.progress_complete_banner),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = brickColors.masteredText
                         )
-                    }
-
-                    OutlinedButton(
-                        onClick = onAddWorksheet,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier
-                            .height(34.dp)
-                            .minimumInteractiveComponentSize()
-                            .testTag("add_worksheet_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PostAdd,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.action_add_worksheet),
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    }
-
-                    if (isTeacherMode) {
-                        IconButton(
-                            onClick = onAddManualBrick,
-                            modifier = Modifier
-                                .size(34.dp)
-                                .minimumInteractiveComponentSize()
-                                .testTag("teacher_add_brick_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = stringResource(R.string.teacher_add_brick),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
                     }
                 }
             }
 
-            if (allDone) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilledTonalButton(
+                    onClick = onStartTopicQuiz,
+                    enabled = deckWithBricks.bricks.isNotEmpty(),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("topic_quiz_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Celebration,
+                        imageVector = Icons.Rounded.Quiz,
                         contentDescription = null,
-                        tint = brickColors.masteredAccent,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = stringResource(R.string.progress_complete_banner),
+                        text = stringResource(R.string.action_topic_quiz),
                         style = MaterialTheme.typography.labelSmall,
-                        color = brickColors.masteredText
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                }
+
+                OutlinedButton(
+                    onClick = onAddWorksheet,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("add_worksheet_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PostAdd,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.action_add_worksheet),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (isTeacherMode) {
+                    IconButton(
+                        onClick = onAddManualBrick,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("teacher_add_brick_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = stringResource(R.string.teacher_add_brick),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }
@@ -1965,7 +1970,7 @@ private fun EmptyStudyState(
 
 @Composable
 private fun StudentClassesView(
-    classRooms: List<ClassRoomWithDetails>,
+                                     classRooms: List<ClassRoomWithDetails>,
     allDecks: List<DeckWithBricks>,
     currentUserId: String = "",
     onOpenDeck: (deckId: Long, subject: String) -> Unit,

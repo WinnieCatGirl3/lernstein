@@ -92,7 +92,7 @@ fun BrickStructureView(
                     .clip(RoundedCornerShape(22.dp))
                     .background(brickColors.mortarBackground.copy(alpha = 0.55f))
                     .testTag("brick_wall_list"),
-                contentPadding = PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 76.dp),
+                contentPadding = PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 itemsIndexed(
@@ -141,7 +141,7 @@ fun BrickStructureView(
                     .clip(RoundedCornerShape(22.dp))
                     .background(brickColors.mortarBackground.copy(alpha = 0.45f))
                     .testTag("brick_tower_list"),
-                contentPadding = PaddingValues(start = 14.dp, top = 14.dp, end = 14.dp, bottom = 76.dp),
+                contentPadding = PaddingValues(start = 14.dp, top = 14.dp, end = 14.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -175,7 +175,7 @@ fun BrickStructureView(
                 modifier = modifier
                     .fillMaxWidth()
                     .testTag("brick_path_list"),
-                contentPadding = PaddingValues(top = 8.dp, bottom = 76.dp),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 itemsIndexed(

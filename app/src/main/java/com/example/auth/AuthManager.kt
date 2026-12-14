@@ -566,6 +566,7 @@ fun onKeycloakOidcSignInClicked(
             } else {
                 val provider = OAuthProvider.newBuilder(normalizedId)
                     .setScopes(listOf("openid", "email", "profile"))
+                    .addCustomParameters(mapOf("prompt" to "login"))
                     .build()
                 Firebase.auth.startActivityForSignInWithProvider(activity, provider).await()
             }

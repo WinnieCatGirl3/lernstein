@@ -605,7 +605,6 @@ private fun StackedHorizontalProgressCanvas(
     val tickColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
     val masteredColor = brickColors.masteredAccent
     val inProgressColor = brickColors.inProgressAccent
-    val notLearnedColor = brickColors.notLearnedAccent.copy(alpha = 0.55f)
 
     val total = (mastered + inProgress + notLearned).coerceAtLeast(1).toFloat()
 
@@ -617,6 +616,7 @@ private fun StackedHorizontalProgressCanvas(
         val radius = size.height / 2f
         val corner = CornerRadius(radius, radius)
 
+        // Draw track for full width (represents remaining/unlearned space)
         drawRoundRect(
             color = trackColor,
             size = size,
@@ -625,17 +625,8 @@ private fun StackedHorizontalProgressCanvas(
 
         val masteredW = size.width * (mastered / total) * animationProgress
         val inProgressW = size.width * (inProgress / total) * animationProgress
-        val notLearnedW = size.width * (notLearned / total) * animationProgress
 
-        // Draw from full combined width down so rounded right ends stack cleanly
-        val combinedAll = (masteredW + inProgressW + notLearnedW).coerceAtMost(size.width)
-        if (combinedAll > 0f) {
-            drawRoundRect(
-                color = notLearnedColor,
-                size = Size(combinedAll, size.height),
-                cornerRadius = corner
-            )
-        }
+        // Active progress (in-progress + mastered)
         val combinedActive = (masteredW + inProgressW).coerceAtMost(size.width)
         if (combinedActive > 0f) {
             drawRoundRect(
@@ -672,10 +663,10 @@ private fun DifficultyColumnChartCard(
 ) {
     val brickColors = LocalBrickColors.current
     val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-    val trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+    val columnSlotColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f)
     val masteredColor = brickColors.masteredAccent
     val inProgressColor = brickColors.inProgressAccent
-    val notLearnedColor = brickColors.notLearnedAccent.copy(alpha = 0.5f)
     val maxTotal = max(1, entries.maxOfOrNull { it.total } ?: 1)
 
     Card(
@@ -758,14 +749,15 @@ private fun DifficultyColumnChartCard(
                         val masteredHeight = totalHeight * (entry.mastered.toFloat() / entry.total.toFloat())
                         val inProgressHeight = totalHeight * (entry.inProgress.toFloat() / entry.total.toFloat())
 
-                        // Base (not learned + active + mastered)
+                        // Capacity silhouette for this difficulty's total bricks
                         drawRoundRect(
-                            color = notLearnedColor,
+                            color = columnSlotColor,
                             topLeft = Offset(left, size.height - totalHeight),
                             size = Size(barWidth, totalHeight),
                             cornerRadius = corner
                         )
 
+                        // Active progress (in-progress + mastered) filling up from the bottom
                         val activeCombinedHeight = masteredHeight + inProgressHeight
                         if (activeCombinedHeight > 0f) {
                             drawRoundRect(
@@ -776,6 +768,7 @@ private fun DifficultyColumnChartCard(
                             )
                         }
 
+                        // Mastered progress filling up from the bottom
                         if (masteredHeight > 0f) {
                             drawRoundRect(
                                 color = masteredColor,

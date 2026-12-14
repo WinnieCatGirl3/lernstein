@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Construction
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Quiz
@@ -73,8 +74,11 @@ import com.example.ai.BrickHelpContent
 import com.example.ai.BrickQuizSet
 import com.example.data.BrickStatus
 import com.example.data.BrickType
+import com.example.data.ClassRoomWithDetails
 import com.example.data.LearningBrickEntity
 import com.example.data.TeacherBrickReview
+import com.example.data.decodeStudentBrickStates
+import com.example.data.resolveStudentBrickState
 import com.example.ui.HelpUiState
 import com.example.ui.QuizUiState
 import com.example.ui.theme.LocalBrickColors
@@ -90,6 +94,7 @@ fun BrickDetailContent(
     onClose: () -> Unit,
     showCloseButton: Boolean,
     isTeacherMode: Boolean = false,
+    classRooms: List<ClassRoomWithDetails> = emptyList(),
     onEditBrickClick: (() -> Unit)? = null,
     onMarkMasteredFromQuiz: () -> Unit = { onStatusSelected(BrickStatus.MASTERED) },
     modifier: Modifier = Modifier
@@ -343,257 +348,262 @@ fun BrickDetailContent(
             }
         }
 
-        // 3-Way Mastery Status Selector (Students cannot manually select MASTERED without passing the quiz)
-        val isManualMasteryLocked = !isTeacherMode && brick.status != BrickStatus.MASTERED
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            StatusChoiceChip(
-                label = stringResource(R.string.status_not_learned),
-                selected = brick.status == BrickStatus.NOT_LEARNED,
-                accentColor = brickColors.notLearnedAccent,
-                containerColor = brickColors.notLearnedFill,
-                icon = Icons.Rounded.RadioButtonUnchecked,
-                onClick = { onStatusSelected(BrickStatus.NOT_LEARNED) },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("status_chip_not_learned")
-            )
-            StatusChoiceChip(
-                label = stringResource(R.string.status_in_progress),
-                selected = brick.status == BrickStatus.IN_PROGRESS,
-                accentColor = brickColors.inProgressAccent,
-                containerColor = brickColors.inProgressFill,
-                icon = Icons.Rounded.Construction,
-                onClick = { onStatusSelected(BrickStatus.IN_PROGRESS) },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("status_chip_in_progress")
-            )
-            StatusChoiceChip(
-                label = stringResource(R.string.status_mastered),
-                selected = brick.status == BrickStatus.MASTERED,
-                accentColor = brickColors.masteredAccent,
-                containerColor = brickColors.masteredFill,
-                icon = if (isManualMasteryLocked) Icons.Rounded.Lock else Icons.Rounded.CheckCircle,
-                locked = isManualMasteryLocked,
-                onClick = {
-                    if (!isManualMasteryLocked) {
-                        onStatusSelected(BrickStatus.MASTERED)
-                    }
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("status_chip_mastered")
-            )
-        }
-        if (isManualMasteryLocked) {
+        if (isTeacherMode) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+            TeacherBrickStudentStatusList(brick = brick, classRooms = classRooms)
+        } else {
+            // 3-Way Mastery Status Selector (Students cannot manually select MASTERED without passing the quiz)
+            val isManualMasteryLocked = !isTeacherMode && brick.status != BrickStatus.MASTERED
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("student_mastery_locked_hint"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Lock,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(14.dp)
+                StatusChoiceChip(
+                    label = stringResource(R.string.status_not_learned),
+                    selected = brick.status == BrickStatus.NOT_LEARNED,
+                    accentColor = brickColors.notLearnedAccent,
+                    containerColor = brickColors.notLearnedFill,
+                    icon = Icons.Rounded.RadioButtonUnchecked,
+                    onClick = { onStatusSelected(BrickStatus.NOT_LEARNED) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("status_chip_not_learned")
                 )
-                Text(
-                    text = stringResource(R.string.student_mastery_requires_quiz),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                StatusChoiceChip(
+                    label = stringResource(R.string.status_in_progress),
+                    selected = brick.status == BrickStatus.IN_PROGRESS,
+                    accentColor = brickColors.inProgressAccent,
+                    containerColor = brickColors.inProgressFill,
+                    icon = Icons.Rounded.Construction,
+                    onClick = { onStatusSelected(BrickStatus.IN_PROGRESS) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("status_chip_in_progress")
                 )
-            }
-        }
-
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
-
-        // 1. "Hilf mir dabei" — dedicated explanation & mnemonic help (no quiz mixed in)
-        when (helpState) {
-            HelpUiState.Idle -> {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.help_prompt_hint),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        Button(
-                            onClick = { onRequestHelp(false) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .minimumInteractiveComponentSize()
-                                .testTag("generate_study_aid_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(stringResource(R.string.action_help_me))
+                StatusChoiceChip(
+                    label = stringResource(R.string.status_mastered),
+                    selected = brick.status == BrickStatus.MASTERED,
+                    accentColor = brickColors.masteredAccent,
+                    containerColor = brickColors.masteredFill,
+                    icon = if (isManualMasteryLocked) Icons.Rounded.Lock else Icons.Rounded.CheckCircle,
+                    locked = isManualMasteryLocked,
+                    onClick = {
+                        if (!isManualMasteryLocked) {
+                            onStatusSelected(BrickStatus.MASTERED)
                         }
-                    }
-                }
-            }
-
-            HelpUiState.Loading -> {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(20.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(28.dp),
-                            strokeWidth = 3.dp
-                        )
-                        Text(
-                            text = stringResource(R.string.help_loading),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            }
-
-            is HelpUiState.Error -> {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = helpState.message,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onErrorContainer
-                        )
-                        OutlinedButton(
-                            onClick = { onRequestHelp(true) },
-                            modifier = Modifier.testTag("retry_study_aid_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(R.string.action_retry))
-                        }
-                    }
-                }
-            }
-
-            is HelpUiState.Ready -> {
-                BrickHelpSection(
-                    help = helpState.help,
-                    onRegenerate = { onRequestHelp(true) }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("status_chip_mastered")
                 )
             }
-        }
-
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
-
-        // 2. Interactive Quiz — automatically loaded / pre-generated for every brick
-        when (quizState) {
-            QuizUiState.Idle,
-            QuizUiState.Loading -> {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                    ),
+            if (isManualMasteryLocked) {
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("quiz_loading_card")
+                        .testTag("student_mastery_locked_hint"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(24.dp),
-                            strokeWidth = 3.dp
-                        )
-                        Text(
-                            text = stringResource(R.string.quiz_loading),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.student_mastery_requires_quiz),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 
-            is QuizUiState.Error -> {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
+            // 1. "Hilf mir dabei" — dedicated explanation & mnemonic help (no quiz mixed in)
+            when (helpState) {
+                HelpUiState.Idle -> {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = quizState.message,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onErrorContainer
-                        )
-                        OutlinedButton(
-                            onClick = onRetryQuiz,
-                            modifier = Modifier.testTag("retry_quiz_button")
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                            Text(
+                                text = stringResource(R.string.help_prompt_hint),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(R.string.quiz_retry))
+                            Button(
+                                onClick = { onRequestHelp(false) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("generate_study_aid_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(stringResource(R.string.action_help_me))
+                            }
                         }
                     }
                 }
+
+                HelpUiState.Loading -> {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(20.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(28.dp),
+                                strokeWidth = 3.dp
+                            )
+                            Text(
+                                text = stringResource(R.string.help_loading),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+
+                is HelpUiState.Error -> {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = helpState.message,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            OutlinedButton(
+                                onClick = { onRequestHelp(true) },
+                                modifier = Modifier.testTag("retry_study_aid_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.action_retry))
+                            }
+                        }
+                    }
+                }
+
+                is HelpUiState.Ready -> {
+                    BrickHelpSection(
+                        help = helpState.help,
+                        onRegenerate = { onRequestHelp(true) }
+                    )
+                }
             }
 
-            is QuizUiState.Ready -> {
-                BrickQuizSection(
-                    brickId = brick.id,
-                    quiz = quizState.quiz,
-                    isMastered = brick.status == BrickStatus.MASTERED,
-                    onMarkMastered = onMarkMasteredFromQuiz
-                )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
+            // 2. Interactive Quiz — automatically loaded / pre-generated for every brick
+            when (quizState) {
+                QuizUiState.Idle,
+                QuizUiState.Loading -> {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("quiz_loading_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(18.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp),
+                                strokeWidth = 3.dp
+                            )
+                            Text(
+                                text = stringResource(R.string.quiz_loading),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+
+                is QuizUiState.Error -> {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = quizState.message,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            OutlinedButton(
+                                onClick = onRetryQuiz,
+                                modifier = Modifier.testTag("retry_quiz_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.quiz_retry))
+                            }
+                        }
+                    }
+                }
+
+                is QuizUiState.Ready -> {
+                    BrickQuizSection(
+                        brickId = brick.id,
+                        quiz = quizState.quiz,
+                        isMastered = brick.status == BrickStatus.MASTERED,
+                        onMarkMastered = onMarkMasteredFromQuiz
+                    )
+                }
             }
         }
 
@@ -965,6 +975,134 @@ private fun QuizQuestionCard(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TeacherBrickStudentStatusList(
+    brick: LearningBrickEntity,
+    classRooms: List<ClassRoomWithDetails>
+) {
+    val brickColors = LocalBrickColors.current
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Groups,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = stringResource(R.string.teacher_brick_student_status_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+
+        if (classRooms.isEmpty() || classRooms.all { it.students.isEmpty() }) {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.student_monitor_no_decks),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(16.dp)
+                )
+            }
+        } else {
+            val bKey = brick.cloudKey.ifBlank { "b_${brick.orderIndex}_${brick.id}" }
+            classRooms.forEach { roomDetails ->
+                if (roomDetails.students.isNotEmpty()) {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = roomDetails.classRoom.name,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+
+                            roomDetails.students.forEach { student ->
+                                val brickStates = remember(student.brickStatesJson) {
+                                    decodeStudentBrickStates(student.brickStatesJson)
+                                }
+                                val studentState = resolveStudentBrickState(
+                                    states = brickStates,
+                                    brickKey = bKey,
+                                    deckCloudId = ""
+                                )
+                                val status = studentState?.status ?: BrickStatus.NOT_LEARNED
+                                val review = studentState?.teacherReview ?: TeacherBrickReview.NONE
+
+                                val statusLabel = when (status) {
+                                    BrickStatus.NOT_LEARNED -> stringResource(R.string.status_not_learned)
+                                    BrickStatus.IN_PROGRESS -> stringResource(R.string.status_in_progress)
+                                    BrickStatus.MASTERED -> stringResource(R.string.status_mastered)
+                                }
+                                val statusAccent = when (status) {
+                                    BrickStatus.NOT_LEARNED -> brickColors.notLearnedAccent
+                                    BrickStatus.IN_PROGRESS -> brickColors.inProgressAccent
+                                    BrickStatus.MASTERED -> brickColors.masteredAccent
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = student.name,
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        if (review != TeacherBrickReview.NONE) {
+                                            Text(
+                                                text = if (review == TeacherBrickReview.CONFIRMED) stringResource(R.string.brick_review_confirmed) else stringResource(R.string.brick_review_rejected),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (review == TeacherBrickReview.CONFIRMED) brickColors.masteredAccent else MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                    }
+
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = statusAccent.copy(alpha = 0.15f),
+                                        border = BorderStroke(1.dp, statusAccent.copy(alpha = 0.4f))
+                                    ) {
+                                        Text(
+                                            text = statusLabel,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                            color = statusAccent,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -129,8 +129,8 @@
     <string name="search_open_topic">Thema öffnen</string>
     <string name="role_student">Schüler</string>
     <string name="role_teacher">Lehrer</string>
-    <string name="role_switch_desc">Profil &amp; Rolle wechseln</string>
-    <string name="role_sheet_title">Profil &amp; Rolle</string>
+    <string name="role_switch_desc">Profil wechseln</string>
+    <string name="role_sheet_title">Profil</string>
     <string name="role_sheet_subtitle">Wähle deinen Modus für maßgeschneiderte Lerninhalte oder Klassenverwaltung.</string>
     <string name="role_student_desc">Lernpfad, Themen-Quiz &amp; verständliche KI-Hilfe</string>
     <string name="role_teacher_desc">Klassen verwalten, Bausteine anpassen &amp; Didaktik-Hinweise</string>
@@ -138,8 +138,11 @@
     <string name="role_grade_level_label">Klasse / Lernstufe</string>
     <string name="role_focus_label">Maßgeschneiderter Lernfokus</string>
     <string name="focus_balanced">Ausgewogen</string>
+    <string name="focus_balanced_desc">Gute Mischung aus Erklärung, Quiz &amp; Festigung</string>
     <string name="focus_exam_prep">Prüfungsfit</string>
+    <string name="focus_exam_prep_desc">Kompakte Definitionen, Formeln &amp; Quizfragen</string>
     <string name="focus_step_by_step">Schritt für Schritt</string>
+    <string name="focus_step_by_step_desc">Detaillierte Baustein-Führung mit Beispielen &amp; Eselsbrücken</string>
     <string name="teacher_open_classes">Klassenverwaltung öffnen</string>
     <string name="teacher_classes_title">Klassenverwaltung</string>
     <string name="teacher_classes_subtitle">Klassen anlegen, Themen zuweisen und Schülerfortschritt im Blick behalten.</string>
@@ -299,4 +302,9 @@
     <string name="teacher_review_cloud_error">Bewertung lokal gespeichert, Cloud-Sync fehlgeschlagen: %1$s</string>
     <string name="teacher_review_saved_confirmed">Baustein für %1$s bestätigt</string>
     <string name="teacher_review_saved_revoked">Haken für %1$s entfernt</string>
+    <string name="teacher_brick_student_status_title">Schüler-Lernstand für diesen Baustein</string>
+    <string name="profile_auth_provider_label">Anmeldung</string>
+    <string name="profile_cloud_status_label">Cloud-Status</string>
+    <string name="profile_organisation_label">Organisation</string>
+    <string name="profile_class_label">Klasse</string>
 </resources>

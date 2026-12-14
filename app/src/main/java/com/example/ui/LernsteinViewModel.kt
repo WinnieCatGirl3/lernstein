@@ -704,6 +704,8 @@ class LernsteinViewModel @JvmOverloads constructor(
 
     fun setMainNavTab(tab: MainNavTab) {
         _mainNavTab.value = tab
+        _isShowingStatistics.value = false
+        _isShowingSearch.value = false
     }
 
     fun openUploadSheet(
