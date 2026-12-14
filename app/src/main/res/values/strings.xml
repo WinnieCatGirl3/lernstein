@@ -135,7 +135,7 @@
     <string name="role_student_desc">Lernpfad, Themen-Quiz &amp; verständliche KI-Hilfe</string>
     <string name="role_teacher_desc">Klassen verwalten, Bausteine anpassen &amp; Didaktik-Hinweise</string>
     <string name="role_profile_name_label">Profilname *</string>
-    <string name="role_grade_level_label">Klasse / Lernstufe * (z. B. 9a, Oberstufe)</string>
+    <string name="role_grade_level_label">Klasse / Lernstufe</string>
     <string name="role_focus_label">Maßgeschneiderter Lernfokus</string>
     <string name="focus_balanced">Ausgewogen</string>
     <string name="focus_exam_prep">Prüfungsfit</string>
@@ -268,4 +268,24 @@
     <string name="profile_field_required_name">Pflichtfeld: Bitte Profilnamen angeben.</string>
     <string name="profile_field_required_grade">Pflichtfeld: Bitte Klasse / Lernstufe angeben.</string>
     <string name="profile_keycloak_synced_hint">Aus deinem Keycloak-Konto übernommen</string>
+    <string name="profile_grade_keycloak_only_hint">Wird automatisch aus deinem Keycloak-Konto übernommen</string>
+    <string name="settings_appcheck_section">Firebase App Check</string>
+    <string name="settings_appcheck_mode_label">Aktiver Provider</string>
+    <string name="settings_appcheck_mode_intent">Debug-Provider (AI Studio)</string>
+    <string name="settings_appcheck_mode_ci">Debug-Provider (GitHub Secret)</string>
+    <string name="settings_appcheck_mode_manual">Debug-Provider (Manueller Token)</string>
+    <string name="settings_appcheck_mode_local">Debug-Provider (Geräte-Token)</string>
+    <string name="settings_appcheck_mode_recaptcha">reCAPTCHA Enterprise (Release)</string>
+    <string name="settings_appcheck_mode_unknown">Nicht initialisiert</string>
+    <string name="settings_appcheck_token_label">Debug-Token für Firebase Console</string>
+    <string name="settings_appcheck_copy_token">Debug-Token kopieren</string>
+    <string name="settings_appcheck_token_copied">App-Check Debug-Token kopiert</string>
+    <string name="settings_appcheck_custom_label">Eigenen Debug-Token setzen (optional)</string>
+    <string name="settings_appcheck_custom_hint">UUID aus Firebase Console → App Check</string>
+    <string name="settings_appcheck_save_token">Token übernehmen</string>
+    <string name="settings_appcheck_reset_token">Zurücksetzen</string>
+    <string name="settings_appcheck_test_button">App Check Token jetzt testen</string>
+    <string name="settings_appcheck_testing">Prüfe App Check…</string>
+    <string name="settings_appcheck_test_ok">App Check Token ist gültig!</string>
+    <string name="settings_appcheck_hint">Bei einer GitHub-APK muss dieser Debug-Token einmalig in der Firebase Console (App Check → Apps → Lernstein → Debug-Tokens verwalten) oder als GitHub Secret FIREBASE_APPCHECK_DEBUG_TOKEN hinterlegt werden.</string>
 </resources>

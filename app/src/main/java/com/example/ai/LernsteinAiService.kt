@@ -252,9 +252,13 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
         }
 
         private fun buildProfileTailoringInstruction(profile: UserProfileConfig): String {
-            val gradeHint = profile.gradeLevel.takeIf { it.isNotBlank() }?.let {
-                "Niveau / Klassenstufe: $it."
-            }.orEmpty()
+            val gradeHint = if (profile.role != UserRole.TEACHER) {
+                profile.gradeLevel.takeIf { it.isNotBlank() }?.let {
+                    "Niveau / Klassenstufe: $it."
+                }.orEmpty()
+            } else {
+                ""
+            }
             val roleHint = when (profile.role) {
                 UserRole.STUDENT -> when (profile.focusMode) {
                     LearningFocusMode.BALANCED ->
@@ -466,7 +470,13 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
     private fun formatErrorMessage(e: Exception): String {
         val base = e.localizedMessage?.takeIf { it.isNotBlank() } ?: e::class.simpleName.orEmpty()
         val causeMsg = e.cause?.localizedMessage?.takeIf { it.isNotBlank() && it != base }
-        return if (causeMsg != null) "$base ($causeMsg)" else base
+        val raw = if (causeMsg != null) "$base ($causeMsg)" else base
+        val lower = raw.lowercase()
+        return if ("app check" in lower || "appcheck" in lower || "attestation" in lower) {
+            "$raw\n\nHinweis: Öffne Profil → Einstellungen → Firebase App Check, kopiere dort den Debug-Token und registriere ihn einmalig in der Firebase Console unter App Check → Debug-Tokens (oder als GitHub Secret FIREBASE_APPCHECK_DEBUG_TOKEN)."
+        } else {
+            raw
+        }
     }
 
     private suspend fun <T> runWithFallback(

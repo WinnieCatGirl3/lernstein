@@ -1,5 +1,6 @@
 package com.example.ai
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.util.Log
@@ -8,13 +9,35 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
+import kotlinx.coroutines.tasks.await
+import java.util.UUID
 
 private const val TAG = "AppCheckInit"
 
 private const val DEBUG_TOKEN_EXTRA = "FIREBASE_APPCHECK_DEBUG_TOKEN"
 private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store."
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
+private const val META_PREFS = "lernstein_appcheck_meta"
+private const val META_SOURCE = "provider_source"
+private const val META_MANUAL_OVERRIDE = "manual_debug_override"
+private const val META_LAST_CI_TOKEN = "last_ci_debug_token"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
+
+enum class AppCheckProviderSource {
+    INTENT_EXTRA,
+    CI_SECRET,
+    MANUAL_OVERRIDE,
+    LOCAL_GENERATED,
+    RECAPTCHA_ENTERPRISE,
+    UNINITIALIZED
+}
+
+data class AppCheckDiagnostics(
+    val source: AppCheckProviderSource,
+    val isDebugBuild: Boolean,
+    val debugToken: String?,
+    val hasCiToken: Boolean
+)
 
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
@@ -28,71 +51,207 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             return
         }
 
+        val metaPrefs = context.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
+
         if (BuildConfig.DEBUG) {
             val persistenceKey = app.persistenceKey
-            val prefs = context.getSharedPreferences(
+            val debugPrefs = context.getSharedPreferences(
                 "$DEBUG_STORE_PREFIX$persistenceKey",
                 Context.MODE_PRIVATE
             )
-            val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
 
-            if (!debugToken.isNullOrEmpty()) {
-                prefs.edit()
-                    .putString(DEBUG_SECRET_KEY, debugToken)
+            // 1. Highest priority: Launch Intent extra injected by AI Studio or ADB harness
+            val intentToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)?.trim()?.takeIf { it.isNotEmpty() }
+            if (intentToken != null) {
+                debugPrefs.edit()
+                    .putString(DEBUG_SECRET_KEY, intentToken)
                     .commit()
-                Log.d(TAG, "App Check debug secret configured successfully.")
+                metaPrefs.edit()
+                    .putString(META_SOURCE, AppCheckProviderSource.INTENT_EXTRA.name)
+                    .commit()
                 FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                     DebugAppCheckProviderFactory.getInstance()
                 )
-                Log.d(TAG, "DebugAppCheckProviderFactory installed.")
+                Log.d(TAG, "DebugAppCheckProviderFactory installed from Intent extra.")
                 return
             }
 
-            val savedDebugSecret = prefs.getString(DEBUG_SECRET_KEY, null)
-            if (!savedDebugSecret.isNullOrEmpty()) {
+            // 2. GitHub CI / BuildConfig debug token (unless user saved a custom override that matches current build)
+            val ciToken = BuildConfig.APPCHECK_DEBUG_TOKEN.trim().takeIf { it.isNotEmpty() }
+            val manualOverride = metaPrefs.getBoolean(META_MANUAL_OVERRIDE, false)
+            val lastCiToken = metaPrefs.getString(META_LAST_CI_TOKEN, null)
+
+            if (ciToken != null && (!manualOverride || ciToken != lastCiToken)) {
+                debugPrefs.edit()
+                    .putString(DEBUG_SECRET_KEY, ciToken)
+                    .commit()
+                metaPrefs.edit()
+                    .putBoolean(META_MANUAL_OVERRIDE, false)
+                    .putString(META_LAST_CI_TOKEN, ciToken)
+                    .putString(META_SOURCE, AppCheckProviderSource.CI_SECRET.name)
+                    .commit()
                 FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                     DebugAppCheckProviderFactory.getInstance()
                 )
-                Log.d(TAG, "DebugAppCheckProviderFactory installed from persisted secret.")
+                Log.d(TAG, "DebugAppCheckProviderFactory installed from BuildConfig CI secret.")
                 return
             }
 
-            // On standalone debug APKs (e.g. GitHub Releases installed on a physical device)
-            // there is no harness debug token in Intent extras; use reCAPTCHA Enterprise if available.
-            if (installRecaptchaAppCheck(context)) {
-                return
+            // 3. Persisted or freshly generated per-device debug secret (must use synchronous .commit())
+            var persistedSecret = debugPrefs.getString(DEBUG_SECRET_KEY, null)?.trim()?.takeIf { it.isNotEmpty() }
+            val source = if (persistedSecret != null) {
+                if (manualOverride) AppCheckProviderSource.MANUAL_OVERRIDE else AppCheckProviderSource.LOCAL_GENERATED
+            } else {
+                persistedSecret = UUID.randomUUID().toString()
+                debugPrefs.edit()
+                    .putString(DEBUG_SECRET_KEY, persistedSecret)
+                    .commit()
+                AppCheckProviderSource.LOCAL_GENERATED
             }
 
-            Log.w(TAG, "No debug token or reCAPTCHA key found; falling back to DebugAppCheckProviderFactory.")
+            metaPrefs.edit()
+                .putString(META_SOURCE, source.name)
+                .commit()
+
             FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                 DebugAppCheckProviderFactory.getInstance()
             )
+            Log.d(TAG, "DebugAppCheckProviderFactory installed ($source).")
         } else {
-            installRecaptchaAppCheck(context)
+            val installed = installRecaptchaAppCheck(context)
+            metaPrefs.edit()
+                .putString(
+                    META_SOURCE,
+                    if (installed) AppCheckProviderSource.RECAPTCHA_ENTERPRISE.name
+                    else AppCheckProviderSource.UNINITIALIZED.name
+                )
+                .commit()
         }
     } catch (e: Exception) {
         Log.e(TAG, "Failed to initialize Firebase App Check", e)
     }
 }
 
+@SuppressLint("DiscouragedApi")
 private fun installRecaptchaAppCheck(context: Context): Boolean {
-    val resId = context.resources.getIdentifier(
-        RECAPTCHA_SITE_KEY_RES,
-        "string",
-        context.packageName
-    )
-    if (resId == 0) {
-        Log.e(TAG, "recaptcha_site_key string resource not found in package.")
+    val ciSiteKey = BuildConfig.RECAPTCHA_SITE_KEY.trim().takeIf { it.isNotEmpty() }
+    val siteKey = ciSiteKey ?: run {
+        val packages = listOf(context.packageName, "com.example").distinct()
+        var resolved: String? = null
+        for (pkg in packages) {
+            val resId = context.resources.getIdentifier(RECAPTCHA_SITE_KEY_RES, "string", pkg)
+            if (resId != 0) {
+                val candidate = runCatching { context.getString(resId) }.getOrNull()?.trim()
+                if (!candidate.isNullOrBlank()) {
+                    resolved = candidate
+                    break
+                }
+            }
+        }
+        resolved
+    }
+
+    if (siteKey.isNullOrBlank()) {
+        Log.e(TAG, "recaptcha_site_key string resource not found or blank.")
         return false
     }
-    val siteKey = context.getString(resId)
-    if (siteKey.isBlank()) {
-        Log.e(TAG, "recaptcha_site_key resource string is blank.")
-        return false
-    }
+
     FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
         RecaptchaAppCheckProviderFactory.getInstance(siteKey)
     )
     Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
     return true
+}
+
+fun getAppCheckDiagnostics(context: Context): AppCheckDiagnostics {
+    val app = runCatching {
+        if (FirebaseApp.getApps(context).isEmpty()) FirebaseApp.initializeApp(context)
+        else FirebaseApp.getInstance()
+    }.getOrNull()
+
+    val metaPrefs = context.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
+    val rawSource = metaPrefs.getString(META_SOURCE, null)
+    val source = rawSource?.let { runCatching { AppCheckProviderSource.valueOf(it) }.getOrNull() }
+        ?: AppCheckProviderSource.UNINITIALIZED
+
+    val debugToken = if (BuildConfig.DEBUG && app != null) {
+        val debugPrefs = context.getSharedPreferences(
+            "$DEBUG_STORE_PREFIX${app.persistenceKey}",
+            Context.MODE_PRIVATE
+        )
+        debugPrefs.getString(DEBUG_SECRET_KEY, null)?.trim()?.takeIf { it.isNotEmpty() }
+    } else {
+        null
+    }
+
+    return AppCheckDiagnostics(
+        source = source,
+        isDebugBuild = BuildConfig.DEBUG,
+        debugToken = debugToken,
+        hasCiToken = BuildConfig.APPCHECK_DEBUG_TOKEN.isNotBlank()
+    )
+}
+
+fun saveCustomAppCheckDebugToken(context: Context, token: String): Boolean {
+    val cleanToken = token.trim()
+    if (cleanToken.isBlank() || !BuildConfig.DEBUG) return false
+    val app = runCatching {
+        if (FirebaseApp.getApps(context).isEmpty()) FirebaseApp.initializeApp(context)
+        else FirebaseApp.getInstance()
+    }.getOrNull() ?: return false
+
+    val debugPrefs = context.getSharedPreferences(
+        "$DEBUG_STORE_PREFIX${app.persistenceKey}",
+        Context.MODE_PRIVATE
+    )
+    debugPrefs.edit()
+        .putString(DEBUG_SECRET_KEY, cleanToken)
+        .commit()
+
+    context.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
+        .edit()
+        .putBoolean(META_MANUAL_OVERRIDE, true)
+        .putString(META_SOURCE, AppCheckProviderSource.MANUAL_OVERRIDE.name)
+        .commit()
+
+    FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+        DebugAppCheckProviderFactory.getInstance()
+    )
+    Log.d(TAG, "Updated custom App Check debug token and reinstalled DebugAppCheckProviderFactory.")
+    return true
+}
+
+fun resetAppCheckDebugToken(context: Context) {
+    if (!BuildConfig.DEBUG) return
+    val app = runCatching {
+        if (FirebaseApp.getApps(context).isEmpty()) FirebaseApp.initializeApp(context)
+        else FirebaseApp.getInstance()
+    }.getOrNull() ?: return
+
+    context.getSharedPreferences("$DEBUG_STORE_PREFIX${app.persistenceKey}", Context.MODE_PRIVATE)
+        .edit()
+        .remove(DEBUG_SECRET_KEY)
+        .commit()
+
+    context.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
+        .edit()
+        .putBoolean(META_MANUAL_OVERRIDE, false)
+        .remove(META_SOURCE)
+        .commit()
+
+    configureAppCheck(context, null)
+}
+
+suspend fun verifyAppCheckToken(forceRefresh: Boolean = true): Result<String> {
+    return try {
+        val result = FirebaseAppCheck.getInstance().getAppCheckToken(forceRefresh).await()
+        if (result.token.isNotBlank()) {
+            Result.success(result.token)
+        } else {
+            Result.failure(IllegalStateException("Leeres App Check Token erhalten."))
+        }
+    } catch (e: Exception) {
+        Log.e(TAG, "App Check verification failed", e)
+        Result.failure(e)
+    }
 }

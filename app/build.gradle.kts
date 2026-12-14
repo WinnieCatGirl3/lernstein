@@ -18,6 +18,10 @@ android {
     .replace("\"", "")
   val ciOidcProviderId = providers.gradleProperty("oidcProviderId").orNull?.trim()
     ?.takeIf { it.isNotBlank() }?.replace("\"", "") ?: "oidc.keycloak"
+  val ciAppCheckDebugToken = providers.gradleProperty("appCheckDebugToken").orNull?.trim()
+    ?.replace("\\", "")?.replace("\"", "")?.replace("\n", "")?.replace("\r", "").orEmpty()
+  val ciRecaptchaSiteKey = providers.gradleProperty("recaptchaSiteKey").orNull?.trim()
+    ?.replace("\\", "")?.replace("\"", "")?.replace("\n", "")?.replace("\r", "").orEmpty()
 
   defaultConfig {
     applicationId = "com.aistudio.lernbaustein.xkmqzp"
@@ -27,6 +31,8 @@ android {
     versionName = ciVersionName
     buildConfigField("String", "GITHUB_REPO", "\"$ciGithubRepo\"")
     buildConfigField("String", "OIDC_PROVIDER_ID", "\"$ciOidcProviderId\"")
+    buildConfigField("String", "APPCHECK_DEBUG_TOKEN", "\"$ciAppCheckDebugToken\"")
+    buildConfigField("String", "RECAPTCHA_SITE_KEY", "\"$ciRecaptchaSiteKey\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

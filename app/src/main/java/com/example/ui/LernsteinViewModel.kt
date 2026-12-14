@@ -336,7 +336,7 @@ class LernsteinViewModel @JvmOverloads constructor(
                 email = user.email.orEmpty(),
                 role = if (effectiveRole == UserRole.TEACHER) "teacher" else "student",
                 schoolDomain = detectedDomain,
-                schoolClass = current.gradeLevel,
+                schoolClass = if (effectiveRole == UserRole.TEACHER) "" else current.gradeLevel,
                 learningFocus = when (current.focusMode) {
                     LearningFocusMode.BALANCED -> "balanced"
                     LearningFocusMode.EXAM_PREP -> "exam"
@@ -895,13 +895,8 @@ class LernsteinViewModel @JvmOverloads constructor(
         }
     }
 
-    fun updateGradeLevel(gradeLevel: String) {
-        viewModelScope.launch {
-            val current = preferences.userProfile.firstOrNull()
-            if (current?.isGradeLevelFromKeycloak == true) return@launch
-            preferences.setGradeLevel(gradeLevel)
-            syncProfileToCloud()
-        }
+    fun updateGradeLevel(@Suppress("UNUSED_PARAMETER") gradeLevel: String) {
+        // Klasse / Lernstufe wird ausschließlich über Keycloak bezogen und ist nicht manuell änderbar.
     }
 
     fun setLearningFocus(focus: LearningFocusMode) {

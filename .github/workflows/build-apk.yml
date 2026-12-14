@@ -145,7 +145,15 @@ jobs:
           PY
 
       - name: Build Debug APK
+        env:
+          ORG_GRADLE_PROJECT_appCheckDebugToken: ${{ secrets.FIREBASE_APPCHECK_DEBUG_TOKEN }}
+          ORG_GRADLE_PROJECT_recaptchaSiteKey: ${{ secrets.RECAPTCHA_SITE_KEY }}
         run: |
+          if [ -n "$ORG_GRADLE_PROJECT_appCheckDebugToken" ]; then
+            echo "App Check CI debug token: configured via FIREBASE_APPCHECK_DEBUG_TOKEN secret."
+          else
+            echo "::notice::FIREBASE_APPCHECK_DEBUG_TOKEN secret is not set. Standalone debug APKs will generate a per-device App Check debug token shown in Profile -> Settings."
+          fi
           GRADLE_ARGS="-PversionCode=${{ github.run_number }} -PversionName=1.1.${{ github.run_number }} -PgithubRepo=${{ github.repository }}"
           if [ -f ./gradlew ]; then
             chmod +x ./gradlew

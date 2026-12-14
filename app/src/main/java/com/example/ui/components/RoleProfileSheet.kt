@@ -41,6 +41,7 @@ import android.widget.Toast
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -78,6 +79,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -85,6 +87,11 @@ import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.R
+import com.example.ai.AppCheckProviderSource
+import com.example.ai.getAppCheckDiagnostics
+import com.example.ai.resetAppCheckDebugToken
+import com.example.ai.saveCustomAppCheckDebugToken
+import com.example.ai.verifyAppCheckToken
 import com.example.auth.detectSchoolDomain
 import com.example.auth.isKeycloakOidcUser
 import com.example.auth.normalizeOidcProviderId
@@ -473,9 +480,6 @@ fun RoleProfileSheetContent(
                     val isOidcUser = isKeycloakOidcUser(currentUser)
                     val isNameLockedByKeycloak = (isOidcUser || profile.isProfileNameFromKeycloak) &&
                         profile.profileName.isNotBlank()
-                    val isGradeLockedByKeycloak = (isOidcUser || profile.isGradeLevelFromKeycloak) &&
-                        profile.isGradeLevelFromKeycloak &&
-                        profile.gradeLevel.isNotBlank()
 
                     OutlinedTextField(
                         value = profile.profileName,
@@ -515,43 +519,43 @@ fun RoleProfileSheetContent(
                             .testTag("profile_name_input")
                     )
 
-                    OutlinedTextField(
-                        value = profile.gradeLevel,
-                        onValueChange = { if (!isGradeLockedByKeycloak) onGradeLevelChange(it) },
-                        readOnly = isGradeLockedByKeycloak,
-                        singleLine = true,
-                        isError = profile.gradeLevel.isBlank(),
-                        shape = RoundedCornerShape(14.dp),
-                        label = { Text(stringResource(R.string.role_grade_level_label)) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Class,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        trailingIcon = if (isGradeLockedByKeycloak) {
-                            {
+                    if (profile.role != UserRole.TEACHER) {
+                        OutlinedTextField(
+                            value = profile.gradeLevel,
+                            onValueChange = {},
+                            readOnly = true,
+                            singleLine = true,
+                            isError = false,
+                            shape = RoundedCornerShape(14.dp),
+                            label = { Text(stringResource(R.string.role_grade_level_label)) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Class,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            trailingIcon = {
                                 Icon(
                                     imageVector = Icons.Rounded.Lock,
                                     contentDescription = stringResource(R.string.profile_keycloak_synced_hint),
                                     modifier = Modifier.size(16.dp)
                                 )
-                            }
-                        } else null,
-                        supportingText = when {
-                            profile.gradeLevel.isBlank() -> {
-                                { Text(stringResource(R.string.profile_field_required_grade)) }
-                            }
-                            isGradeLockedByKeycloak -> {
-                                { Text(stringResource(R.string.profile_keycloak_synced_hint)) }
-                            }
-                            else -> null
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("profile_grade_input")
-                    )
+                            },
+                            supportingText = {
+                                Text(
+                                    text = if (profile.gradeLevel.isNotBlank()) {
+                                        stringResource(R.string.profile_keycloak_synced_hint)
+                                    } else {
+                                        stringResource(R.string.profile_grade_keycloak_only_hint)
+                                    }
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("profile_grade_input")
+                        )
+                    }
 
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
@@ -1139,6 +1143,254 @@ private fun SettingsTabContent(
                         .testTag("settings_save_oidc_button")
                 ) {
                     Text(stringResource(R.string.action_save))
+                }
+            }
+        }
+
+        // 5. Firebase App Check Diagnostics & Debug Token Card
+        var diagnostics by remember(context) { mutableStateOf(getAppCheckDiagnostics(context)) }
+        var customDebugTokenInput by rememberSaveable { mutableStateOf("") }
+        var isTestingAppCheck by remember { mutableStateOf(false) }
+        var appCheckTestStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+        val providerModeText = when (diagnostics.source) {
+            AppCheckProviderSource.INTENT_EXTRA -> stringResource(R.string.settings_appcheck_mode_intent)
+            AppCheckProviderSource.CI_SECRET -> stringResource(R.string.settings_appcheck_mode_ci)
+            AppCheckProviderSource.MANUAL_OVERRIDE -> stringResource(R.string.settings_appcheck_mode_manual)
+            AppCheckProviderSource.LOCAL_GENERATED -> stringResource(R.string.settings_appcheck_mode_local)
+            AppCheckProviderSource.RECAPTCHA_ENTERPRISE -> stringResource(R.string.settings_appcheck_mode_recaptcha)
+            AppCheckProviderSource.UNINITIALIZED -> stringResource(R.string.settings_appcheck_mode_unknown)
+        }
+        val tokenCopiedToast = stringResource(R.string.settings_appcheck_token_copied)
+        val tokenValidMessage = stringResource(R.string.settings_appcheck_test_ok)
+
+        Card(
+            shape = RoundedCornerShape(22.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_appcheck_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Security,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_appcheck_section),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_appcheck_mode_label),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                    ) {
+                        Text(
+                            text = providerModeText,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .testTag("settings_appcheck_mode_value")
+                        )
+                    }
+                }
+
+                if (diagnostics.isDebugBuild && !diagnostics.debugToken.isNullOrBlank()) {
+                    val activeToken = diagnostics.debugToken.orEmpty()
+                    Text(
+                        text = stringResource(R.string.settings_appcheck_token_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = activeToken,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .testTag("settings_appcheck_token_value")
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("Firebase App Check Debug Token", activeToken))
+                            Toast.makeText(context, tokenCopiedToast, Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("settings_appcheck_copy_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.settings_appcheck_copy_token))
+                    }
+
+                    Text(
+                        text = stringResource(R.string.settings_appcheck_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    OutlinedTextField(
+                        value = customDebugTokenInput,
+                        onValueChange = { customDebugTokenInput = it },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        label = { Text(stringResource(R.string.settings_appcheck_custom_label)) },
+                        placeholder = { Text(stringResource(R.string.settings_appcheck_custom_hint)) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_appcheck_custom_input")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                if (saveCustomAppCheckDebugToken(context, customDebugTokenInput)) {
+                                    customDebugTokenInput = ""
+                                    diagnostics = getAppCheckDiagnostics(context)
+                                    appCheckTestStatus = null
+                                }
+                            },
+                            enabled = customDebugTokenInput.isNotBlank(),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_appcheck_save_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_appcheck_save_token),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (diagnostics.source == AppCheckProviderSource.MANUAL_OVERRIDE) {
+                            OutlinedButton(
+                                onClick = {
+                                    resetAppCheckDebugToken(context)
+                                    diagnostics = getAppCheckDiagnostics(context)
+                                    appCheckTestStatus = null
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("settings_appcheck_reset_button")
+                            ) {
+                                Text(stringResource(R.string.settings_appcheck_reset_token))
+                            }
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        scope.launch {
+                            isTestingAppCheck = true
+                            appCheckTestStatus = null
+                            val res = verifyAppCheckToken(forceRefresh = true)
+                            appCheckTestStatus = res.fold(
+                                onSuccess = { true to tokenValidMessage },
+                                onFailure = { err ->
+                                    false to (err.localizedMessage ?: "App Check fehlgeschlagen")
+                                }
+                            )
+                            isTestingAppCheck = false
+                        }
+                    },
+                    enabled = !isTestingAppCheck,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("settings_appcheck_test_button")
+                ) {
+                    if (isTestingAppCheck) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.settings_appcheck_testing))
+                    } else {
+                        Text(stringResource(R.string.settings_appcheck_test_button))
+                    }
+                }
+
+                appCheckTestStatus?.let { (ok, statusMsg) ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (ok) {
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                        } else {
+                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_appcheck_test_result")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = statusMsg,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (ok) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }
