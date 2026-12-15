@@ -228,6 +228,12 @@
     <string name="settings_update_missing_repo">Bitte gib ein GitHub-Repository (owner/repo) an, um Updates zu prüfen.</string>
     <string name="settings_backup_section">Datensicherung</string>
     <string name="settings_backup_desc">Exportiere deine Lernzettel als JSON-Datei oder stelle ein Backup wieder her.</string>
+    <string name="settings_language_section">Sprache &amp; KI-Modus</string>
+    <string name="settings_language_label">Sprache für Aufgaben &amp; Erklärung</string>
+    <string name="lang_german">Deutsch</string>
+    <string name="lang_english">English</string>
+    <string name="lang_french">Français</string>
+    <string name="lang_spanish">Español</string>
     <string name="update_dialog_title">Update verfügbar</string>
     <string name="update_dialog_version_summary">Neu: %1$s · Installiert: %2$s</string>
     <string name="update_dialog_download">Jetzt aktualisieren</string>

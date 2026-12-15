@@ -744,6 +744,8 @@ fun LernsteinHomeScreen(
                                         onExportBackup = { exportBackupLauncher.launch("lernstein_backup.json") },
                                         onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                                         canExportBackup = uiState.allDecks.isNotEmpty(),
+                                        appLanguage = uiState.userProfile.appLanguage,
+                                        onAppLanguageChange = viewModel::updateAppLanguage,
                                         onClose = null,
                                         modifier = Modifier
                                             .fillMaxSize()
@@ -886,6 +888,7 @@ fun LernsteinHomeScreen(
                                         .fillMaxHeight()
                                         .padding(bottom = 16.dp)
                                 ) {
+                                    val brickDeck = uiState.allDecks.firstOrNull { it.deck.id == selectedBrick.deckId }?.deck ?: activeDeck?.deck
                                     BrickDetailContent(
                                         brick = selectedBrick,
                                         helpState = uiState.helpState,
@@ -902,6 +905,10 @@ fun LernsteinHomeScreen(
                                         onClose = { viewModel.closeBrick() },
                                         showCloseButton = true,
                                         isTeacherMode = uiState.userProfile.role == UserRole.TEACHER,
+                                        classRooms = uiState.classRooms,
+                                        deckCloudId = brickDeck?.cloudId.orEmpty(),
+                                        deckClassRoomId = brickDeck?.classRoomId,
+                                        appLanguage = uiState.userProfile.appLanguage,
                                         onEditBrickClick = { editingBrickId = selectedBrick.id },
                                         onMarkMasteredFromQuiz = {
                                             viewModel.setBrickStatus(
@@ -975,6 +982,7 @@ fun LernsteinHomeScreen(
                     sheetState = detailSheetState,
                     containerColor = MaterialTheme.colorScheme.surface
                 ) {
+                    val brickDeck = uiState.allDecks.firstOrNull { it.deck.id == brick.deckId }?.deck ?: activeDeck?.deck
                     BrickDetailContent(
                         brick = brick,
                         helpState = uiState.helpState,
@@ -991,6 +999,10 @@ fun LernsteinHomeScreen(
                         onClose = { viewModel.closeBrick() },
                         showCloseButton = true,
                         isTeacherMode = uiState.userProfile.role == UserRole.TEACHER,
+                        classRooms = uiState.classRooms,
+                        deckCloudId = brickDeck?.cloudId.orEmpty(),
+                        deckClassRoomId = brickDeck?.classRoomId,
+                        appLanguage = uiState.userProfile.appLanguage,
                         onEditBrickClick = { editingBrickId = brick.id },
                         onMarkMasteredFromQuiz = {
                             viewModel.setBrickStatus(
@@ -1122,6 +1134,8 @@ fun LernsteinHomeScreen(
                 onExportBackup = { exportBackupLauncher.launch("lernstein_backup.json") },
                 onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                 canExportBackup = uiState.allDecks.isNotEmpty(),
+                appLanguage = uiState.userProfile.appLanguage,
+                onAppLanguageChange = viewModel::updateAppLanguage,
                 onClose = { viewModel.closeRoleSheet() }
             )
         }
@@ -1764,22 +1778,22 @@ private fun DeckProgressHeader(
                 FilledTonalButton(
                     onClick = onStartTopicQuiz,
                     enabled = deckWithBricks.bricks.isNotEmpty(),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(36.dp)
                         .minimumInteractiveComponentSize()
                         .testTag("topic_quiz_button")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Quiz,
                         contentDescription = null,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = stringResource(R.string.action_topic_quiz),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelMedium,
+                        softWrap = false,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1787,22 +1801,22 @@ private fun DeckProgressHeader(
 
                 OutlinedButton(
                     onClick = onAddWorksheet,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(36.dp)
                         .minimumInteractiveComponentSize()
                         .testTag("add_worksheet_button")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PostAdd,
                         contentDescription = null,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = stringResource(R.string.action_add_worksheet),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelMedium,
+                        softWrap = false,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1812,14 +1826,13 @@ private fun DeckProgressHeader(
                     IconButton(
                         onClick = onAddManualBrick,
                         modifier = Modifier
-                            .size(36.dp)
                             .minimumInteractiveComponentSize()
                             .testTag("teacher_add_brick_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
                             contentDescription = stringResource(R.string.teacher_add_brick),
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }

@@ -73,26 +73,30 @@ data class QuizQuestion(
 
 data class BrickHelpContent(
     val explanation: String,
-    val mnemonic: String
+    val mnemonic: String,
+    val lang: String = "de"
 ) {
     fun toJsonString(): String = JSONObject().apply {
         put("explanation", explanation)
         put("mnemonic", mnemonic)
+        put("lang", lang)
     }.toString()
 
     companion object {
-        fun fromJsonString(jsonStr: String): BrickHelpContent {
+        fun fromJsonString(jsonStr: String, fallbackLang: String = "de"): BrickHelpContent {
             val json = JSONObject(jsonStr)
             return BrickHelpContent(
                 explanation = json.getString("explanation"),
-                mnemonic = json.getString("mnemonic")
+                mnemonic = json.getString("mnemonic"),
+                lang = json.optString("lang", fallbackLang).ifBlank { fallbackLang }
             )
         }
     }
 }
 
 data class BrickQuizSet(
-    val questions: List<QuizQuestion>
+    val questions: List<QuizQuestion>,
+    val lang: String = "de"
 ) {
     fun toJsonString(): String = JSONObject().apply {
         val quizArray = JSONArray()
@@ -107,17 +111,21 @@ data class BrickQuizSet(
             )
         }
         put("quizQuestions", quizArray)
+        put("lang", lang)
     }.toString()
 
     companion object {
-        fun fromJsonString(jsonStr: String): BrickQuizSet {
+        fun fromJsonString(jsonStr: String, fallbackLang: String = "de"): BrickQuizSet {
             val json = JSONObject(jsonStr)
             val quizArr = json.optJSONArray("quizQuestions") ?: JSONArray()
             val questions = parseQuizArray(quizArr)
             if (questions.isEmpty()) {
                 throw IllegalStateException("Keine Quizfragen gefunden.")
             }
-            return BrickQuizSet(questions = questions)
+            return BrickQuizSet(
+                questions = questions,
+                lang = json.optString("lang", fallbackLang).ifBlank { fallbackLang }
+            )
         }
 
         fun fromLegacyHelpJsonOrNull(jsonStr: String): BrickQuizSet? {
@@ -125,7 +133,8 @@ data class BrickQuizSet(
                 val json = JSONObject(jsonStr)
                 val quizArr = json.optJSONArray("quizQuestions") ?: return@runCatching null
                 val questions = parseQuizArray(quizArr)
-                if (questions.isEmpty()) null else BrickQuizSet(questions)
+                val lang = json.optString("lang", "de").ifBlank { "de" }
+                if (questions.isEmpty()) null else BrickQuizSet(questions, lang = lang)
             }.getOrNull()
         }
 
@@ -163,6 +172,20 @@ sealed interface MultimodalInput {
 class LernsteinAiService {
 
     companion object {
+        fun languageNameFor(code: String): String = when (code.lowercase()) {
+            "en" -> "English"
+            "fr" -> "Français"
+            "es" -> "Español"
+            else -> "Deutsch"
+        }
+
+        fun canDoPrefixFor(code: String): String = when (code.lowercase()) {
+            "en" -> "I can"
+            "fr" -> "Je peux"
+            "es" -> "Puedo"
+            else -> "Ich kann"
+        }
+
         fun buildSheetAnalysisPrompt(
             pageCount: Int,
             existingSubjects: List<String>,
@@ -179,11 +202,15 @@ class LernsteinAiService {
                     "Bestimme das passende Schulfach oder Themengebiet (z. B. \"Biologie\", \"Mathematik\", \"Geschichte\", \"Informatik\")."
             }
 
+            val langCode = profile.appLanguage.lowercase().ifBlank { "de" }
+            val langName = languageNameFor(langCode)
+            val canDoPrefix = canDoPrefixFor(langCode)
+
             val kindInstruction = when (materialKind) {
                 UploadMaterialKind.THEORY_SHEET ->
                     "Es handelt sich um einen Lernzettel mit Lernstoff. Erzeuge Wissens-Bausteine mit brickType = \"THEORY\"."
                 UploadMaterialKind.WORKSHEET ->
-                    "Es handelt sich um ein Arbeitsblatt mit Aufgaben oder Übungen. Extrahiere die Aufgabenbereiche als konkrete Übungs-Bausteine mit brickType = \"WORKSHEET\", formuliere learningGoal als \"Ich kann ...\"-Kompetenz und speichere in taskContext eine knappe Zusammenfassung der konkreten Aufgabe vom Arbeitsblatt."
+                    "Es handelt sich um ein Arbeitsblatt mit Aufgaben oder Übungen. Extrahiere die Aufgabenbereiche als konkrete Übungs-Bausteine mit brickType = \"WORKSHEET\", formuliere learningGoal als \"$canDoPrefix ...\"-Kompetenz (auf $langName) und speichere in taskContext eine knappe Zusammenfassung der konkreten Aufgabe vom Arbeitsblatt."
                 UploadMaterialKind.MIXED ->
                     "Die Seiten enthalten sowohl Lernzettel-Theorie als auch Arbeitsblatt-Aufgaben. Kennzeichne Theorie-Bausteine mit brickType = \"THEORY\" und Übungs-/Aufgaben-Bausteine vom Arbeitsblatt mit brickType = \"WORKSHEET\" (inklusive taskContext mit der konkreten Aufgabe)."
             }
@@ -194,20 +221,22 @@ class LernsteinAiService {
 Analysiere ${if (pageCount > 1) "alle $pageCount hochgeladenen Seiten" else "das hochgeladene Dokument bzw. Foto"} sorgfältig als zusammengehöriges Thema.
 $kindInstruction
 Profil-Anpassung: $profileInstruction
-Zerlege den gesamten Stoff über alle Seiten hinweg in logische, aufeinander aufbauende Lern-Bausteine (4 bis 12 Bausteine).
+WICHTIGE SPRACHVORGABE: Generiere ALLE Ausgabefelder (deckTitle, brick.title, learningGoal als "$canDoPrefix ...", taskContext) konsequent in folgender Sprache: $langName!
+Zerlege den gesamten Stoff über alle Seiten hinweg in logische, aufeinander aufbauende Lern-Bausteine (6 bis 12 Bausteine).
 
 Regeln für die Extraktion:
-1. deckTitle: Ein kurzer, prägnanter Themen-Titel für das Gesamtthema (max. 5 Wörter, auf Deutsch).
+1. deckTitle: Ein kurzer, prägnanter Themen-Titel für das Gesamtthema (max. 5 Wörter, auf $langName).
 2. subject: $subjectInstruction
 3. bricks: Eine geordnete Liste von Lern-Bausteinen vom Fundament bis zur Vertiefung:
-   - title: Kurzer Baustein-Name (2 bis 5 Wörter).
-   - learningGoal: Ein prägnanter Satz, der mit "Ich kann " beginnt und beschreibt, was beherrscht werden muss.
+   - title: Kurzer Baustein-Name (2 bis 5 Wörter, auf $langName).
+   - learningGoal: Ein prägnanter Satz auf $langName, beginnend mit "$canDoPrefix ...".
    - difficulty: 1 = Grundlagen / Fundament, 2 = Aufbauwissen / Anwendung, 3 = Vertiefung / Transfer.
+   - Wichtig: Verteile die Schwierigkeitsgrade (1, 2 und 3) ausgewogen und gleichmäßig über die Bausteine, sodass alle drei Stufen (Fundament, Aufbau, Vertiefung) angemessen und vergleichbar oft vertreten sind.
    - orderIndex: Fortlaufende Nummerierung ab 1 in didaktisch sinnvoller Reihenfolge.
    - brickType: "THEORY" für Theorie/Wissen oder "WORKSHEET" für konkrete Arbeitsblatt-Übungen.
-   - taskContext: Optional (besonders bei WORKSHEET): knappe Zusammenfassung der zugehörigen Aufgabenstellung vom Blatt.
+   - taskContext: Optional (besonders bei WORKSHEET): knappe Zusammenfassung der zugehörigen Aufgabenstellung vom Blatt (auf $langName).
 
-Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
+Antworte ausschließlich im definierten JSON-Schema auf $langName.
 """.trimIndent()
         }
 
@@ -224,6 +253,9 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
             } else {
                 existingBrickTitles.joinToString("; ")
             }
+            val langCode = profile.appLanguage.lowercase().ifBlank { "de" }
+            val langName = languageNameFor(langCode)
+            val canDoPrefix = canDoPrefixFor(langCode)
             val kindHint = when (materialKind) {
                 UploadMaterialKind.THEORY_SHEET ->
                     "Es handelt sich um ergänzende Lernzettel-Seiten (brickType = \"THEORY\")."
@@ -238,6 +270,7 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
 Der Nutzer erweitert das bestehende Lern-Thema "$deckTitle" (Fach: $subject) um ${if (pageCount > 1) "$pageCount neue Seiten" else "eine neue Seite"}.
 $kindHint
 Profil-Anpassung: $profileInstruction
+WICHTIGE SPRACHVORGABE: Generiere alle neuen Bausteine (title, learningGoal beginnend mit "$canDoPrefix ...", taskContext) konsequent auf $langName!
 
 Bereits vorhandene Bausteine in diesem Thema: $existingList
 
@@ -245,9 +278,9 @@ Aufgabe:
 Extrahiere 2 bis 8 neue, ergänzende Lern- oder Übungs-Bausteine aus den hochgeladenen Seiten, sodass die Arbeitsblatt-Aufgaben bzw. neuen Inhalte direkt mitgelernt und abgehakt werden können. Vermeide exakte Duplikate der bereits vorhandenen Bausteine, sofern das Arbeitsblatt nicht gezielt neue Übungen dazu liefert.
 - deckTitle: "$deckTitle"
 - subject: "$subject"
-- bricks: Neue Bausteine mit orderIndex ab 1, brickType ("WORKSHEET" oder "THEORY") und taskContext (konkrete Aufgabe vom Arbeitsblatt, falls vorhanden).
+- bricks: Neue Bausteine auf $langName mit orderIndex ab 1, brickType ("WORKSHEET" oder "THEORY") und taskContext (konkrete Aufgabe vom Arbeitsblatt, falls vorhanden).
 
-Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
+Antworte ausschließlich im definierten JSON-Schema auf $langName.
 """.trimIndent()
         }
 
@@ -529,7 +562,7 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
             )
         )
 
-        return executeDeckAnalysis(prompt, subjectOverride, materialKind)
+        return executeDeckAnalysis(prompt, subjectOverride, materialKind, profile.appLanguage)
     }
 
     suspend fun analyzeMaterialsForExistingDeck(
@@ -554,7 +587,12 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
             )
         )
 
-        return executeDeckAnalysis(prompt, subjectOverride = subject, fallbackMaterialKind = materialKind).bricks
+        return executeDeckAnalysis(
+            prompt = prompt,
+            subjectOverride = subject,
+            fallbackMaterialKind = materialKind,
+            appLanguage = profile.appLanguage
+        ).bricks
     }
 
     private fun buildMultimodalContent(
@@ -576,7 +614,8 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
     private suspend fun executeDeckAnalysis(
         prompt: Content,
         subjectOverride: String?,
-        fallbackMaterialKind: UploadMaterialKind
+        fallbackMaterialKind: UploadMaterialKind,
+        appLanguage: String
     ): ParsedStudyDeck = runWithFallback(
         primary = primaryDeckModel,
         fallback = fallbackDeckModel
@@ -586,7 +625,7 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
         if (jsonString.isBlank()) {
             throw IllegalStateException("Die KI hat eine leere Antwort zurückgegeben.")
         }
-        parseDeckJson(jsonString, subjectOverride, fallbackMaterialKind)
+        parseDeckJson(jsonString, subjectOverride, fallbackMaterialKind, appLanguage)
     }
 
     suspend fun generateBrickHelp(
@@ -598,12 +637,14 @@ Antworte ausschließlich im definierten JSON-Schema auf Deutsch.
         taskContext: String?,
         profile: UserProfileConfig = UserProfileConfig()
     ): BrickHelpContent {
+        val langCode = profile.appLanguage.lowercase().ifBlank { "de" }
+        val langName = languageNameFor(langCode)
         val worksheetBlock = if (brickType == BrickType.WORKSHEET) {
             val contextDetail = taskContext?.takeIf { it.isNotBlank() } ?: learningGoal
             """
 Hinweis: Dies ist ein Übungs-Baustein von einem Arbeitsblatt!
 Aufgabenstellung / Kontext: $contextDetail
-Erkläre in "explanation" einen klaren Schritt-für-Schritt-Lösungsweg bzw. Ansatz für diese Aufgabe (ohne nur das Endergebnis hinzuschreiben) und nenne in "mnemonic" die wichtigste Regel oder typische Fehlerquelle/Stolperfalle.
+Erkläre in "explanation" einen klaren Schritt-für-Schritt-Lösungsweg bzw. Ansatz für diese Aufgabe (ohne nur das Endergebnis hinzuschreiben) und nenne in "mnemonic" die wichtigste Regel oder typische Fehlerquelle/Stolperfalle (auf $langName).
 """.trimIndent()
         } else {
             ""
@@ -616,9 +657,9 @@ Erkläre in "explanation" einen klaren Schritt-für-Schritt-Lösungsweg bzw. Ans
         }
         val profileInstruction = buildProfileTailoringInstruction(profile)
         val mnemonicInstruction = if (profile.role == UserRole.TEACHER) {
-            "2. mnemonic: Ein kompakter Unterrichts-Tipp, eine typische Schüler-Fehlerquelle oder eine einprägsame Merkregel für die Tafel."
+            "2. mnemonic: Ein kompakter Unterrichts-Tipp, eine typische Schüler-Fehlerquelle oder eine einprägsame Merkregel für die Tafel (auf $langName)."
         } else {
-            "2. mnemonic: Eine kreative Eselsbrücke, Merkregel oder typische Stolperfalle."
+            "2. mnemonic: Eine kreative Eselsbrücke, Merkregel oder typische Stolperfalle (auf $langName)."
         }
 
         val promptContent: Content = content {
@@ -626,14 +667,14 @@ Erkläre in "explanation" einen klaren Schritt-für-Schritt-Lösungsweg bzw. Ans
                 """
 $personaIntro
 $profileInstruction
-Erstelle für folgenden Lern-Baustein aus dem Thema "$deckTitle" (Fach: $subject) eine kurze, hilfreiche Erklärung auf Deutsch:
+Erstelle für folgenden Lern-Baustein aus dem Thema "$deckTitle" (Fach: $subject) eine kurze, hilfreiche Erklärung in folgender Sprache: $langName.
 
 Baustein: $brickTitle
 Lernziel: $learningGoal
 $worksheetBlock
 
-Liefere im definierten JSON-Schema:
-1. explanation: Eine leicht verständliche, präzise Erklärung bzw. Schritt-für-Schritt-Hilfe (3 bis 5 Sätze) mit einem anschaulichen Beispiel.
+Liefere im definierten JSON-Schema (beide Felder konsequent auf $langName):
+1. explanation: Eine leicht verständliche, präzise Erklärung bzw. Schritt-für-Schritt-Hilfe (3 bis 5 Sätze) mit einem anschaulichen Beispiel (auf $langName).
 $mnemonicInstruction
 """.trimIndent()
             )
@@ -648,7 +689,7 @@ $mnemonicInstruction
             if (jsonString.isBlank()) {
                 throw IllegalStateException("Die KI hat keine Lernhilfe zurückgegeben.")
             }
-            BrickHelpContent.fromJsonString(jsonString)
+            BrickHelpContent.fromJsonString(jsonString, fallbackLang = langCode).copy(lang = langCode)
         }
     }
 
@@ -658,8 +699,12 @@ $mnemonicInstruction
         brickTitle: String,
         learningGoal: String,
         brickType: BrickType,
-        taskContext: String?
+        taskContext: String?,
+        profile: UserProfileConfig = UserProfileConfig()
     ): BrickQuizSet {
+        val langCode = profile.appLanguage.lowercase().ifBlank { "de" }
+        val langName = languageNameFor(langCode)
+        val profileInstruction = buildProfileTailoringInstruction(profile)
         val contextLine = if (brickType == BrickType.WORKSHEET && !taskContext.isNullOrBlank()) {
             "Arbeitsblatt-Aufgabe: $taskContext\n"
         } else {
@@ -669,9 +714,11 @@ $mnemonicInstruction
         val promptContent: Content = content {
             text(
                 """
-Erstelle genau 3 kurze, eindeutige Multiple-Choice-Quizfragen auf Deutsch für den Lern-Baustein "$brickTitle" (Thema: "$deckTitle", Fach: $subject).
+Erstelle genau 3 kurze, eindeutige Multiple-Choice-Quizfragen in folgender Sprache: $langName.
+Baustein: "$brickTitle" (Thema: "$deckTitle", Fach: $subject).
+Profil-Anpassung: $profileInstruction
 Lernziel: $learningGoal
-${contextLine}Jeweils 3 bis 4 knappe Antwortmöglichkeiten, korrekter 0-basierter Index und kurzes Feedback (1 Satz).
+${contextLine}Alle Fragen, Antwortmöglichkeiten und Feedback-Texte müssen konsequent auf $langName formuliert sein. Jeweils 3 bis 4 knappe Antwortmöglichkeiten, korrekter 0-basierter Index und kurzes Feedback (1 Satz).
 """.trimIndent()
             )
         }
@@ -685,16 +732,20 @@ ${contextLine}Jeweils 3 bis 4 knappe Antwortmöglichkeiten, korrekter 0-basierte
             if (jsonString.isBlank()) {
                 throw IllegalStateException("Die KI hat keine Quizfragen zurückgegeben.")
             }
-            BrickQuizSet.fromJsonString(jsonString)
+            BrickQuizSet.fromJsonString(jsonString, fallbackLang = langCode).copy(lang = langCode)
         }
     }
 
     suspend fun generateBatchDeckQuizzes(
         deckTitle: String,
         subject: String,
-        bricks: List<BrickQuizInput>
+        bricks: List<BrickQuizInput>,
+        profile: UserProfileConfig = UserProfileConfig()
     ): Map<Long, BrickQuizSet> {
         if (bricks.isEmpty()) return emptyMap()
+        val langCode = profile.appLanguage.lowercase().ifBlank { "de" }
+        val langName = languageNameFor(langCode)
+        val profileInstruction = buildProfileTailoringInstruction(profile)
         val bricksSummary = bricks.joinToString("\n") { b ->
             val extra = if (b.brickType == BrickType.WORKSHEET && !b.taskContext.isNullOrBlank()) {
                 " | Arbeitsblatt-Aufgabe: ${b.taskContext}"
@@ -707,10 +758,11 @@ ${contextLine}Jeweils 3 bis 4 knappe Antwortmöglichkeiten, korrekter 0-basierte
         val promptContent: Content = content {
             text(
                 """
-Erstelle für diese Lern-Bausteine aus dem Thema "$deckTitle" (Fach: $subject) jeweils genau 2 kurze, knackige Multiple-Choice-Quizfragen auf Deutsch:
+Erstelle für diese Lern-Bausteine aus dem Thema "$deckTitle" (Fach: $subject) jeweils genau 2 kurze, knackige Multiple-Choice-Quizfragen konsequent auf $langName:
+Profil-Anpassung: $profileInstruction
 $bricksSummary
 
-Liefere im definierten JSON-Schema für jeden Baustein den passenden orderIndex und quizQuestions (3-4 kurze Optionen, correctIndex, kurzes Feedback).
+Liefere im definierten JSON-Schema für jeden Baustein den passenden orderIndex und quizQuestions auf $langName (3-4 kurze Optionen, correctIndex, kurzes Feedback).
 """.trimIndent()
             )
         }
@@ -735,7 +787,7 @@ Liefere im definierten JSON-Schema für jeden Baustein den passenden orderIndex 
                 val quizArr = itemObj.optJSONArray("quizQuestions") ?: continue
                 val questions = BrickQuizSet.parseQuizArray(quizArr)
                 if (questions.isNotEmpty()) {
-                    result[targetBrick.brickId] = BrickQuizSet(questions)
+                    result[targetBrick.brickId] = BrickQuizSet(questions, lang = langCode)
                 }
             }
             result
@@ -745,7 +797,8 @@ Liefere im definierten JSON-Schema für jeden Baustein den passenden orderIndex 
     private fun parseDeckJson(
         jsonStr: String,
         subjectOverride: String?,
-        fallbackMaterialKind: UploadMaterialKind
+        fallbackMaterialKind: UploadMaterialKind,
+        appLanguage: String = "de"
     ): ParsedStudyDeck {
         val json = JSONObject(jsonStr)
         val deckTitle = json.getString("deckTitle").trim().ifBlank { "Neuer Lernzettel" }
@@ -757,13 +810,18 @@ Liefere im definierten JSON-Schema für jeden Baustein den passenden orderIndex 
         } else {
             BrickType.THEORY
         }
+        val expectedPrefix = canDoPrefixFor(appLanguage)
         val bricks = (0 until bricksArray.length()).map { idx ->
             val obj = bricksArray.getJSONObject(idx)
             val rawGoal = obj.getString("learningGoal").trim()
-            val formattedGoal = if (rawGoal.startsWith("Ich kann", ignoreCase = true)) {
+            val hasKnownPrefix = rawGoal.startsWith("Ich kann", ignoreCase = true) ||
+                rawGoal.startsWith("I can", ignoreCase = true) ||
+                rawGoal.startsWith("Je peux", ignoreCase = true) ||
+                rawGoal.startsWith("Puedo", ignoreCase = true)
+            val formattedGoal = if (hasKnownPrefix) {
                 rawGoal
             } else {
-                "Ich kann $rawGoal"
+                "$expectedPrefix $rawGoal"
             }
             val rawType = obj.optString("brickType", defaultType.name)
             val parsedType = runCatching { BrickType.valueOf(rawType) }.getOrDefault(defaultType)

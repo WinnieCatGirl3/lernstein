@@ -78,6 +78,7 @@ import com.example.data.DeckWithBricks
 import com.example.data.LearningBrickEntity
 import com.example.data.TeacherBrickReview
 import com.example.data.decodeStudentBrickStates
+import com.example.data.resolveStudentBrickState
 import com.example.ui.theme.LocalBrickColors
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -110,10 +111,13 @@ fun StudentBrickMonitorSheet(
     }
 
     val allBricks = remember(classDecks) { classDecks.flatMap { it.bricks } }
-    val masteredCount = remember(allBricks, brickStates) {
-        allBricks.count { brick ->
-            val key = brick.cloudKey.ifBlank { "b_${brick.orderIndex}_${brick.id}" }
-            brickStates[key]?.status == BrickStatus.MASTERED
+    val masteredCount = remember(classDecks, brickStates) {
+        classDecks.sumOf { deckWithBricks ->
+            val deckCloudId = deckWithBricks.deck.cloudId
+            deckWithBricks.bricks.count { brick ->
+                val key = brick.cloudKey.ifBlank { "b_${brick.orderIndex}_${brick.id}" }
+                resolveStudentBrickState(brickStates, key, deckCloudId)?.status == BrickStatus.MASTERED
+            }
         }
     }
     val progressFraction = if (allBricks.isEmpty()) {

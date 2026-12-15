@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Balance
@@ -135,6 +136,8 @@ fun RoleProfileSheetContent(
     onExportBackup: (() -> Unit)? = null,
     onImportBackup: (() -> Unit)? = null,
     canExportBackup: Boolean = false,
+    appLanguage: String = "de",
+    onAppLanguageChange: (String) -> Unit = {},
     onClose: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -720,7 +723,9 @@ fun RoleProfileSheetContent(
                 onOpenUpdateUrl = onOpenUpdateUrl,
                 onExportBackup = onExportBackup,
                 onImportBackup = onImportBackup,
-                canExportBackup = canExportBackup
+                canExportBackup = canExportBackup,
+                appLanguage = profile.appLanguage,
+                onAppLanguageChange = onAppLanguageChange
             )
         }
 
@@ -751,7 +756,9 @@ private fun SettingsTabContent(
     onOpenUpdateUrl: (AppUpdateInfo) -> Unit,
     onExportBackup: (() -> Unit)?,
     onImportBackup: (() -> Unit)?,
-    canExportBackup: Boolean
+    canExportBackup: Boolean,
+    appLanguage: String,
+    onAppLanguageChange: (String) -> Unit
 ) {
     var repoInput by rememberSaveable(updateSettings.githubRepo) {
         mutableStateOf(updateSettings.githubRepo)
@@ -763,6 +770,70 @@ private fun SettingsTabContent(
             .testTag("profile_settings_tab_content"),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // 0. Language / KI-Sprache Card
+        Card(
+            shape = RoundedCornerShape(22.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Language,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_language_section),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                Text(
+                    text = stringResource(R.string.settings_language_label),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                val languages = listOf(
+                    Triple("de", stringResource(R.string.lang_german), "DE"),
+                    Triple("en", stringResource(R.string.lang_english), "EN"),
+                    Triple("fr", stringResource(R.string.lang_french), "FR"),
+                    Triple("es", stringResource(R.string.lang_spanish), "ES")
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    languages.forEach { (code, label, badge) ->
+                        val isSelected = appLanguage.lowercase() == code
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { onAppLanguageChange(code) },
+                            label = {
+                                Text(
+                                    text = badge,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("lang_chip_$code")
+                        )
+                    }
+                }
+            }
+        }
         // 1. App-Version Card
         Card(
             shape = RoundedCornerShape(22.dp),

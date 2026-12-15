@@ -656,14 +656,19 @@ class FirestoreRepository(
             val sharedDeckDocs = classRef.collection("sharedDecks")
                 .get()
                 .await()
-            db.runBatch { batch ->
-                progressDocs.documents.forEach { batch.delete(it.reference) }
-                sharedDeckDocs.documents.forEach { batch.delete(it.reference) }
-                batch.delete(classRef)
+            val refsToDelete = buildList {
+                progressDocs.documents.forEach { add(it.reference) }
+                sharedDeckDocs.documents.forEach { add(it.reference) }
+                add(classRef)
                 if (cleanCode.isNotBlank()) {
-                    batch.delete(db.collection("classroomCodes").document(cleanCode))
+                    add(db.collection("classroomCodes").document(cleanCode))
                 }
-            }.await()
+            }
+            refsToDelete.chunked(450).forEach { chunk ->
+                db.runBatch { batch ->
+                    chunk.forEach { ref -> batch.delete(ref) }
+                }.await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -824,8 +829,12 @@ class FirestoreRepository(
                 }
             }
 
-            val existing = classRef.collection("studentProgress")
+            var progressQuery = classRef.collection("studentProgress")
                 .whereEqualTo("studentUid", cleanStudentUid)
+            if (isTeacherReviewWrite || cleanStudentUid != uid) {
+                progressQuery = progressQuery.whereEqualTo("teacherId", uid)
+            }
+            val existing = progressQuery
                 .limit(1)
                 .get()
                 .await()
@@ -882,8 +891,12 @@ class FirestoreRepository(
             val classRef = db.collection("classrooms").document(cleanClassId)
             val docRef = classRef.collection("studentProgress").document(cleanStudentUid)
 
-            val existing = classRef.collection("studentProgress")
+            var progressQuery = classRef.collection("studentProgress")
                 .whereEqualTo("studentUid", cleanStudentUid)
+            if (cleanStudentUid != uid) {
+                progressQuery = progressQuery.whereEqualTo("teacherId", uid)
+            }
+            val existing = progressQuery
                 .limit(1)
                 .get()
                 .await()
@@ -899,6 +912,7 @@ class FirestoreRepository(
                 )
                 docRef.set(payload).await()
             } else {
+                val targetRef = existing.documents.first().reference
                 val updatePayload = mapOf(
                     "studentName" to studentName.trim().ifBlank { "Schüler" }.take(80),
                     "progressPercent" to progressPercent.coerceIn(0, 100),
@@ -906,7 +920,7 @@ class FirestoreRepository(
                     "teacherNote" to teacherNote.trim().take(500),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                docRef.update(updatePayload).await()
+                targetRef.update(updatePayload).await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -990,6 +1004,31 @@ class FirestoreRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteUserDeckFromCloud(localDeckId: Long): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val deckDocId = "deck_$localDeckId"
+        val deckRef = db.collection("users").document(uid).collection("decks").document(deckDocId)
+        val path = deckRef.path
+        return try {
+            val brickDocs = deckRef.collection("bricks").get().await()
+            val refsToDelete = buildList {
+                brickDocs.documents.forEach { add(it.reference) }
+                add(deckRef)
+            }
+            refsToDelete.chunked(450).forEach { chunk ->
+                db.runBatch { batch ->
+                    chunk.forEach { ref -> batch.delete(ref) }
+                }.await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

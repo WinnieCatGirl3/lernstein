@@ -895,9 +895,11 @@ class StudyRepository(
         forceRefresh: Boolean = false,
         profile: UserProfileConfig = UserProfileConfig()
     ): BrickHelpContent {
+        val targetLang = profile.appLanguage.lowercase().ifBlank { "de" }
         if (!forceRefresh && !brick.cachedHelpJson.isNullOrBlank()) {
             runCatching { BrickHelpContent.fromJsonString(brick.cachedHelpJson) }
                 .getOrNull()
+                ?.takeIf { it.lang.equals(targetLang, ignoreCase = true) }
                 ?.let { return it }
         }
 
@@ -917,19 +919,24 @@ class StudyRepository(
     suspend fun getOrGenerateBrickQuiz(
         deck: StudyDeckEntity,
         brick: LearningBrickEntity,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        profile: UserProfileConfig = UserProfileConfig()
     ): BrickQuizSet {
+        val targetLang = profile.appLanguage.lowercase().ifBlank { "de" }
         if (!forceRefresh) {
             if (!brick.cachedQuizJson.isNullOrBlank()) {
                 runCatching { BrickQuizSet.fromJsonString(brick.cachedQuizJson) }
                     .getOrNull()
+                    ?.takeIf { it.lang.equals(targetLang, ignoreCase = true) }
                     ?.let { return it }
             }
             if (!brick.cachedHelpJson.isNullOrBlank()) {
-                BrickQuizSet.fromLegacyHelpJsonOrNull(brick.cachedHelpJson)?.let { legacyQuiz ->
-                    studyDao.updateBrickQuiz(brickId = brick.id, quizJson = legacyQuiz.toJsonString())
-                    return legacyQuiz
-                }
+                BrickQuizSet.fromLegacyHelpJsonOrNull(brick.cachedHelpJson)
+                    ?.takeIf { it.lang.equals(targetLang, ignoreCase = true) }
+                    ?.let { legacyQuiz ->
+                        studyDao.updateBrickQuiz(brickId = brick.id, quizJson = legacyQuiz.toJsonString())
+                        return legacyQuiz
+                    }
             }
         }
 
@@ -939,7 +946,8 @@ class StudyRepository(
             brickTitle = brick.title,
             learningGoal = brick.learningGoal,
             brickType = brick.brickType,
-            taskContext = brick.taskContext
+            taskContext = brick.taskContext,
+            profile = profile
         )
         studyDao.updateBrickQuiz(brickId = brick.id, quizJson = quiz.toJsonString())
         return quiz
@@ -948,14 +956,21 @@ class StudyRepository(
     suspend fun prefetchMissingQuizzesForDeck(
         deckId: Long,
         deckTitle: String,
-        subject: String
+        subject: String,
+        profile: UserProfileConfig = UserProfileConfig()
     ) {
+        val targetLang = profile.appLanguage.lowercase().ifBlank { "de" }
         val bricks = studyDao.getBricksForDeck(deckId)
         val missing = bricks.filter { brick ->
-            val hasQuiz = !brick.cachedQuizJson.isNullOrBlank()
-            val hasLegacyQuiz = !brick.cachedHelpJson.isNullOrBlank() &&
-                BrickQuizSet.fromLegacyHelpJsonOrNull(brick.cachedHelpJson) != null
-            !hasQuiz && !hasLegacyQuiz
+            val cachedQuiz = brick.cachedQuizJson?.let { raw ->
+                runCatching { BrickQuizSet.fromJsonString(raw) }.getOrNull()
+            }
+            val legacyQuiz = brick.cachedHelpJson?.let { raw ->
+                BrickQuizSet.fromLegacyHelpJsonOrNull(raw)
+            }
+            val hasMatchingQuiz = (cachedQuiz != null && cachedQuiz.lang.equals(targetLang, ignoreCase = true)) ||
+                (legacyQuiz != null && legacyQuiz.lang.equals(targetLang, ignoreCase = true))
+            !hasMatchingQuiz
         }
         if (missing.isEmpty()) return
 
@@ -974,7 +989,8 @@ class StudyRepository(
                 aiService.generateBatchDeckQuizzes(
                     deckTitle = deckTitle,
                     subject = subject,
-                    bricks = inputs
+                    bricks = inputs,
+                    profile = profile
                 )
             }.getOrNull() ?: emptyMap()
 

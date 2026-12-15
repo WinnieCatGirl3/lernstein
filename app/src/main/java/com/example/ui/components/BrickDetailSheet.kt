@@ -67,6 +67,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 import com.example.R
@@ -95,6 +96,9 @@ fun BrickDetailContent(
     showCloseButton: Boolean,
     isTeacherMode: Boolean = false,
     classRooms: List<ClassRoomWithDetails> = emptyList(),
+    deckCloudId: String = "",
+    deckClassRoomId: Long? = null,
+    appLanguage: String = "de",
     onEditBrickClick: (() -> Unit)? = null,
     onMarkMasteredFromQuiz: () -> Unit = { onStatusSelected(BrickStatus.MASTERED) },
     modifier: Modifier = Modifier
@@ -104,12 +108,20 @@ fun BrickDetailContent(
     val context = LocalContext.current
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
     var isSpeaking by remember { mutableStateOf(false) }
+    val ttsLocale = remember(appLanguage) {
+        when (appLanguage.lowercase()) {
+            "en" -> Locale.ENGLISH
+            "fr" -> Locale.FRENCH
+            "es" -> Locale("es", "ES")
+            else -> Locale.GERMAN
+        }
+    }
 
     DisposableEffect(context) {
         var localTts: TextToSpeech? = null
         localTts = TextToSpeech(context) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                localTts?.language = Locale.GERMAN
+                localTts?.language = ttsLocale
                 tts = localTts
             }
         }
@@ -126,7 +138,7 @@ fun BrickDetailContent(
             isSpeaking = false
         } else {
             engine.stop()
-            engine.language = Locale.GERMAN
+            engine.language = ttsLocale
             engine.speak(textToRead, TextToSpeech.QUEUE_FLUSH, null, "brick_tts_${brick.id}")
             isSpeaking = true
         }
@@ -350,7 +362,12 @@ fun BrickDetailContent(
 
         if (isTeacherMode) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
-            TeacherBrickStudentStatusList(brick = brick, classRooms = classRooms)
+            TeacherBrickStudentStatusList(
+                brick = brick,
+                classRooms = classRooms,
+                deckCloudId = deckCloudId,
+                deckClassRoomId = deckClassRoomId
+            )
         } else {
             // 3-Way Mastery Status Selector (Students cannot manually select MASTERED without passing the quiz)
             val isManualMasteryLocked = !isTeacherMode && brick.status != BrickStatus.MASTERED
@@ -650,6 +667,7 @@ private fun StatusChoiceChip(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = if (selected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
                 maxLines = 2
             )
         }
@@ -985,9 +1003,19 @@ private fun QuizQuestionCard(
 @Composable
 private fun TeacherBrickStudentStatusList(
     brick: LearningBrickEntity,
-    classRooms: List<ClassRoomWithDetails>
+    classRooms: List<ClassRoomWithDetails>,
+    deckCloudId: String,
+    deckClassRoomId: Long?
 ) {
     val brickColors = LocalBrickColors.current
+    val relevantClassRooms = remember(classRooms, deckClassRoomId) {
+        val scoped = if (deckClassRoomId != null) {
+            classRooms.filter { it.classRoom.id == deckClassRoomId }
+        } else {
+            classRooms
+        }
+        scoped.filter { it.students.isNotEmpty() }
+    }
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1009,7 +1037,7 @@ private fun TeacherBrickStudentStatusList(
             )
         }
 
-        if (classRooms.isEmpty() || classRooms.all { it.students.isEmpty() }) {
+        if (relevantClassRooms.isEmpty()) {
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(
@@ -1018,7 +1046,13 @@ private fun TeacherBrickStudentStatusList(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = stringResource(R.string.student_monitor_no_decks),
+                    text = stringResource(
+                        if (deckClassRoomId == null) {
+                            R.string.student_monitor_no_decks
+                        } else {
+                            R.string.teacher_no_students
+                        }
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp)
@@ -1026,34 +1060,33 @@ private fun TeacherBrickStudentStatusList(
             }
         } else {
             val bKey = brick.cloudKey.ifBlank { "b_${brick.orderIndex}_${brick.id}" }
-            classRooms.forEach { roomDetails ->
-                if (roomDetails.students.isNotEmpty()) {
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
-                        modifier = Modifier.fillMaxWidth()
+            relevantClassRooms.forEach { roomDetails ->
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = roomDetails.classRoom.name,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                        Text(
+                            text = roomDetails.classRoom.name,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
 
-                            roomDetails.students.forEach { student ->
-                                val brickStates = remember(student.brickStatesJson) {
-                                    decodeStudentBrickStates(student.brickStatesJson)
-                                }
-                                val studentState = resolveStudentBrickState(
-                                    states = brickStates,
-                                    brickKey = bKey,
-                                    deckCloudId = ""
-                                )
+                        roomDetails.students.forEach { student ->
+                            val brickStates = remember(student.brickStatesJson) {
+                                decodeStudentBrickStates(student.brickStatesJson)
+                            }
+                            val studentState = resolveStudentBrickState(
+                                states = brickStates,
+                                brickKey = bKey,
+                                deckCloudId = deckCloudId
+                            )
                                 val status = studentState?.status ?: BrickStatus.NOT_LEARNED
                                 val review = studentState?.teacherReview ?: TeacherBrickReview.NONE
 
@@ -1101,7 +1134,6 @@ private fun TeacherBrickStudentStatusList(
                                         )
                                     }
                                 }
-                            }
                         }
                     }
                 }

@@ -17,6 +17,7 @@ data class UserProfileConfig(
     val profileName: String = "",
     val gradeLevel: String = "",
     val focusMode: LearningFocusMode = LearningFocusMode.BALANCED,
+    val appLanguage: String = "de",
     val isProfileNameFromKeycloak: Boolean = false,
     val isGradeLevelFromKeycloak: Boolean = false
 )
@@ -35,6 +36,7 @@ class UserPreferencesRepository(private val context: Context) {
         val PROFILE_NAME = stringPreferencesKey("profile_name")
         val GRADE_LEVEL = stringPreferencesKey("grade_level")
         val LEARNING_FOCUS = stringPreferencesKey("learning_focus")
+        val APP_LANGUAGE = stringPreferencesKey("app_language")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val GITHUB_REPO = stringPreferencesKey("github_repo")
         val OIDC_PROVIDER_ID = stringPreferencesKey("oidc_provider_id")
@@ -65,6 +67,7 @@ class UserPreferencesRepository(private val context: Context) {
         val focus = runCatching {
             LearningFocusMode.valueOf(prefs[Keys.LEARNING_FOCUS] ?: LearningFocusMode.BALANCED.name)
         }.getOrDefault(LearningFocusMode.BALANCED)
+        val lang = prefs[Keys.APP_LANGUAGE]?.takeIf { it.isNotBlank() } ?: "de"
         val keycloakName = prefs[Keys.KEYCLOAK_PROFILE_NAME].orEmpty()
         val keycloakGrade = prefs[Keys.KEYCLOAK_GRADE_LEVEL].orEmpty()
         UserProfileConfig(
@@ -72,6 +75,7 @@ class UserPreferencesRepository(private val context: Context) {
             profileName = keycloakName.ifBlank { prefs[Keys.PROFILE_NAME].orEmpty() },
             gradeLevel = keycloakGrade.ifBlank { prefs[Keys.GRADE_LEVEL].orEmpty() },
             focusMode = focus,
+            appLanguage = lang,
             isProfileNameFromKeycloak = keycloakName.isNotBlank(),
             isGradeLevelFromKeycloak = keycloakGrade.isNotBlank()
         )
@@ -153,6 +157,12 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setLearningFocus(focus: LearningFocusMode) {
         context.lernsteinDataStore.edit { prefs ->
             prefs[Keys.LEARNING_FOCUS] = focus.name
+        }
+    }
+
+    suspend fun setAppLanguage(lang: String) {
+        context.lernsteinDataStore.edit { prefs ->
+            prefs[Keys.APP_LANGUAGE] = lang.lowercase()
         }
     }
 

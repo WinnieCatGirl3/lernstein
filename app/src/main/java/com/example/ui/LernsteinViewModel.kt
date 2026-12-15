@@ -184,15 +184,10 @@ class LernsteinViewModel @JvmOverloads constructor(
                 if (activeUser == null) return@collect
 
                 val isOidc = isKeycloakOidcUser(activeUser)
-                val keycloakAdminHint = if (isOidc) {
-                    preferences.keycloakAdminHint.firstOrNull() == true
-                } else {
-                    false
-                }
 
                 if (cloudProfile != null) {
                     val resolvedRole = when {
-                        hasAdminClaim || cloudProfile.role == "admin" || keycloakAdminHint -> UserRole.ADMIN
+                        hasAdminClaim || cloudProfile.role == "admin" -> UserRole.ADMIN
                         hasTeacherClaim || cloudProfile.role == "teacher" -> UserRole.TEACHER
                         else -> UserRole.STUDENT
                     }
@@ -271,7 +266,7 @@ class LernsteinViewModel @JvmOverloads constructor(
                 } else if (!createdMissingProfile) {
                     createdMissingProfile = true
                     val resolvedRole = when {
-                        hasAdminClaim || keycloakAdminHint -> UserRole.ADMIN
+                        hasAdminClaim -> UserRole.ADMIN
                         hasTeacherClaim -> UserRole.TEACHER
                         else -> UserRole.STUDENT
                     }
@@ -706,6 +701,11 @@ class LernsteinViewModel @JvmOverloads constructor(
         _mainNavTab.value = tab
         _isShowingStatistics.value = false
         _isShowingSearch.value = false
+        _isShowingSubjectsOverview.value = false
+        if (tab != MainNavTab.LEARN) {
+            _selectedBrickId.value = null
+            _topicQuizState.value = TopicQuizUiState.Closed
+        }
     }
 
     fun openUploadSheet(
@@ -846,7 +846,8 @@ class LernsteinViewModel @JvmOverloads constructor(
                     repository.prefetchMissingQuizzesForDeck(
                         deckId = savedDeckId,
                         deckTitle = deckInfo?.title ?: savedTitle,
-                        subject = deckInfo?.subject ?: savedSubject
+                        subject = deckInfo?.subject ?: savedSubject,
+                        profile = activeProfile
                     )
                 }
             } catch (e: TimeoutCancellationException) {
@@ -970,6 +971,35 @@ class LernsteinViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             preferences.setLearningFocus(focus)
             syncProfileToCloud()
+        }
+    }
+
+    fun updateAppLanguage(lang: String) {
+        viewModelScope.launch {
+            val normalized = lang.lowercase().ifBlank { "de" }
+            preferences.setAppLanguage(normalized)
+            syncProfileToCloud()
+            val openBrickId = _selectedBrickId.value
+            if (openBrickId != null) {
+                val brick = uiState.value.allDecks.asSequence()
+                    .flatMap { it.bricks.asSequence() }
+                    .firstOrNull { it.id == openBrickId }
+                if (brick != null) {
+                    val updatedProfile = uiState.value.userProfile.copy(appLanguage = normalized)
+                    val cachedHelp = brick.cachedHelpJson?.let { raw ->
+                        runCatching { BrickHelpContent.fromJsonString(raw) }.getOrNull()
+                    }?.takeIf { it.lang.equals(normalized, ignoreCase = true) }
+                    _helpState.value = if (cachedHelp != null) {
+                        HelpUiState.Ready(cachedHelp)
+                    } else {
+                        HelpUiState.Idle
+                    }
+                    loadBrickQuiz(brick, forceRefresh = false, profileOverride = updatedProfile)
+                }
+            } else {
+                _helpState.value = HelpUiState.Idle
+                _quizState.value = QuizUiState.Idle
+            }
         }
     }
 
@@ -1478,14 +1508,31 @@ class LernsteinViewModel @JvmOverloads constructor(
     }
 
     fun deleteActiveDeck() {
-        val deckId = uiState.value.activeDeck?.deck?.id ?: return
+        val deckSnapshot = uiState.value.activeDeck?.deck ?: return
+        val deckId = deckSnapshot.id
         viewModelScope.launch {
+            val uid = currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
+            val assignedClassRoomId = deckSnapshot.classRoomId
+            val assignedRoom = assignedClassRoomId?.let { repository.getClassRoomById(it) }
             repository.deleteDeck(deckId)
             preferences.setSelectedDeckId(null)
             _selectedBrickId.value = null
             _helpState.value = HelpUiState.Idle
             _quizState.value = QuizUiState.Idle
             _topicQuizState.value = TopicQuizUiState.Closed
+            if (uid.isNotBlank()) {
+                firestoreRepository.deleteUserDeckFromCloud(deckId)
+                if (assignedRoom != null &&
+                    assignedRoom.cloudId.isNotBlank() &&
+                    assignedRoom.teacherId == uid &&
+                    deckSnapshot.cloudId.isNotBlank()
+                ) {
+                    firestoreRepository.deleteSharedDeckFromClassroom(
+                        classId = assignedRoom.cloudId,
+                        deckCloudId = deckSnapshot.cloudId
+                    )
+                }
+            }
         }
     }
 
@@ -1497,9 +1544,10 @@ class LernsteinViewModel @JvmOverloads constructor(
 
     fun openBrick(brick: LearningBrickEntity) {
         _selectedBrickId.value = brick.id
+        val targetLang = uiState.value.userProfile.appLanguage.lowercase().ifBlank { "de" }
         val cachedHelp = brick.cachedHelpJson?.let { raw ->
             runCatching { BrickHelpContent.fromJsonString(raw) }.getOrNull()
-        }
+        }?.takeIf { it.lang.equals(targetLang, ignoreCase = true) }
         _helpState.value = if (cachedHelp != null) {
             HelpUiState.Ready(cachedHelp)
         } else {
@@ -1508,9 +1556,10 @@ class LernsteinViewModel @JvmOverloads constructor(
 
         val cachedQuiz = brick.cachedQuizJson?.let { raw ->
             runCatching { BrickQuizSet.fromJsonString(raw) }.getOrNull()
-        } ?: brick.cachedHelpJson?.let { raw ->
-            BrickQuizSet.fromLegacyHelpJsonOrNull(raw)
-        }
+        }?.takeIf { it.lang.equals(targetLang, ignoreCase = true) }
+            ?: brick.cachedHelpJson?.let { raw ->
+                BrickQuizSet.fromLegacyHelpJsonOrNull(raw)
+            }?.takeIf { it.lang.equals(targetLang, ignoreCase = true) }
 
         if (cachedQuiz != null) {
             _quizState.value = QuizUiState.Ready(cachedQuiz)
@@ -1605,17 +1654,23 @@ class LernsteinViewModel @JvmOverloads constructor(
         }
     }
 
-    fun loadBrickQuiz(brick: LearningBrickEntity, forceRefresh: Boolean = false) {
+    fun loadBrickQuiz(
+        brick: LearningBrickEntity,
+        forceRefresh: Boolean = false,
+        profileOverride: UserProfileConfig? = null
+    ) {
         val deck = uiState.value.allDecks.firstOrNull { it.deck.id == brick.deckId }?.deck
             ?: uiState.value.activeDeck?.deck
             ?: return
+        val activeProfile = profileOverride ?: uiState.value.userProfile
         viewModelScope.launch {
             _quizState.value = QuizUiState.Loading
             try {
                 val quiz = repository.getOrGenerateBrickQuiz(
                     deck = deck,
                     brick = brick,
-                    forceRefresh = forceRefresh
+                    forceRefresh = forceRefresh,
+                    profile = activeProfile
                 )
                 if (_selectedBrickId.value == brick.id) {
                     _quizState.value = QuizUiState.Ready(quiz)
@@ -1644,6 +1699,8 @@ class LernsteinViewModel @JvmOverloads constructor(
         val activeDeck = uiState.value.activeDeck ?: return
         if (activeDeck.bricks.isEmpty()) return
         val requestedDeckId = activeDeck.deck.id
+        val activeProfile = uiState.value.userProfile
+        val targetLang = activeProfile.appLanguage.lowercase().ifBlank { "de" }
 
         viewModelScope.launch {
             _topicQuizState.value = TopicQuizUiState.Loading
@@ -1651,16 +1708,18 @@ class LernsteinViewModel @JvmOverloads constructor(
                 repository.prefetchMissingQuizzesForDeck(
                     deckId = requestedDeckId,
                     deckTitle = activeDeck.deck.title,
-                    subject = activeDeck.deck.subject
+                    subject = activeDeck.deck.subject,
+                    profile = activeProfile
                 )
                 var latestBricks = repository.getBricksForDeckSnapshot(requestedDeckId)
 
                 fun extractQuiz(brick: LearningBrickEntity): BrickQuizSet? {
                     return brick.cachedQuizJson?.let { raw ->
                         runCatching { BrickQuizSet.fromJsonString(raw) }.getOrNull()
-                    } ?: brick.cachedHelpJson?.let { raw ->
-                        BrickQuizSet.fromLegacyHelpJsonOrNull(raw)
-                    }
+                    }?.takeIf { it.lang.equals(targetLang, ignoreCase = true) }
+                        ?: brick.cachedHelpJson?.let { raw ->
+                            BrickQuizSet.fromLegacyHelpJsonOrNull(raw)
+                        }?.takeIf { it.lang.equals(targetLang, ignoreCase = true) }
                 }
 
                 var pairs = latestBricks.mapNotNull { brick ->
@@ -1676,7 +1735,8 @@ class LernsteinViewModel @JvmOverloads constructor(
                         repository.getOrGenerateBrickQuiz(
                             deck = activeDeck.deck,
                             brick = brick,
-                            forceRefresh = false
+                            forceRefresh = false,
+                            profile = activeProfile
                         )
                     }
                     latestBricks = repository.getBricksForDeckSnapshot(requestedDeckId)

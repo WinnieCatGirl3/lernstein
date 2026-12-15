@@ -656,6 +656,37 @@ private fun StackedHorizontalProgressCanvas(
     }
 }
 
+private data class DifficultyBarStat(
+    val entry: DifficultyChartEntry,
+    val shareFraction: Float,
+    val sharePercent: Int
+)
+
+private fun computeDifficultyBarStats(entries: List<DifficultyChartEntry>): List<DifficultyBarStat> {
+    val totalAll = entries.sumOf { it.total }
+    if (totalAll <= 0) {
+        return entries.map { DifficultyBarStat(entry = it, shareFraction = 0f, sharePercent = 0) }
+    }
+    val rawPcts = entries.map { (it.total.toDouble() / totalAll.toDouble()) * 100.0 }
+    val floored = rawPcts.map { kotlin.math.floor(it).toInt() }.toMutableList()
+    var remainderPoints = 100 - floored.sum()
+    val indicesByRemainder = rawPcts.indices.sortedByDescending { rawPcts[it] - floored[it] }
+    var cursor = 0
+    while (remainderPoints > 0 && indicesByRemainder.isNotEmpty()) {
+        val targetIdx = indicesByRemainder[cursor % indicesByRemainder.size]
+        floored[targetIdx] += 1
+        remainderPoints -= 1
+        cursor += 1
+    }
+    return entries.mapIndexed { idx, entry ->
+        DifficultyBarStat(
+            entry = entry,
+            shareFraction = (entry.total.toFloat() / totalAll.toFloat()).coerceIn(0f, 1f),
+            sharePercent = floored[idx]
+        )
+    }
+}
+
 @Composable
 private fun DifficultyColumnChartCard(
     entries: List<DifficultyChartEntry>,
@@ -663,11 +694,12 @@ private fun DifficultyColumnChartCard(
 ) {
     val brickColors = LocalBrickColors.current
     val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-    val trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-    val columnSlotColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f)
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f)
+    val unlearnedBarFill = brickColors.notLearnedAccent.copy(alpha = 0.22f)
+    val unlearnedBarBorder = brickColors.notLearnedAccent.copy(alpha = 0.55f)
     val masteredColor = brickColors.masteredAccent
     val inProgressColor = brickColors.inProgressAccent
-    val maxTotal = max(1, entries.maxOfOrNull { it.total } ?: 1)
+    val stats = remember(entries) { computeDifficultyBarStats(entries) }
 
     Card(
         shape = RoundedCornerShape(22.dp),
@@ -694,106 +726,160 @@ private fun DifficultyColumnChartCard(
                 )
             }
 
-            // Count pills above each column
+            // Point count & exact percentage share above each column
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 38.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                entries.forEach { entry ->
+                stats.forEach { stat ->
                     Text(
-                        text = "${entry.mastered}/${entry.total}",
+                        text = "${stat.entry.total} · ${stat.sharePercent}%",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.weight(1f)
                     )
                 }
             }
 
-            // Custom Canvas vertical stacked column chart
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(148.dp)
+            // Y-axis percentage labels + vertical bar chart
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                val dashEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
-                listOf(0f, 0.5f, 1f).forEach { ratio ->
-                    val y = size.height * (1f - ratio)
-                    drawLine(
-                        color = gridColor,
-                        start = Offset(0f, y),
-                        end = Offset(size.width, y),
-                        strokeWidth = 1.dp.toPx(),
-                        pathEffect = if (ratio > 0f) dashEffect else null
+                Column(
+                    modifier = Modifier
+                        .width(38.dp)
+                        .height(148.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.End
+                ) {
+                    Text(
+                        text = "100%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "50%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "0%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
-                val slotWidth = size.width / entries.size.coerceAtLeast(1)
-                val barWidth = (slotWidth * 0.42f).coerceAtMost(56.dp.toPx())
-                val corner = CornerRadius(10.dp.toPx(), 10.dp.toPx())
+                Spacer(modifier = Modifier.width(6.dp))
 
-                entries.forEachIndexed { index, entry ->
-                    val centerX = slotWidth * index + slotWidth / 2f
-                    val left = centerX - barWidth / 2f
+                Canvas(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(148.dp)
+                ) {
+                    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                    listOf(0f, 0.5f, 1f).forEach { ratio ->
+                        val y = size.height * (1f - ratio)
+                        drawLine(
+                            color = gridColor,
+                            start = Offset(0f, y),
+                            end = Offset(size.width, y),
+                            strokeWidth = 1.dp.toPx(),
+                            pathEffect = if (ratio > 0f) dashEffect else null
+                        )
+                    }
 
-                    // Subtle full-height column backdrop
-                    drawRoundRect(
-                        color = trackColor,
-                        topLeft = Offset(left, 0f),
-                        size = Size(barWidth, size.height),
-                        cornerRadius = corner
-                    )
+                    val slotWidth = size.width / stats.size.coerceAtLeast(1)
+                    val barWidth = (slotWidth * 0.44f).coerceAtMost(56.dp.toPx())
+                    val corner = CornerRadius(10.dp.toPx(), 10.dp.toPx())
 
-                    if (entry.total > 0) {
-                        val totalHeight = size.height * (entry.total.toFloat() / maxTotal.toFloat()) * animationProgress
-                        val masteredHeight = totalHeight * (entry.mastered.toFloat() / entry.total.toFloat())
-                        val inProgressHeight = totalHeight * (entry.inProgress.toFloat() / entry.total.toFloat())
+                    stats.forEachIndexed { index, stat ->
+                        val entry = stat.entry
+                        val centerX = slotWidth * index + slotWidth / 2f
+                        val left = centerX - barWidth / 2f
 
-                        // Capacity silhouette for this difficulty's total bricks
+                        // Subtle full-height column backdrop
                         drawRoundRect(
-                            color = columnSlotColor,
-                            topLeft = Offset(left, size.height - totalHeight),
-                            size = Size(barWidth, totalHeight),
+                            color = trackColor,
+                            topLeft = Offset(left, 0f),
+                            size = Size(barWidth, size.height),
                             cornerRadius = corner
                         )
 
-                        // Active progress (in-progress + mastered) filling up from the bottom
-                        val activeCombinedHeight = masteredHeight + inProgressHeight
-                        if (activeCombinedHeight > 0f) {
-                            drawRoundRect(
-                                color = inProgressColor,
-                                topLeft = Offset(left, size.height - activeCombinedHeight),
-                                size = Size(barWidth, activeCombinedHeight),
-                                cornerRadius = corner
-                            )
-                        }
+                        if (entry.total > 0 && stat.shareFraction > 0f) {
+                            val totalHeight = (size.height * stat.shareFraction * animationProgress)
+                                .coerceAtLeast(4.dp.toPx())
+                            val masteredHeight = totalHeight * (entry.mastered.toFloat() / entry.total.toFloat())
+                            val inProgressHeight = totalHeight * (entry.inProgress.toFloat() / entry.total.toFloat())
 
-                        // Mastered progress filling up from the bottom
-                        if (masteredHeight > 0f) {
+                            // Proportional bar for this difficulty tier's share of all bricks
                             drawRoundRect(
-                                color = masteredColor,
-                                topLeft = Offset(left, size.height - masteredHeight),
-                                size = Size(barWidth, masteredHeight),
+                                color = unlearnedBarFill,
+                                topLeft = Offset(left, size.height - totalHeight),
+                                size = Size(barWidth, totalHeight),
                                 cornerRadius = corner
                             )
+                            drawRoundRect(
+                                color = unlearnedBarBorder,
+                                topLeft = Offset(left, size.height - totalHeight),
+                                size = Size(barWidth, totalHeight),
+                                cornerRadius = corner,
+                                style = Stroke(width = 1.25.dp.toPx())
+                            )
+
+                            // Active progress (in-progress + mastered) filling up from the bottom
+                            val activeCombinedHeight = masteredHeight + inProgressHeight
+                            if (activeCombinedHeight > 0f) {
+                                drawRoundRect(
+                                    color = inProgressColor,
+                                    topLeft = Offset(left, size.height - activeCombinedHeight),
+                                    size = Size(barWidth, activeCombinedHeight),
+                                    cornerRadius = corner
+                                )
+                            }
+
+                            // Mastered progress filling up from the bottom
+                            if (masteredHeight > 0f) {
+                                drawRoundRect(
+                                    color = masteredColor,
+                                    topLeft = Offset(left, size.height - masteredHeight),
+                                    size = Size(barWidth, masteredHeight),
+                                    cornerRadius = corner
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Tier labels below each column
+            // Tier labels + mastery count below each column
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 38.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                entries.forEach { entry ->
-                    Text(
-                        text = entry.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f)
-                    )
+                stats.forEach { stat ->
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = stat.entry.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "${stat.entry.mastered}/${stat.entry.total}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
             }
         }
