@@ -1,8 +1,13 @@
 package com.example
 
+import android.content.ContextWrapper
+import android.content.res.AssetManager
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
@@ -59,13 +64,21 @@ class MainActivity : ComponentActivity() {
                     setLocale(locale)
                 }
             }
-            val localizedContext = remember(baseContext, localizedConfig) {
-                baseContext.createConfigurationContext(localizedConfig)
+            val localizedResources = remember(baseContext, localizedConfig) {
+                baseContext.createConfigurationContext(localizedConfig).resources
+            }
+            val localizedContext = remember(baseContext, localizedResources) {
+                object : ContextWrapper(baseContext) {
+                    override fun getResources(): Resources = localizedResources
+                    override fun getAssets(): AssetManager = localizedResources.assets
+                }
             }
 
             CompositionLocalProvider(
                 LocalContext provides localizedContext,
-                LocalConfiguration provides localizedConfig
+                LocalConfiguration provides localizedConfig,
+                LocalActivityResultRegistryOwner provides this@MainActivity,
+                LocalOnBackPressedDispatcherOwner provides this@MainActivity
             ) {
                 LernsteinTheme {
                     AppContent()
