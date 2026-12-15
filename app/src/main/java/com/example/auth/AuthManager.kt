@@ -566,7 +566,9 @@ fun onKeycloakOidcSignInClicked(
             } else {
                 val provider = OAuthProvider.newBuilder(normalizedId)
                     .setScopes(listOf("openid", "email", "profile"))
-                    .addCustomParameters(mapOf("prompt" to "login"))
+                    // Kein prompt=login: eine vorhandene Keycloak-SSO-Session im Browser
+                    // darf den Redirect direkt durchlaufen (sonst wird jedes Mal nach
+                    // dem Passwort gefragt und der Login dauert merklich länger).
                     .build()
                 Firebase.auth.startActivityForSignInWithProvider(activity, provider).await()
             }
