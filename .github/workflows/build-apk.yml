@@ -39,19 +39,24 @@ jobs:
           KEY_PASSWORD_ALT: ${{ secrets.KEY_PASSWORD }}
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          EFFECTIVE_STORE_PW="${RELEASE_STORE_PASSWORD:-$STORE_PASSWORD_ALT}"
-          EFFECTIVE_KEY_PW="${RELEASE_KEY_PASSWORD:-$KEY_PASSWORD_ALT}"
+          EFFECTIVE_STORE_PW=$(printf '%s' "${RELEASE_STORE_PASSWORD:-$STORE_PASSWORD_ALT}" | tr -d '\r\n')
+          EFFECTIVE_KEY_PW=$(printf '%s' "${RELEASE_KEY_PASSWORD:-$KEY_PASSWORD_ALT}" | tr -d '\r\n')
           if [ -z "$EFFECTIVE_KEY_PW" ]; then
             EFFECTIVE_KEY_PW="$EFFECTIVE_STORE_PW"
           fi
 
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$EFFECTIVE_STORE_PW" ]; then
+            if printf '%s' "$EFFECTIVE_STORE_PW" | LC_ALL=C grep -q '[^ -~]' || printf '%s' "$EFFECTIVE_KEY_PW" | LC_ALL=C grep -q '[^ -~]'; then
+              echo "::error::Release keystore password contains non-ASCII or control characters (e.g. ä, ö, ü, ß, €, tab). Java PKCS12 keytool only supports printable ASCII characters (0x20-0x7E). Change the keystore password to pure ASCII or re-enter the GitHub secret without special Unicode characters."
+              exit 1
+            fi
+
             printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > my-upload-key.jks
             echo "Decoded release keystore from RELEASE_KEYSTORE_BASE64 secret."
 
-            if ! KEYTOOL_OUT=$(keytool -list -v -keystore my-upload-key.jks -alias upload -storepass "$EFFECTIVE_STORE_PW" -keypass "$EFFECTIVE_KEY_PW" 2>&1); then
+            if ! KEYTOOL_OUT=$(keytool -list -v -keystore my-upload-key.jks -alias upload -storepass "$EFFECTIVE_STORE_PW" 2>&1); then
               echo "$KEYTOOL_OUT"
-              echo "::error::Could not open release keystore with alias 'upload'. Make sure my-upload-key.jks uses alias 'upload' and matching passwords (RELEASE_STORE_PASSWORD / RELEASE_KEY_PASSWORD)."
+              echo "::error::Could not open release keystore with alias 'upload'. Make sure my-upload-key.jks uses alias 'upload' and matching ASCII password in RELEASE_STORE_PASSWORD / RELEASE_KEY_PASSWORD."
               exit 1
             fi
 
@@ -59,8 +64,8 @@ jobs:
             SIGNING_SHA1=$(printf '%s\n' "$KEYTOOL_OUT" | grep -E "^\s*SHA-?1:" | head -n1 | cut -d: -f2- | xargs || true)
 
             echo "build_mode=release" >> "$GITHUB_OUTPUT"
-            echo "apk_path=app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_OUTPUT"
-            echo "artifact_name=app-release" >> "$GITHUB_OUTPUT"
+            echo "raw_apk_path=app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_OUTPUT"
+            echo "artifact_name=lernstein-release" >> "$GITHUB_OUTPUT"
             echo "release_label=Release" >> "$GITHUB_OUTPUT"
             echo "signing_sha1=$SIGNING_SHA1" >> "$GITHUB_OUTPUT"
           else
@@ -92,8 +97,8 @@ jobs:
             SIGNING_SHA1=$(printf '%s\n' "$KEYTOOL_OUT" | grep -E "^\s*SHA-?1:" | head -n1 | cut -d: -f2- | xargs || true)
 
             echo "build_mode=debug" >> "$GITHUB_OUTPUT"
-            echo "apk_path=app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_OUTPUT"
-            echo "artifact_name=app-debug" >> "$GITHUB_OUTPUT"
+            echo "raw_apk_path=app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_OUTPUT"
+            echo "artifact_name=lernstein-debug" >> "$GITHUB_OUTPUT"
             echo "release_label=Debug" >> "$GITHUB_OUTPUT"
             echo "signing_sha1=$SIGNING_SHA1" >> "$GITHUB_OUTPUT"
           fi
@@ -192,8 +197,8 @@ jobs:
           GRADLE_ARGS="-PversionCode=${{ github.run_number }} -PversionName=1.1.${{ github.run_number }} -PgithubRepo=${{ github.repository }}"
           if [ "$BUILD_MODE" = "release" ]; then
             export KEYSTORE_PATH="${{ github.workspace }}/my-upload-key.jks"
-            export STORE_PASSWORD="${RELEASE_STORE_PASSWORD:-$STORE_PASSWORD_ALT}"
-            export KEY_PASSWORD="${RELEASE_KEY_PASSWORD:-$KEY_PASSWORD_ALT}"
+            export STORE_PASSWORD=$(printf '%s' "${RELEASE_STORE_PASSWORD:-$STORE_PASSWORD_ALT}" | tr -d '\r\n')
+            export KEY_PASSWORD=$(printf '%s' "${RELEASE_KEY_PASSWORD:-$KEY_PASSWORD_ALT}" | tr -d '\r\n')
             if [ -z "$KEY_PASSWORD" ]; then
               export KEY_PASSWORD="$STORE_PASSWORD"
             fi
@@ -214,11 +219,14 @@ jobs:
             gradle "$GRADLE_TASK" $GRADLE_ARGS
           fi
 
+          RAW_APK_PATH="${{ steps.signing.outputs.raw_apk_path }}"
+          cp "$RAW_APK_PATH" lernstein.apk
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.signing.outputs.artifact_name }}
-          path: ${{ steps.signing.outputs.apk_path }}
+          path: lernstein.apk
           if-no-files-found: error
 
       - name: Create GitHub Release
@@ -226,8 +234,8 @@ jobs:
         with:
           tag_name: v1.1.${{ github.run_number }}
           target_commitish: ${{ github.sha }}
-          name: Lernstein v1.1.${{ github.run_number }} (${{ steps.signing.outputs.release_label }} #${{ github.run_number }})
+          name: "Lernstein v1.1.${{ github.run_number }} (${{ steps.signing.outputs.release_label }} #${{ github.run_number }})"
           make_latest: true
           generate_release_notes: true
-          files: ${{ steps.signing.outputs.apk_path }}
+          files: lernstein.apk
           fail_on_unmatched_files: true

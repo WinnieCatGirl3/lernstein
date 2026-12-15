@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.example.BuildConfig
+import com.example.R
 import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
@@ -21,6 +22,8 @@ private const val META_PREFS = "lernstein_appcheck_meta"
 private const val META_SOURCE = "provider_source"
 private const val META_MANUAL_OVERRIDE = "manual_debug_override"
 private const val META_LAST_CI_TOKEN = "last_ci_debug_token"
+private const val META_LAST_ERROR = "last_init_error"
+private const val META_RECAPTCHA_PREFIX = "recaptcha_key_prefix"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
 enum class AppCheckProviderSource {
@@ -36,7 +39,9 @@ data class AppCheckDiagnostics(
     val source: AppCheckProviderSource,
     val isDebugBuild: Boolean,
     val debugToken: String?,
-    val hasCiToken: Boolean
+    val hasCiToken: Boolean,
+    val recaptchaKeyPrefix: String? = null,
+    val lastInitError: String? = null
 )
 
 fun configureAppCheck(context: Context, intent: Intent?) {
@@ -118,24 +123,34 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             )
             Log.d(TAG, "DebugAppCheckProviderFactory installed ($source).")
         } else {
-            val installed = installRecaptchaAppCheck(context)
+            val (installed, keyPrefix, initError) = installRecaptchaAppCheck(context)
             metaPrefs.edit()
                 .putString(
                     META_SOURCE,
                     if (installed) AppCheckProviderSource.RECAPTCHA_ENTERPRISE.name
                     else AppCheckProviderSource.UNINITIALIZED.name
                 )
+                .putString(META_RECAPTCHA_PREFIX, keyPrefix)
+                .putString(META_LAST_ERROR, initError)
                 .commit()
         }
     } catch (e: Exception) {
         Log.e(TAG, "Failed to initialize Firebase App Check", e)
+        runCatching {
+            context.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putString(META_LAST_ERROR, e.localizedMessage ?: e::class.simpleName)
+                .commit()
+        }
     }
 }
 
 @SuppressLint("DiscouragedApi")
-private fun installRecaptchaAppCheck(context: Context): Boolean {
+private fun installRecaptchaAppCheck(context: Context): Triple<Boolean, String?, String?> {
     val ciSiteKey = BuildConfig.RECAPTCHA_SITE_KEY.trim().takeIf { it.isNotEmpty() }
-    val siteKey = ciSiteKey ?: run {
+    val directResKey = runCatching { context.getString(R.string.recaptcha_site_key) }
+        .getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+    val siteKey = ciSiteKey ?: directResKey ?: run {
         val packages = listOf(context.packageName, "com.example").distinct()
         var resolved: String? = null
         for (pkg in packages) {
@@ -153,14 +168,20 @@ private fun installRecaptchaAppCheck(context: Context): Boolean {
 
     if (siteKey.isNullOrBlank()) {
         Log.e(TAG, "recaptcha_site_key string resource not found or blank.")
-        return false
+        return Triple(false, null, "recaptcha_site_key missing or blank")
     }
 
-    FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-        RecaptchaAppCheckProviderFactory.getInstance(siteKey)
-    )
-    Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
-    return true
+    val prefix = if (siteKey.length > 8) "${siteKey.take(8)}…" else siteKey
+    return try {
+        FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+            RecaptchaAppCheckProviderFactory.getInstance(siteKey)
+        )
+        Log.d(TAG, "RecaptchaAppCheckProviderFactory installed ($prefix).")
+        Triple(true, prefix, null)
+    } catch (e: Exception) {
+        Log.e(TAG, "RecaptchaAppCheckProviderFactory install failed", e)
+        Triple(false, prefix, e.localizedMessage ?: e::class.simpleName)
+    }
 }
 
 fun getAppCheckDiagnostics(context: Context): AppCheckDiagnostics {
@@ -188,7 +209,9 @@ fun getAppCheckDiagnostics(context: Context): AppCheckDiagnostics {
         source = source,
         isDebugBuild = BuildConfig.DEBUG,
         debugToken = debugToken,
-        hasCiToken = BuildConfig.APPCHECK_DEBUG_TOKEN.isNotBlank()
+        hasCiToken = BuildConfig.APPCHECK_DEBUG_TOKEN.isNotBlank(),
+        recaptchaKeyPrefix = metaPrefs.getString(META_RECAPTCHA_PREFIX, null),
+        lastInitError = metaPrefs.getString(META_LAST_ERROR, null)
     )
 }
 

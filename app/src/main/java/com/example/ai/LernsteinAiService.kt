@@ -507,7 +507,7 @@ Antworte ausschließlich im definierten JSON-Schema auf $langName.
         val lower = raw.lowercase()
         return if ("app check" in lower || "appcheck" in lower || "attestation" in lower) {
             Log.e(TAG, "App Check attestation failed: $raw")
-            "Sicherheitsprüfung (App Check) fehlgeschlagen. Bitte wende dich an einen Administrator."
+            "Sicherheitsprüfung (App Check) fehlgeschlagen: $raw"
         } else {
             raw
         }

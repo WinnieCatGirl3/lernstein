@@ -1394,6 +1394,23 @@ private fun SettingsTabContent(
                         }
                     }
 
+                    if (!diagnostics.isDebugBuild) {
+                        diagnostics.recaptchaKeyPrefix?.let { prefix ->
+                            Text(
+                                text = "reCAPTCHA Key: $prefix",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        diagnostics.lastInitError?.let { initErr ->
+                            Text(
+                                text = initErr,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+
                     if (diagnostics.isDebugBuild && !diagnostics.debugToken.isNullOrBlank()) {
                         val activeToken = diagnostics.debugToken.orEmpty()
                         Text(
