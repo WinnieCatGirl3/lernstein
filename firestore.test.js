@@ -283,6 +283,29 @@ test("Classrooms & join codes: teacher creates class+code, student looks up code
       .get()
   );
 
+  // Regression: before writing, the app looks up a progress doc by studentUid.
+  // A teacher must additionally constrain by teacherId, otherwise the list rule
+  // (teacherId == auth.uid || studentUid == auth.uid) cannot be proven.
+  await assertFails(
+    teacherDb
+      .collection("classrooms")
+      .doc("class_101")
+      .collection("studentProgress")
+      .where("studentUid", "==", ALICE_UID)
+      .limit(1)
+      .get()
+  );
+  await assertSucceeds(
+    teacherDb
+      .collection("classrooms")
+      .doc("class_101")
+      .collection("studentProgress")
+      .where("studentUid", "==", ALICE_UID)
+      .where("teacherId", "==", TEACHER_UID)
+      .limit(1)
+      .get()
+  );
+
   // Teacher distributes a checklist (sharedDecks) to class_101
   await assertSucceeds(
     teacherDb

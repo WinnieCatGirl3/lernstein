@@ -829,6 +829,8 @@ class FirestoreRepository(
                 }
             }
 
+            // Security rules are not filters: constrain lookups so the query proves
+            // teacher access (teacherId == auth.uid) when acting on another user.
             var progressQuery = classRef.collection("studentProgress")
                 .whereEqualTo("studentUid", cleanStudentUid)
             if (isTeacherReviewWrite || cleanStudentUid != uid) {
@@ -891,6 +893,7 @@ class FirestoreRepository(
             val classRef = db.collection("classrooms").document(cleanClassId)
             val docRef = classRef.collection("studentProgress").document(cleanStudentUid)
 
+            // See updateStudentBrickState: constrain lookups for teacher writes.
             var progressQuery = classRef.collection("studentProgress")
                 .whereEqualTo("studentUid", cleanStudentUid)
             if (cleanStudentUid != uid) {
