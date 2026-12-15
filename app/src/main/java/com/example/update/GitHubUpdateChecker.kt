@@ -17,7 +17,7 @@ data class AppUpdateInfo(
     val publishedAt: String
 ) {
     val preferredOpenUrl: String
-        get() = apkDownloadUrl?.takeIf { it.isNotBlank() } ?: releasePageUrl
+        get() = releasePageUrl.takeIf { it.isNotBlank() } ?: apkDownloadUrl.orEmpty()
 }
 
 sealed interface UpdateCheckResult {

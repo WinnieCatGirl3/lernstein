@@ -239,6 +239,9 @@
     <string name="update_dialog_download">Jetzt aktualisieren</string>
     <string name="update_dialog_later">Später</string>
     <string name="update_open_failed">Update-Link konnte nicht geöffnet werden.</string>
+    <string name="update_chrome_download_hint">Hinweis: Chrome warnt bei APK-Downloads oft mit „Datei könnte schädlich sein“ und blendet den Button aus. Öffne in Chrome das Menü (⋮) → Downloads und tippe auf „Trotzdem herunterladen“.</string>
+    <string name="update_copy_link">APK-Link kopieren</string>
+    <string name="update_link_copied">Download-Link in die Zwischenablage kopiert</string>
     <string name="student_your_progress">Dein Lernstand: %1$d%%</string>
     <string name="student_teacher_note">Hinweis der Lehrkraft: %1$s</string>
     <string name="teacher_upload_checklist">+ Checkliste</string>

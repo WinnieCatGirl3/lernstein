@@ -1012,6 +1012,8 @@ private fun SettingsTabContent(
 
                 when (updateCheckResult) {
                     is UpdateCheckResult.UpdateAvailable -> {
+                        val context = LocalContext.current
+                        val updateLinkCopiedMsg = stringResource(R.string.update_link_copied)
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
@@ -1040,6 +1042,29 @@ private fun SettingsTabContent(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.75f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Info,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.update_chrome_download_hint),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
                                 OutlinedButton(
                                     onClick = { onOpenUpdateUrl(updateCheckResult.info) },
                                     modifier = Modifier
@@ -1054,6 +1079,28 @@ private fun SettingsTabContent(
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(stringResource(R.string.update_dialog_download))
+                                }
+                                TextButton(
+                                    onClick = {
+                                        val copyTarget = updateCheckResult.info.apkDownloadUrl
+                                            ?.takeIf { it.isNotBlank() }
+                                            ?: updateCheckResult.info.releasePageUrl
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        clipboard?.setPrimaryClip(ClipData.newPlainText("APK Download URL", copyTarget))
+                                        Toast.makeText(context, updateLinkCopiedMsg, Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("settings_copy_update_link_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCopy,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(stringResource(R.string.update_copy_link))
                                 }
                             }
                         }

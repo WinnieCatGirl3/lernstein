@@ -239,6 +239,9 @@
     <string name="update_dialog_download">Update now</string>
     <string name="update_dialog_later">Later</string>
     <string name="update_open_failed">Could not open update link.</string>
+    <string name="update_chrome_download_hint">Note: Chrome often flags APK downloads as "harmful" and hides the prompt. Open Chrome\'s menu (⋮) → Downloads and tap "Download anyway".</string>
+    <string name="update_copy_link">Copy APK link</string>
+    <string name="update_link_copied">Download link copied to clipboard</string>
     <string name="student_your_progress">Your progress: %1$d%%</string>
     <string name="student_teacher_note">Teacher note: %1$s</string>
     <string name="teacher_upload_checklist">+ Checklist</string>

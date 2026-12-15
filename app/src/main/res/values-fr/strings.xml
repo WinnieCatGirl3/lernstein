@@ -239,6 +239,9 @@
     <string name="update_dialog_download">Mettre à jour</string>
     <string name="update_dialog_later">Plus tard</string>
     <string name="update_open_failed">Impossible d\'ouvrir le lien de mise à jour.</string>
+    <string name="update_chrome_download_hint">Info : Chrome affiche souvent un avertissement et masque le bouton. Ouvre le menu Chrome (⋮) → Téléchargements puis « Télécharger quand même ».</string>
+    <string name="update_copy_link">Copier le lien APK</string>
+    <string name="update_link_copied">Lien de téléchargement copié</string>
     <string name="student_your_progress">Ta progression : %1$d%%</string>
     <string name="student_teacher_note">Note de l\'enseignant : %1$s</string>
     <string name="teacher_upload_checklist">+ Liste</string>

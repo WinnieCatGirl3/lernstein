@@ -1,4 +1,4 @@
-name: Build Debug APK
+name: Build Android APK
 
 on:
   push:
@@ -9,7 +9,7 @@ on:
 
 jobs:
   build-apk:
-    name: Build Debug APK
+    name: Build Android APK
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -29,35 +29,77 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Prepare debug keystore
-        id: keystore
+      - name: Prepare signing keystore
+        id: signing
         env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          STORE_PASSWORD_ALT: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD_ALT: ${{ secrets.KEY_PASSWORD }}
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
-            echo "Decoded deterministic debug.keystore from DEBUG_KEYSTORE_BASE64 secret."
-          elif [ -f debug.keystore.base64 ]; then
-            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
-            echo "Decoded deterministic debug.keystore from debug.keystore.base64."
-          else
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-            base64 -w 0 debug.keystore > debug.keystore.base64
-            echo "generated_keystore=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::Generated debug.keystore.base64 for one-time setup."
+          EFFECTIVE_STORE_PW="${RELEASE_STORE_PASSWORD:-$STORE_PASSWORD_ALT}"
+          EFFECTIVE_KEY_PW="${RELEASE_KEY_PASSWORD:-$KEY_PASSWORD_ALT}"
+          if [ -z "$EFFECTIVE_KEY_PW" ]; then
+            EFFECTIVE_KEY_PW="$EFFECTIVE_STORE_PW"
           fi
-          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "Alias|SHA1:|SHA-256:" || true
+
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$EFFECTIVE_STORE_PW" ]; then
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > my-upload-key.jks
+            echo "Decoded release keystore from RELEASE_KEYSTORE_BASE64 secret."
+
+            if ! KEYTOOL_OUT=$(keytool -list -v -keystore my-upload-key.jks -alias upload -storepass "$EFFECTIVE_STORE_PW" -keypass "$EFFECTIVE_KEY_PW" 2>&1); then
+              echo "$KEYTOOL_OUT"
+              echo "::error::Could not open release keystore with alias 'upload'. Make sure my-upload-key.jks uses alias 'upload' and matching passwords (RELEASE_STORE_PASSWORD / RELEASE_KEY_PASSWORD)."
+              exit 1
+            fi
+
+            printf '%s\n' "$KEYTOOL_OUT" | grep -E "Alias|SHA1:|SHA-1:|SHA-256:" || true
+            SIGNING_SHA1=$(printf '%s\n' "$KEYTOOL_OUT" | grep -E "^\s*SHA-?1:" | head -n1 | cut -d: -f2- | xargs || true)
+
+            echo "build_mode=release" >> "$GITHUB_OUTPUT"
+            echo "apk_path=app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_OUTPUT"
+            echo "artifact_name=app-release" >> "$GITHUB_OUTPUT"
+            echo "release_label=Release" >> "$GITHUB_OUTPUT"
+            echo "signing_sha1=$SIGNING_SHA1" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Release keystore secrets (RELEASE_KEYSTORE_BASE64 + RELEASE_STORE_PASSWORD) are not set. Falling back to signed debug APK."
+
+            if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+              printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
+              echo "Decoded deterministic debug.keystore from DEBUG_KEYSTORE_BASE64 secret."
+            elif [ -f debug.keystore.base64 ]; then
+              tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
+              echo "Decoded deterministic debug.keystore from debug.keystore.base64."
+            else
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+              base64 -w 0 debug.keystore > debug.keystore.base64
+              echo "generated_keystore=true" >> "$GITHUB_OUTPUT"
+              echo "::notice::Generated debug.keystore.base64 for one-time setup."
+            fi
+
+            KEYTOOL_OUT=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android)
+            printf '%s\n' "$KEYTOOL_OUT" | grep -E "Alias|SHA1:|SHA-1:|SHA-256:" || true
+            SIGNING_SHA1=$(printf '%s\n' "$KEYTOOL_OUT" | grep -E "^\s*SHA-?1:" | head -n1 | cut -d: -f2- | xargs || true)
+
+            echo "build_mode=debug" >> "$GITHUB_OUTPUT"
+            echo "apk_path=app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_OUTPUT"
+            echo "artifact_name=app-debug" >> "$GITHUB_OUTPUT"
+            echo "release_label=Debug" >> "$GITHUB_OUTPUT"
+            echo "signing_sha1=$SIGNING_SHA1" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Upload generated debug.keystore.base64 for setup
-        if: steps.keystore.outputs.generated_keystore == 'true'
+        if: steps.signing.outputs.generated_keystore == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: debug-keystore-base64
@@ -65,14 +107,16 @@ jobs:
           retention-days: 7
 
       - name: Require persistent debug keystore
-        if: steps.keystore.outputs.generated_keystore == 'true'
+        if: steps.signing.outputs.generated_keystore == 'true'
         run: |
-          echo "::error::Once-only setup: Download the 'debug-keystore-base64' artifact from this run, save its contents in GitHub Secret DEBUG_KEYSTORE_BASE64, add the SHA-1 printed in 'Prepare debug keystore' to Firebase Console, and update GOOGLE_SERVICES_JSON."
+          echo "::error::Once-only setup: Download the 'debug-keystore-base64' artifact from this run, save its contents in GitHub Secret DEBUG_KEYSTORE_BASE64, add the SHA-1 printed in 'Prepare signing keystore' to Firebase Console, and update GOOGLE_SERVICES_JSON."
           exit 1
 
       - name: Prepare google-services.json
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          SIGNING_SHA1: ${{ steps.signing.outputs.signing_sha1 }}
+          BUILD_MODE: ${{ steps.signing.outputs.build_mode }}
         run: |
           python3 - <<'PY'
           import base64
@@ -125,48 +169,56 @@ jobs:
               print("::error::google-services.json is missing a Web OAuth client (client_type: 3) needed for default_web_client_id. Re-download google-services.json from Firebase Console after enabling Google Sign-In or copy the current app/google-services.json.")
               sys.exit(1)
 
-          import subprocess
-          keytool_out = subprocess.check_output(
-              ["keytool", "-list", "-v", "-keystore", "debug.keystore", "-alias", "androiddebugkey", "-storepass", "android", "-keypass", "android"],
-              text=True
-          )
-          sha1_colon = ""
-          for line in keytool_out.splitlines():
-              stripped = line.strip()
-              if stripped.startswith("SHA1:") or stripped.startswith("SHA-1:"):
-                  sha1_colon = stripped.split(":", 1)[1].strip()
-                  break
+          sha1_colon = os.environ.get("SIGNING_SHA1", "").strip()
           sha1_compact = sha1_colon.replace(":", "").lower()
-          print(f"APK debug.keystore SHA-1: {sha1_colon} (compact: {sha1_compact})")
+          build_mode = os.environ.get("BUILD_MODE", "debug")
+          print(f"Active {build_mode} keystore SHA-1: {sha1_colon} (compact: {sha1_compact})")
           print(f"Registered Android certificate_hash in google-services.json: {sorted(registered_hashes)}")
           if sha1_compact and sha1_compact not in registered_hashes:
-              print(f"::error::APK signing SHA-1 ({sha1_colon}) is NOT registered in app/google-services.json! Google Sign-In will cancel right after choosing an account. Register SHA-1 {sha1_colon} in Firebase Console -> Project Settings -> Android App and update GOOGLE_SERVICES_JSON (or commit debug.keystore.base64 from AI Studio).")
+              print(f"::error::APK signing SHA-1 ({sha1_colon}) for {build_mode} build is NOT registered in app/google-services.json! Google Sign-In will cancel right after choosing an account. Register SHA-1 {sha1_colon} in Firebase Console -> Project Settings -> Android App and update GOOGLE_SERVICES_JSON.")
               sys.exit(1)
           PY
 
-      - name: Build Debug APK
+      - name: Build ${{ steps.signing.outputs.release_label }} APK
         env:
+          BUILD_MODE: ${{ steps.signing.outputs.build_mode }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          STORE_PASSWORD_ALT: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD_ALT: ${{ secrets.KEY_PASSWORD }}
           ORG_GRADLE_PROJECT_appCheckDebugToken: ${{ secrets.FIREBASE_APPCHECK_DEBUG_TOKEN }}
           ORG_GRADLE_PROJECT_recaptchaSiteKey: ${{ secrets.RECAPTCHA_SITE_KEY }}
         run: |
-          if [ -n "$ORG_GRADLE_PROJECT_appCheckDebugToken" ]; then
-            echo "App Check CI debug token: configured via FIREBASE_APPCHECK_DEBUG_TOKEN secret."
-          else
-            echo "::notice::FIREBASE_APPCHECK_DEBUG_TOKEN secret is not set. Standalone debug APKs will generate a per-device App Check debug token shown in Profile -> Settings."
-          fi
           GRADLE_ARGS="-PversionCode=${{ github.run_number }} -PversionName=1.1.${{ github.run_number }} -PgithubRepo=${{ github.repository }}"
-          if [ -f ./gradlew ]; then
-            chmod +x ./gradlew
-            ./gradlew assembleDebug $GRADLE_ARGS
+          if [ "$BUILD_MODE" = "release" ]; then
+            export KEYSTORE_PATH="${{ github.workspace }}/my-upload-key.jks"
+            export STORE_PASSWORD="${RELEASE_STORE_PASSWORD:-$STORE_PASSWORD_ALT}"
+            export KEY_PASSWORD="${RELEASE_KEY_PASSWORD:-$KEY_PASSWORD_ALT}"
+            if [ -z "$KEY_PASSWORD" ]; then
+              export KEY_PASSWORD="$STORE_PASSWORD"
+            fi
+            GRADLE_TASK="assembleRelease"
           else
-            gradle assembleDebug $GRADLE_ARGS
+            if [ -n "$ORG_GRADLE_PROJECT_appCheckDebugToken" ]; then
+              echo "App Check CI debug token: configured via FIREBASE_APPCHECK_DEBUG_TOKEN secret."
+            else
+              echo "::notice::FIREBASE_APPCHECK_DEBUG_TOKEN secret is not set. Standalone debug APKs will generate a per-device App Check debug token shown in Profile -> Settings."
+            fi
+            GRADLE_TASK="assembleDebug"
           fi
 
-      - name: Upload app-debug.apk artifact
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            ./gradlew "$GRADLE_TASK" $GRADLE_ARGS
+          else
+            gradle "$GRADLE_TASK" $GRADLE_ARGS
+          fi
+
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: ${{ steps.signing.outputs.artifact_name }}
+          path: ${{ steps.signing.outputs.apk_path }}
           if-no-files-found: error
 
       - name: Create GitHub Release
@@ -174,8 +226,8 @@ jobs:
         with:
           tag_name: v1.1.${{ github.run_number }}
           target_commitish: ${{ github.sha }}
-          name: Lernstein v1.1.${{ github.run_number }} (Build #${{ github.run_number }})
+          name: Lernstein v1.1.${{ github.run_number }} (${{ steps.signing.outputs.release_label }} #${{ github.run_number }})
           make_latest: true
           generate_release_notes: true
-          files: app/build/outputs/apk/debug/app-debug.apk
+          files: ${{ steps.signing.outputs.apk_path }}
           fail_on_unmatched_files: true

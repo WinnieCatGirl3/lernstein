@@ -1,9 +1,12 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -51,6 +54,7 @@ import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
@@ -297,6 +301,16 @@ fun LernsteinHomeScreen(
                     snackbarHostState.showSnackbar(openUpdateFailedMsg)
                 }
             }
+        }
+    }
+
+    val updateLinkCopiedMsg = stringResource(R.string.update_link_copied)
+    fun copyAppUpdateLink(info: AppUpdateInfo) {
+        val copyTarget = info.apkDownloadUrl?.takeIf { it.isNotBlank() } ?: info.releasePageUrl
+        if (GitHubUpdateChecker.isTrustedGitHubUrl(copyTarget)) {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            clipboard?.setPrimaryClip(ClipData.newPlainText("APK Download URL", copyTarget))
+            Toast.makeText(context, updateLinkCopiedMsg, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1153,7 +1167,10 @@ fun LernsteinHomeScreen(
             },
             title = { Text(stringResource(R.string.update_dialog_title)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
                         text = stringResource(
                             R.string.update_dialog_version_summary,
@@ -1175,9 +1192,47 @@ fun LernsteinHomeScreen(
                             text = updateInfo.releaseNotes,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 8,
+                            maxLines = 6,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.update_chrome_download_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { copyAppUpdateLink(updateInfo) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("copy_app_update_link_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.update_copy_link))
                     }
                 }
             },
