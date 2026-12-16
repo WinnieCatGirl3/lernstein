@@ -348,6 +348,10 @@
     <string name="error_help_failed">No se pudo cargar la ayuda de estudio.</string>
     <string name="error_quiz_timeout">El quiz tardó demasiado. Inténtalo de nuevo.</string>
     <string name="error_quiz_failed">No se pudieron generar las preguntas del quiz.</string>
+    <string name="fallback_quiz_meaning_prompt">¿Qué significa “%1$s”?</string>
+    <string name="fallback_quiz_typed_prompt">Escribe la respuesta para: %1$s</string>
+    <string name="fallback_quiz_order_prompt">Ordena las palabras correctamente – el objetivo es: %1$s</string>
+    <string name="fallback_quiz_title_prompt">¿Qué término corresponde a este objetivo de aprendizaje: %1$s</string>
     <string name="error_topic_quiz_empty">Aún no hay bloques en este tema para hacer un quiz.</string>
     <string name="error_topic_quiz_timeout">El quiz del tema tardó demasiado. Inténtalo de nuevo.</string>
     <string name="error_topic_quiz_failed">No se pudo crear el quiz del tema.</string>

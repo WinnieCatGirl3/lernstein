@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Log
 import androidx.annotation.StringRes
 import com.example.R
 import com.example.ai.BrickHelpContent
@@ -14,8 +15,13 @@ import com.example.ai.BrickQuizSet
 import com.example.ai.BrickTranslationInput
 import com.example.ai.LernsteinAiService
 import com.example.ai.MultimodalInput
+import com.example.ai.QuizValidator
 import com.example.util.LocaleHelper
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -23,6 +29,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import kotlin.math.max
+
+private const val TAG = "StudyRepository"
+
+/** AI generation attempts before the deterministic fallback quiz is used. */
+private const val MAX_GENERATION_ATTEMPTS = 2
 
 private const val MAX_INLINE_BYTES = 18 * 1024 * 1024 // Stay safely under Gemini's 20 MB inline limit
 private const val MAX_BACKUP_BYTES = 5 * 1024 * 1024 // Cap backup JSON imports at 5 MB
@@ -1085,15 +1096,37 @@ class StudyRepository(
             if (!brick.cachedQuizJson.isNullOrBlank()) {
                 runCatching { BrickQuizSet.fromJsonString(brick.cachedQuizJson) }
                     .getOrNull()
-                    ?.takeIf {
-                        it.lang.equals(targetLang, ignoreCase = true) &&
-                            it.version >= BrickQuizSet.CURRENT_QUIZ_VERSION
-                    }
+                    ?.takeIf { QuizValidator.isUsableSet(it, targetLang) }
                     ?.let { return it }
             }
         }
 
-        val quiz = aiService.generateBrickQuiz(
+        // Programmatic flow: generate, validate, retry once - and only then fall
+        // back to a deterministic quiz built from the brick's own data.
+        repeat(MAX_GENERATION_ATTEMPTS) { attempt ->
+            val generated = generateBrickQuizOrNull(deck, brick, profile, attempt)
+            if (generated != null && QuizValidator.isUsableSet(generated, targetLang)) {
+                studyDao.updateBrickQuiz(brickId = brick.id, quizJson = generated.toJsonString())
+                return generated
+            }
+        }
+
+        val fallback = buildFallbackQuiz(brick, targetLang)
+        if (fallback.questions.isNotEmpty()) {
+            Log.w(TAG, "Using deterministic fallback quiz for brick ${brick.id}")
+            studyDao.updateBrickQuiz(brickId = brick.id, quizJson = fallback.toJsonString())
+            return fallback
+        }
+        throw IllegalStateException(str(R.string.error_quiz_failed))
+    }
+
+    private suspend fun generateBrickQuizOrNull(
+        deck: StudyDeckEntity,
+        brick: LearningBrickEntity,
+        profile: UserProfileConfig,
+        attempt: Int
+    ): BrickQuizSet? = try {
+        aiService.generateBrickQuiz(
             deckTitle = deck.title,
             subject = deck.subject,
             brickTitle = brick.title,
@@ -1106,9 +1139,43 @@ class StudyRepository(
             nativeTranslation = brick.nativeTranslation,
             exampleSentence = brick.exampleSentence
         )
-        studyDao.updateBrickQuiz(brickId = brick.id, quizJson = quiz.toJsonString())
-        return quiz
+    } catch (e: TimeoutCancellationException) {
+        currentCoroutineContext().ensureActive()
+        Log.w(TAG, "Brick quiz generation timed out (attempt ${attempt + 1})", e)
+        null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Brick quiz generation failed (attempt ${attempt + 1}): ${e.message}", e)
+        null
     }
+
+    private suspend fun buildFallbackQuiz(
+        brick: LearningBrickEntity,
+        targetLang: String
+    ): BrickQuizSet {
+        val siblings = runCatching { studyDao.getBricksForDeck(brick.deckId) }
+            .getOrDefault(emptyList())
+            .filter { it.id != brick.id }
+        return fallbackQuizFor(brick, siblings, targetLang)
+    }
+
+    private fun fallbackQuizFor(
+        brick: LearningBrickEntity,
+        siblingBricks: List<LearningBrickEntity>,
+        targetLang: String
+    ): BrickQuizSet = BrickQuizFallback.build(
+        brick = brick,
+        siblingBricks = siblingBricks,
+        lang = targetLang,
+        strings = BrickQuizFallback.Strings(
+            meaningPrompt = str(R.string.fallback_quiz_meaning_prompt, langOverride = targetLang),
+            typedPrompt = str(R.string.fallback_quiz_typed_prompt, langOverride = targetLang),
+            orderPrompt = str(R.string.fallback_quiz_order_prompt, langOverride = targetLang),
+            titlePrompt = str(R.string.fallback_quiz_title_prompt, langOverride = targetLang),
+            feedback = str(R.string.quiz_correct, langOverride = targetLang)
+        )
+    )
 
     suspend fun prefetchMissingQuizzesForDeck(
         deckId: Long,
@@ -1130,10 +1197,7 @@ class StudyRepository(
             val cachedQuiz = brick.cachedQuizJson?.let { raw ->
                 runCatching { BrickQuizSet.fromJsonString(raw) }.getOrNull()
             }
-            val hasMatchingQuiz = cachedQuiz != null &&
-                cachedQuiz.lang.equals(targetLang, ignoreCase = true) &&
-                cachedQuiz.version >= BrickQuizSet.CURRENT_QUIZ_VERSION
-            !hasMatchingQuiz
+            !QuizValidator.isUsableSet(cachedQuiz, targetLang)
         }
         if (missing.isEmpty()) return
 
@@ -1151,18 +1215,51 @@ class StudyRepository(
                     exampleSentence = brick.exampleSentence
                 )
             }
-            val generatedMap = runCatching {
-                aiService.generateBatchDeckQuizzes(
-                    deckTitle = effectiveTitle,
-                    subject = effectiveSubject,
-                    bricks = inputs,
-                    profile = profile,
-                    targetLanguageCode = localizedDeck.deck.targetLanguage
-                )
-            }.getOrNull() ?: emptyMap()
+            var pendingInputs = inputs
+            val collected = mutableMapOf<Long, BrickQuizSet>()
+            repeat(MAX_GENERATION_ATTEMPTS) {
+                if (pendingInputs.isEmpty()) return@repeat
+                val generatedMap = try {
+                    aiService.generateBatchDeckQuizzes(
+                        deckTitle = effectiveTitle,
+                        subject = effectiveSubject,
+                        bricks = pendingInputs,
+                        profile = profile,
+                        targetLanguageCode = localizedDeck.deck.targetLanguage
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Batch quiz generation failed: ${e.message}", e)
+                    emptyMap()
+                }
+                generatedMap.forEach { (brickId, quizSet) ->
+                    if (QuizValidator.isUsableSet(quizSet, targetLang)) {
+                        collected[brickId] = quizSet
+                    }
+                }
+                pendingInputs = pendingInputs.filter { it.brickId !in collected }
+            }
 
-            generatedMap.forEach { (brickId, quizSet) ->
+            collected.forEach { (brickId, quizSet) ->
                 studyDao.updateBrickQuiz(brickId = brickId, quizJson = quizSet.toJsonString())
+            }
+
+            // Bricks the AI could not deliver get a deterministic fallback quiz.
+            if (pendingInputs.isNotEmpty()) {
+                val bricksById = chunk.associateBy { it.id }
+                pendingInputs.forEach { input ->
+                    val brick = bricksById[input.brickId] ?: return@forEach
+                    val fallback = fallbackQuizFor(
+                        brick = brick,
+                        siblingBricks = bricks.filter { sibling -> sibling.id != brick.id },
+                        targetLang = targetLang
+                    )
+                    if (fallback.questions.isNotEmpty()) {
+                        Log.w(TAG, "Using deterministic fallback quiz for brick ${brick.id}")
+                        studyDao.updateBrickQuiz(brickId = brick.id, quizJson = fallback.toJsonString())
+                    }
+                }
             }
         }
     }

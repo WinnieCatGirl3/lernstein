@@ -348,6 +348,10 @@
     <string name="error_help_failed">Lernhilfe konnte nicht geladen werden.</string>
     <string name="error_quiz_timeout">Das Quiz hat zu lange gedauert. Bitte versuche es erneut.</string>
     <string name="error_quiz_failed">Quizfragen konnten nicht erstellt werden.</string>
+    <string name="fallback_quiz_meaning_prompt">Was bedeutet „%1$s“?</string>
+    <string name="fallback_quiz_typed_prompt">Schreibe die Antwort auf: %1$s</string>
+    <string name="fallback_quiz_order_prompt">Setze die Wörter in die richtige Reihenfolge – gesucht ist: %1$s</string>
+    <string name="fallback_quiz_title_prompt">Welcher Begriff passt zu diesem Lernziel: %1$s</string>
     <string name="error_topic_quiz_empty">In diesem Thema gibt es noch keine Bausteine für ein Quiz.</string>
     <string name="error_topic_quiz_timeout">Das Themen-Quiz hat zu lange gedauert. Bitte versuche es erneut.</string>
     <string name="error_topic_quiz_failed">Themen-Quiz konnte nicht erstellt werden.</string>

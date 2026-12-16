@@ -348,6 +348,10 @@
     <string name="error_help_failed">Could not load study help.</string>
     <string name="error_quiz_timeout">Generating the quiz took too long. Please try again.</string>
     <string name="error_quiz_failed">Could not generate quiz questions.</string>
+    <string name="fallback_quiz_meaning_prompt">What does “%1$s” mean?</string>
+    <string name="fallback_quiz_typed_prompt">Type the answer for: %1$s</string>
+    <string name="fallback_quiz_order_prompt">Arrange the words in the correct order – the target is: %1$s</string>
+    <string name="fallback_quiz_title_prompt">Which term matches this learning goal: %1$s</string>
     <string name="error_topic_quiz_empty">There are no bricks in this topic for a quiz yet.</string>
     <string name="error_topic_quiz_timeout">Generating the topic quiz took too long. Please try again.</string>
     <string name="error_topic_quiz_failed">Could not create topic quiz.</string>

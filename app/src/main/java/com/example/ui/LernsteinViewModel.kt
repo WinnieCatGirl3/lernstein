@@ -9,6 +9,7 @@ import com.example.ai.BrickHelpContent
 import com.example.ai.BrickQuizSet
 import com.example.ai.LernsteinAiService
 import com.example.ai.QuizQuestion
+import com.example.ai.QuizValidator
 import com.example.R
 import com.example.data.BrickLayoutMode
 import com.example.data.BrickStatus
@@ -1865,10 +1866,10 @@ class LernsteinViewModel @JvmOverloads constructor(
 
         val cachedQuiz = brick.cachedQuizJson?.let { raw ->
             runCatching { BrickQuizSet.fromJsonString(raw) }.getOrNull()
-        }?.takeIf { it.lang.equals(targetLang, ignoreCase = true) }
+        }?.takeIf { QuizValidator.isUsableSet(it, targetLang) }
             ?: brick.cachedHelpJson?.let { raw ->
                 BrickQuizSet.fromLegacyHelpJsonOrNull(raw)
-            }?.takeIf { it.lang.equals(targetLang, ignoreCase = true) }
+            }?.takeIf { QuizValidator.isUsableSet(it, targetLang, requireCurrentVersion = false) }
 
         if (cachedQuiz != null) {
             _quizState.value = QuizUiState.Ready(cachedQuiz)
@@ -2027,10 +2028,7 @@ class LernsteinViewModel @JvmOverloads constructor(
                 fun extractQuiz(brick: LearningBrickEntity): BrickQuizSet? {
                     return brick.cachedQuizJson?.let { raw ->
                         runCatching { BrickQuizSet.fromJsonString(raw) }.getOrNull()
-                    }?.takeIf {
-                        it.lang.equals(targetLang, ignoreCase = true) &&
-                            it.version >= BrickQuizSet.CURRENT_QUIZ_VERSION
-                    }
+                    }?.takeIf { QuizValidator.isUsableSet(it, targetLang) }
                 }
 
                 var pairs = latestBricks.mapNotNull { brick ->

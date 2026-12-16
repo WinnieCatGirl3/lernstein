@@ -203,16 +203,16 @@ data class BrickQuizSet(
                 var qType = runCatching { QuizQuestionType.valueOf(rawType) }
                     .getOrDefault(QuizQuestionType.MULTIPLE_CHOICE)
 
+                // Keep positional alignment with the model's array: blank/null
+                // entries are only filtered for non-MC types, where no answer
+                // key has to be mapped onto an option index.
                 val optsArr = obj.optJSONArray("options")
-                val options = if (optsArr != null) {
-                    (0 until optsArr.length()).mapNotNull { oIdx ->
-                        optsArr.optString(oIdx, "").trim().takeIf { it.isNotBlank() && it != "null" }
-                    }
+                val rawOptions = if (optsArr != null) {
+                    (0 until optsArr.length()).map { oIdx -> optsArr.optString(oIdx, "").trim() }
                 } else {
                     emptyList()
                 }
-                val rawCorrect = obj.optInt("correctIndex", 0)
-                val safeCorrect = if (options.isEmpty()) 0 else rawCorrect.coerceIn(0, options.lastIndex)
+                val usableOptions = rawOptions.filter { it.isNotBlank() && it != "null" }
 
                 val tokensArr = obj.optJSONArray("orderedTokens")
                 val orderedTokens = if (tokensArr != null) {
@@ -234,13 +234,40 @@ data class BrickQuizSet(
 
                 // Gracefully downgrade incomplete non-MC questions if options exist
                 if (qType == QuizQuestionType.ORDER_TILES && orderedTokens.size < 2) {
-                    if (options.size >= 2) qType = QuizQuestionType.MULTIPLE_CHOICE else return@mapNotNull null
+                    if (usableOptions.size >= 2) qType = QuizQuestionType.MULTIPLE_CHOICE else return@mapNotNull null
                 }
                 if (qType == QuizQuestionType.TYPED_ANSWER && acceptedAnswers.isEmpty()) {
-                    if (options.size >= 2) qType = QuizQuestionType.MULTIPLE_CHOICE else return@mapNotNull null
+                    if (usableOptions.size >= 2) qType = QuizQuestionType.MULTIPLE_CHOICE else return@mapNotNull null
                 }
-                if (qType == QuizQuestionType.MULTIPLE_CHOICE && options.size < 2) {
+                if (qType == QuizQuestionType.MULTIPLE_CHOICE && usableOptions.size < 2) {
                     return@mapNotNull null
+                }
+
+                val options: List<String>
+                val safeCorrect: Int
+                if (qType == QuizQuestionType.MULTIPLE_CHOICE) {
+                    // Never clamp a broken answer key: an out-of-range or missing
+                    // correctIndex would silently mark a distractor as correct, so
+                    // the whole question is rejected instead of "fixed".
+                    if (!obj.has("correctIndex")) return@mapNotNull null
+                    val rawCorrect = obj.optInt("correctIndex", Int.MIN_VALUE)
+                    if (rawCorrect !in rawOptions.indices) return@mapNotNull null
+                    val correctText = rawOptions[rawCorrect]
+                    if (correctText.isBlank() || correctText == "null") return@mapNotNull null
+                    val distinct = LinkedHashMap<String, String>(usableOptions.size)
+                    usableOptions.forEach { option ->
+                        val key = QuizValidator.normalizeOption(option)
+                        if (!distinct.containsKey(key)) distinct[key] = option
+                    }
+                    if (distinct.size < 2) return@mapNotNull null
+                    options = distinct.values.toList()
+                    val correctKey = QuizValidator.normalizeOption(correctText)
+                    val mapped = options.indexOfFirst { QuizValidator.normalizeOption(it) == correctKey }
+                    if (mapped < 0) return@mapNotNull null
+                    safeCorrect = mapped
+                } else {
+                    options = usableOptions
+                    safeCorrect = 0
                 }
 
                 val prompt = obj.optString("question", "").trim()
@@ -255,7 +282,7 @@ data class BrickQuizSet(
                     orderedTokens = orderedTokens,
                     acceptedAnswers = acceptedAnswers,
                     hint = obj.optString("hint", "").trim().takeUnless { it == "null" }.orEmpty()
-                )
+                ).takeIf { QuizValidator.isUsableQuestion(it) }
             }
     }
 }
@@ -1242,6 +1269,11 @@ Include a balanced mix of ALL 3 question types in quizQuestions:
 5. TYPED_ANSWER or MULTIPLE_CHOICE (Deep Application): A second active production or contrasting usage challenge.
 
 Keep all instructions, hints, and feedback strictly in $langName.
+
+STRICT VALIDITY RULES (a quiz violating them is discarded and regenerated):
+- MULTIPLE_CHOICE: `correctIndex` MUST be an integer in 0..options.size-1 pointing exactly at the correct option; all options must be pairwise distinct, non-empty strings.
+- ORDER_TILES and TYPED_ANSWER: `options` must be [] and `correctIndex` must be 0.
+- No blank fields, no "null" placeholders, no duplicated questions; at least 3 valid questions in total.
 """.trimIndent()
         } else {
             """
@@ -1258,6 +1290,11 @@ ${contextLine}Include ALL 3 question types in quizQuestions:
 3. MULTIPLE_CHOICE (Error Spotting / Misconception): Ask which statement or solution step contains a subtle error or why a common misconception fails.
 4. TYPED_ANSWER (Active Recall without choices): Ask for a concise term, result, value, or missing keyword the learner must type themselves (`acceptedAnswers`: 1–3 valid short answers, `hint`: brief clue, `options` = [], `correctIndex` = 0).
 5. MULTIPLE_CHOICE or TYPED_ANSWER (Synthesis): Combine the concept with a second step or edge case.
+
+STRICT VALIDITY RULES (a quiz violating them is discarded and regenerated):
+- MULTIPLE_CHOICE: `correctIndex` MUST be an integer in 0..options.size-1 pointing exactly at the correct option; all options must be pairwise distinct, non-empty strings.
+- ORDER_TILES and TYPED_ANSWER: `options` must be [] and `correctIndex` must be 0.
+- No blank fields, no "null" placeholders, no duplicated questions; at least 3 valid questions in total.
 """.trimIndent()
         }
 
@@ -1327,6 +1364,11 @@ Each brick MUST include this 4-task mix in quizQuestions:
 2. ORDER_TILES (Sentence building or logical step ordering, 4–6 items in `orderedTokens`, `options` = [], `correctIndex` = 0)
 3. MULTIPLE_CHOICE (Error spotting / subtle contrast, 4 plausible options)
 4. TYPED_ANSWER (Active recall where learner types a short word/phrase/answer without options, 1–3 variants in `acceptedAnswers`, optional `hint`, `options` = [], `correctIndex` = 0)
+
+STRICT VALIDITY RULES (a quiz violating them is discarded and regenerated):
+- MULTIPLE_CHOICE: `correctIndex` MUST be an integer in 0..options.size-1 pointing exactly at the correct option; all options must be pairwise distinct, non-empty strings.
+- ORDER_TILES and TYPED_ANSWER: `options` must be [] and `correctIndex` must be 0.
+- No blank fields, no "null" placeholders, no duplicated questions; every brick needs at least 3 valid questions.
 
 Return the defined JSON schema with matching orderIndex and quizQuestions.
 """.trimIndent()
