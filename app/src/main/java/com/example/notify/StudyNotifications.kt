@@ -3,12 +3,15 @@ package com.example.notify
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.example.MainActivity
 import com.example.R
 import com.example.util.LocaleHelper
 
@@ -79,6 +82,25 @@ object StudyNotifications {
         )
     }
 
+    /**
+     * Tapping the notification opens (or brings to the front) the app.
+     * CLEAR_TOP + SINGLE_TOP reuses an already running instance instead of
+     * stacking a second MainActivity on top of it.
+     */
+    private fun appPendingIntent(context: Context, requestCode: Int): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
     private fun notify(
         context: Context,
         id: Int,
@@ -92,6 +114,7 @@ object StudyNotifications {
             .setSmallIcon(icon)
             .setContentTitle(title)
             .setContentText(text)
+            .setContentIntent(appPendingIntent(context, id))
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
