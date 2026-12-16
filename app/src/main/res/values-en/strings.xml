@@ -443,4 +443,17 @@
     <string name="language_pronunciation_value">Pronunciation: %1$s</string>
     <string name="empty_state_language_title">Start your first language course</string>
     <string name="empty_state_language_subtitle">No prior knowledge needed: start at A0 on a guided learning path with pronunciation and quiz.</string>
+    <string name="quiz_type_multiple_choice">Choice check</string>
+    <string name="quiz_type_order_tiles">Build &amp; order</string>
+    <string name="quiz_type_typed_answer">Active recall</string>
+    <string name="quiz_show_hint">Hint</string>
+    <string name="quiz_order_placeholder">Tap the tiles below in the correct order.</string>
+    <string name="quiz_order_clear">Clear</string>
+    <string name="quiz_check_answer">Check answer</string>
+    <string name="quiz_typed_placeholder">Type your answer…</string>
+    <string name="help_section_example">Worked example</string>
+    <string name="help_section_pitfall">Common pitfall</string>
+    <string name="quiz_challenge_progress">%1$d/%2$d completed · %3$d correct</string>
+    <string name="quiz_new_challenge">New tasks</string>
+    <string name="language_hide_translation">Hide</string>
 </resources>

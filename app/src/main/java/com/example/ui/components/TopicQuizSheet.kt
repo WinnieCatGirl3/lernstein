@@ -210,16 +210,17 @@ private fun TopicQuizRunner(
     var showSummary by remember(roundId, items) { mutableStateOf(false) }
     var markedApplied by remember(roundId, items) { mutableStateOf(false) }
     val selectedOptions = remember(roundId, items) { mutableStateMapOf<Int, Int>() }
+    val questionResults = remember(roundId, items) { mutableStateMapOf<Int, Boolean>() }
 
     if (shuffledItems.isEmpty()) return
 
     if (showSummary) {
         val correctCount = shuffledItems.indices.count { idx ->
-            selectedOptions[idx] == shuffledItems[idx].second.correctIndex
+            questionResults[idx] == true
         }
         val solvedNotMasteredBrickIds = shuffledItems
-            .mapIndexedNotNull { idx, (item, shuffledQ) ->
-                val isCorrect = selectedOptions[idx] == shuffledQ.correctIndex
+            .mapIndexedNotNull { idx, (item, _) ->
+                val isCorrect = questionResults[idx] == true
                 if (isCorrect && !item.alreadyMastered) item.brickId else null
             }
             .toSet()
@@ -326,8 +327,8 @@ private fun TopicQuizRunner(
 
     val (currentItem, currentQuestion) = shuffledItems[currentIndex]
     val selectedOption = selectedOptions[currentIndex]
-    val isAnswered = selectedOption != null
-    val isSolvedCorrectly = isAnswered && selectedOption == currentQuestion.correctIndex
+    val isAnswered = questionResults.containsKey(currentIndex)
+    val isSolvedCorrectly = questionResults[currentIndex] == true
     val progress = (currentIndex + 1).toFloat() / shuffledItems.size.toFloat()
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -389,110 +390,26 @@ private fun TopicQuizRunner(
             )
         }
 
-        Card(
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = currentQuestion.prompt,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-
-                currentQuestion.options.forEachIndexed { optIdx, optText ->
-                    val isCorrectOption = optIdx == currentQuestion.correctIndex
-                    val isChosen = optIdx == selectedOption
-                    val showAsCorrect = isSolvedCorrectly && isCorrectOption
-                    val showAsWrong = isAnswered && !isSolvedCorrectly && isChosen
-
-                    val bgColor = when {
-                        !isAnswered -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                        showAsCorrect -> brickColors.masteredFill
-                        showAsWrong -> MaterialTheme.colorScheme.errorContainer
-                        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
-                    }
-                    val borderColor = when {
-                        !isAnswered -> MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
-                        showAsCorrect -> brickColors.masteredBevel
-                        showAsWrong -> brickColors.notLearnedAccent
-                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = bgColor,
-                        border = BorderStroke(1.dp, borderColor),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(enabled = !isAnswered) {
-                                selectedOptions[currentIndex] = optIdx
-                            }
-                            .testTag("topic_quiz_option_$optIdx")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = optText,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (showAsCorrect) {
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Icon(
-                                    imageVector = Icons.Rounded.CheckCircle,
-                                    contentDescription = stringResource(R.string.quiz_correct),
-                                    tint = brickColors.masteredAccent,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            } else if (showAsWrong) {
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Icon(
-                                    imageVector = Icons.Rounded.Cancel,
-                                    contentDescription = stringResource(R.string.quiz_wrong_hidden),
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
+        QuizChallengeCard(
+            questionNumber = currentIndex + 1,
+            question = currentQuestion,
+            attemptKey = roundId to currentIndex,
+            isAnswered = isAnswered,
+            isSolvedCorrectly = isSolvedCorrectly,
+            selectedOption = selectedOption,
+            onSelectMultipleChoice = { optIdx ->
+                if (!questionResults.containsKey(currentIndex)) {
+                    selectedOptions[currentIndex] = optIdx
+                    questionResults[currentIndex] = (optIdx == currentQuestion.correctIndex)
                 }
-
-                AnimatedVisibility(visible = isAnswered) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = if (isSolvedCorrectly) {
-                                stringResource(R.string.quiz_correct)
-                            } else {
-                                stringResource(R.string.quiz_wrong_hidden)
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (isSolvedCorrectly) brickColors.masteredAccent else MaterialTheme.colorScheme.error
-                        )
-                        if (isSolvedCorrectly && currentQuestion.feedback.isNotBlank()) {
-                            Text(
-                                text = currentQuestion.feedback,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
+            },
+            onSubmitOutcome = { isCorrect ->
+                if (!questionResults.containsKey(currentIndex)) {
+                    questionResults[currentIndex] = isCorrect
                 }
-            }
-        }
+            },
+            testTagPrefix = "topic_quiz"
+        )
 
         if (isAnswered) {
             val isLast = currentIndex >= shuffledItems.lastIndex

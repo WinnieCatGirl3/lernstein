@@ -443,4 +443,17 @@
     <string name="language_pronunciation_value">Aussprache: %1$s</string>
     <string name="empty_state_language_title">Starte deinen ersten Sprachkurs</string>
     <string name="empty_state_language_subtitle">Du brauchst keine Vorkenntnisse: Beginne bei A0 auf einem geführten Lernpfad mit Aussprache und Quiz.</string>
+    <string name="quiz_type_multiple_choice">Auswahl-Check</string>
+    <string name="quiz_type_order_tiles">Reihenfolge &amp; Satzbau</string>
+    <string name="quiz_type_typed_answer">Freie Eingabe</string>
+    <string name="quiz_show_hint">Tipp</string>
+    <string name="quiz_order_placeholder">Tippe unten auf die Bausteine in der richtigen Reihenfolge.</string>
+    <string name="quiz_order_clear">Leeren</string>
+    <string name="quiz_check_answer">Antwort prüfen</string>
+    <string name="quiz_typed_placeholder">Antwort eingeben…</string>
+    <string name="help_section_example">Praxis-Beispiel</string>
+    <string name="help_section_pitfall">Häufige Stolperfalle</string>
+    <string name="quiz_challenge_progress">%1$d/%2$d bearbeitet · %3$d richtig</string>
+    <string name="quiz_new_challenge">Neue Aufgaben</string>
+    <string name="language_hide_translation">Verbergen</string>
 </resources>

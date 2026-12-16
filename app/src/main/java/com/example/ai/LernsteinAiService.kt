@@ -72,31 +72,56 @@ data class ParsedStudyDeck(
     val languageLevel: String = ""
 )
 
+enum class QuizQuestionType {
+    MULTIPLE_CHOICE,
+    ORDER_TILES,
+    TYPED_ANSWER
+}
+
 data class QuizQuestion(
     val question: String,
     val options: List<String>,
     val correctIndex: Int,
-    val feedback: String
+    val feedback: String,
+    val type: QuizQuestionType = QuizQuestionType.MULTIPLE_CHOICE,
+    val orderedTokens: List<String> = emptyList(),
+    val acceptedAnswers: List<String> = emptyList(),
+    val hint: String = ""
 )
 
 data class BrickHelpContent(
     val explanation: String,
     val mnemonic: String,
-    val lang: String = ""
+    val concreteExample: String = "",
+    val commonMistake: String = "",
+    val lang: String = "",
+    val version: Int = CURRENT_HELP_VERSION
 ) {
     fun toJsonString(): String = JSONObject().apply {
         put("explanation", explanation)
         put("mnemonic", mnemonic)
+        if (concreteExample.isNotBlank()) put("concreteExample", concreteExample)
+        if (commonMistake.isNotBlank()) put("commonMistake", commonMistake)
         put("lang", lang)
+        put("version", version)
     }.toString()
 
     companion object {
-        fun fromJsonString(jsonStr: String, fallbackLang: String = ""): BrickHelpContent {
+        const val CURRENT_HELP_VERSION = 2
+
+        fun fromJsonString(
+            jsonStr: String,
+            fallbackLang: String = "",
+            defaultVersion: Int = 1
+        ): BrickHelpContent {
             val json = JSONObject(jsonStr)
             return BrickHelpContent(
                 explanation = json.getString("explanation"),
                 mnemonic = json.getString("mnemonic"),
-                lang = json.optString("lang", fallbackLang).ifBlank { fallbackLang }
+                concreteExample = json.optString("concreteExample", "").trim().takeUnless { it == "null" }.orEmpty(),
+                commonMistake = json.optString("commonMistake", "").trim().takeUnless { it == "null" }.orEmpty(),
+                lang = json.optString("lang", fallbackLang).ifBlank { fallbackLang },
+                version = json.optInt("version", defaultVersion)
             )
         }
     }
@@ -104,26 +129,44 @@ data class BrickHelpContent(
 
 data class BrickQuizSet(
     val questions: List<QuizQuestion>,
-    val lang: String = ""
+    val lang: String = "",
+    val version: Int = CURRENT_QUIZ_VERSION
 ) {
     fun toJsonString(): String = JSONObject().apply {
         val quizArray = JSONArray()
         questions.forEach { q ->
             quizArray.put(
                 JSONObject().apply {
+                    put("type", q.type.name)
                     put("question", q.question)
                     put("options", JSONArray(q.options))
                     put("correctIndex", q.correctIndex)
+                    if (q.orderedTokens.isNotEmpty()) {
+                        put("orderedTokens", JSONArray(q.orderedTokens))
+                    }
+                    if (q.acceptedAnswers.isNotEmpty()) {
+                        put("acceptedAnswers", JSONArray(q.acceptedAnswers))
+                    }
+                    if (q.hint.isNotBlank()) {
+                        put("hint", q.hint)
+                    }
                     put("feedback", q.feedback)
                 }
             )
         }
         put("quizQuestions", quizArray)
         put("lang", lang)
+        put("version", version)
     }.toString()
 
     companion object {
-        fun fromJsonString(jsonStr: String, fallbackLang: String = ""): BrickQuizSet {
+        const val CURRENT_QUIZ_VERSION = 2
+
+        fun fromJsonString(
+            jsonStr: String,
+            fallbackLang: String = "",
+            defaultVersion: Int = 1
+        ): BrickQuizSet {
             val json = JSONObject(jsonStr)
             val quizArr = json.optJSONArray("quizQuestions") ?: JSONArray()
             val questions = parseQuizArray(quizArr)
@@ -132,7 +175,8 @@ data class BrickQuizSet(
             }
             return BrickQuizSet(
                 questions = questions,
-                lang = json.optString("lang", fallbackLang).ifBlank { fallbackLang }
+                lang = json.optString("lang", fallbackLang).ifBlank { fallbackLang },
+                version = json.optInt("version", defaultVersion)
             )
         }
 
@@ -142,22 +186,69 @@ data class BrickQuizSet(
                 val quizArr = json.optJSONArray("quizQuestions") ?: return@runCatching null
                 val questions = parseQuizArray(quizArr)
                 val lang = json.optString("lang", "").trim()
-                if (questions.isEmpty()) null else BrickQuizSet(questions, lang = lang)
+                if (questions.isEmpty()) null else BrickQuizSet(questions, lang = lang, version = 1)
             }.getOrNull()
         }
 
         fun parseQuizArray(quizArr: JSONArray): List<QuizQuestion> =
-            (0 until quizArr.length()).map { idx ->
-                val obj = quizArr.getJSONObject(idx)
-                val optsArr = obj.getJSONArray("options")
-                val options = (0 until optsArr.length()).map { oIdx -> optsArr.getString(oIdx) }
+            (0 until quizArr.length()).mapNotNull { idx ->
+                val obj = quizArr.optJSONObject(idx) ?: return@mapNotNull null
+                val rawType = obj.optString("type", QuizQuestionType.MULTIPLE_CHOICE.name).trim().uppercase()
+                var qType = runCatching { QuizQuestionType.valueOf(rawType) }
+                    .getOrDefault(QuizQuestionType.MULTIPLE_CHOICE)
+
+                val optsArr = obj.optJSONArray("options")
+                val options = if (optsArr != null) {
+                    (0 until optsArr.length()).mapNotNull { oIdx ->
+                        optsArr.optString(oIdx, "").trim().takeIf { it.isNotBlank() && it != "null" }
+                    }
+                } else {
+                    emptyList()
+                }
                 val rawCorrect = obj.optInt("correctIndex", 0)
                 val safeCorrect = if (options.isEmpty()) 0 else rawCorrect.coerceIn(0, options.lastIndex)
+
+                val tokensArr = obj.optJSONArray("orderedTokens")
+                val orderedTokens = if (tokensArr != null) {
+                    (0 until tokensArr.length()).mapNotNull { tIdx ->
+                        tokensArr.optString(tIdx, "").trim().takeIf { it.isNotBlank() && it != "null" }
+                    }
+                } else {
+                    emptyList()
+                }
+
+                val answersArr = obj.optJSONArray("acceptedAnswers")
+                val acceptedAnswers = if (answersArr != null) {
+                    (0 until answersArr.length()).mapNotNull { aIdx ->
+                        answersArr.optString(aIdx, "").trim().takeIf { it.isNotBlank() && it != "null" }
+                    }
+                } else {
+                    emptyList()
+                }
+
+                // Gracefully downgrade incomplete non-MC questions if options exist
+                if (qType == QuizQuestionType.ORDER_TILES && orderedTokens.size < 2) {
+                    if (options.size >= 2) qType = QuizQuestionType.MULTIPLE_CHOICE else return@mapNotNull null
+                }
+                if (qType == QuizQuestionType.TYPED_ANSWER && acceptedAnswers.isEmpty()) {
+                    if (options.size >= 2) qType = QuizQuestionType.MULTIPLE_CHOICE else return@mapNotNull null
+                }
+                if (qType == QuizQuestionType.MULTIPLE_CHOICE && options.size < 2) {
+                    return@mapNotNull null
+                }
+
+                val prompt = obj.optString("question", "").trim()
+                if (prompt.isBlank()) return@mapNotNull null
+
                 QuizQuestion(
-                    question = obj.getString("question"),
+                    question = prompt,
                     options = options,
                     correctIndex = safeCorrect,
-                    feedback = obj.getString("feedback")
+                    feedback = obj.optString("feedback", "").trim(),
+                    type = qType,
+                    orderedTokens = orderedTokens,
+                    acceptedAnswers = acceptedAnswers,
+                    hint = obj.optString("hint", "").trim().takeUnless { it == "null" }.orEmpty()
                 )
             }
     }
@@ -594,28 +685,48 @@ Respond exclusively in the defined JSON schema, strictly in $langName.
 
     private val helpSchema = Schema.obj(
         properties = mapOf(
-            "explanation" to Schema.string(description = "Clear, relatable short explanation or step-by-step guide in 3-5 sentences in the requested language"),
-            "mnemonic" to Schema.string(description = "Memorable mnemonic, rule of thumb, or typical pitfall in the requested language")
-        )
+            "explanation" to Schema.string(description = "Deep, clear step-by-step or word-by-word explanation in 4-6 sentences in the requested language"),
+            "concreteExample" to Schema.string(description = "Worked practice example, mini-dialogue, or solved sample problem in the requested language"),
+            "commonMistake" to Schema.string(description = "Typical pitfall, misconception, or false friend to avoid in the requested language"),
+            "mnemonic" to Schema.string(description = "Memorable mnemonic or rule of thumb in the requested language")
+        ),
+        optionalProperties = listOf("concreteExample", "commonMistake")
     )
 
     private val quizQuestionSchema = Schema.obj(
         properties = mapOf(
-            "question" to Schema.string(description = "Precise comprehension question in the requested language"),
+            "type" to Schema.enumeration(
+                values = listOf("MULTIPLE_CHOICE", "ORDER_TILES", "TYPED_ANSWER"),
+                description = "Challenge format: MULTIPLE_CHOICE, ORDER_TILES, or TYPED_ANSWER"
+            ),
+            "question" to Schema.string(description = "Precise, demanding task prompt in the requested language"),
             "options" to Schema.array(
                 items = Schema.string(),
-                description = "3 to 4 concise answer choices in the requested language"
+                description = "4 plausible answer choices for MULTIPLE_CHOICE (empty array for ORDER_TILES / TYPED_ANSWER)"
             ),
-            "correctIndex" to Schema.integer(description = "0-based index of the correct answer"),
-            "feedback" to Schema.string(description = "Brief 1-sentence explanation of why the answer is correct, in the requested language")
-        )
+            "correctIndex" to Schema.integer(description = "0-based index of the correct answer for MULTIPLE_CHOICE (0 otherwise)"),
+            "orderedTokens" to Schema.array(
+                items = Schema.string(),
+                description = "Exact ordered sequence of 4 to 8 words/phrases/steps for ORDER_TILES (empty array otherwise)"
+            ),
+            "acceptedAnswers" to Schema.array(
+                items = Schema.string(),
+                description = "1 to 3 valid short exact answers for TYPED_ANSWER (empty array otherwise)"
+            ),
+            "hint" to Schema.string(
+                description = "Optional brief clue for TYPED_ANSWER or ORDER_TILES without giving away the answer",
+                nullable = true
+            ),
+            "feedback" to Schema.string(description = "Clear 1-2 sentence explanation of why the answer is correct, in the requested language")
+        ),
+        optionalProperties = listOf("orderedTokens", "acceptedAnswers", "hint")
     )
 
     private val quizSchema = Schema.obj(
         properties = mapOf(
             "quizQuestions" to Schema.array(
                 items = quizQuestionSchema,
-                description = "Exactly 3 short multiple-choice questions in the requested language"
+                description = "4 to 5 varied, challenging tasks mixing MULTIPLE_CHOICE, ORDER_TILES, and TYPED_ANSWER"
             )
         )
     )
@@ -628,11 +739,11 @@ Respond exclusively in the defined JSON schema, strictly in $langName.
                         "orderIndex" to Schema.integer(description = "orderIndex of the matching brick"),
                         "quizQuestions" to Schema.array(
                             items = quizQuestionSchema,
-                            description = "Exactly 2 short multiple-choice questions for this brick in the requested language"
+                            description = "Exactly 4 varied, challenging tasks for this brick mixing MULTIPLE_CHOICE, ORDER_TILES, and TYPED_ANSWER"
                         )
                     )
                 ),
-                description = "Quiz questions per brick"
+                description = "Varied multi-format challenges per brick"
             )
         )
     )
@@ -687,7 +798,7 @@ Respond exclusively in the defined JSON schema, strictly in $langName.
         }
     }
 
-    private fun quizConfig(level: ThinkingLevel, maxTokens: Int = 4096) = generationConfig {
+    private fun quizConfig(level: ThinkingLevel, maxTokens: Int = 6144) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = quizSchema
         temperature = 0.25f
@@ -701,7 +812,7 @@ Respond exclusively in the defined JSON schema, strictly in $langName.
         responseMimeType = "application/json"
         responseSchema = batchQuizSchema
         temperature = 0.25f
-        maxOutputTokens = 6144
+        maxOutputTokens = 8192
         thinkingConfig = thinkingConfig {
             thinkingLevel = level
         }
@@ -1058,7 +1169,9 @@ $worksheetBlock
 $languageCoachBlock
 
 Return the defined JSON schema strictly in $langName:
-1. explanation: An easy-to-understand, precise explanation or step-by-step guide (3 to 5 sentences) with one concrete example, written strictly in $langName.
+1. explanation: A thorough, accessible step-by-step or word-by-word explanation (4 to 6 sentences) strictly in $langName.
+2. concreteExample: A concrete worked example, mini-dialogue, or solved practice case showing the concept in action.
+3. commonMistake: One typical mistake, misconception, or false friend learners fall into and how to avoid it, strictly in $langName.
 $mnemonicInstruction
 """.trimIndent()
             )
@@ -1074,7 +1187,11 @@ $mnemonicInstruction
             if (jsonString.isBlank()) {
                 throw IllegalStateException(localizedAiError(langCode, "empty_help"))
             }
-            BrickHelpContent.fromJsonString(jsonString, fallbackLang = langCode).copy(lang = langCode)
+            BrickHelpContent.fromJsonString(
+                jsonStr = jsonString,
+                fallbackLang = langCode,
+                defaultVersion = BrickHelpContent.CURRENT_HELP_VERSION
+            ).copy(lang = langCode, version = BrickHelpContent.CURRENT_HELP_VERSION)
         }
     }
 
@@ -1104,24 +1221,37 @@ $mnemonicInstruction
         val promptText = if (cleanTargetLang != null && !targetPhrase.isNullOrBlank()) {
             val targetName = languageNameFor(cleanTargetLang)
             """
-Create exactly 3 active-recall language quiz questions for a learner studying $targetName (UI language: $langName).
-Test ONLY the phrase, meaning, pronunciation/register, or simple situational usage directly taught in this brick (never ask about unrelated untaught grammar):
+Create 5 varied, genuinely challenging active-recall tasks for a learner studying $targetName (UI language: $langName).
+Stay anchored in what this brick teaches, while demanding real understanding, transfer, and active production (NOT trivial 1-click guesswork):
 - $targetName phrase: "$targetPhrase"
 - Meaning ($langName): "${nativeTranslation ?: learningGoal}"
 ${exampleSentence?.let { "- Example: \"$it\"" }.orEmpty()}
-Keep question instructions and feedback strictly in $langName, while testing authentic $targetName words/phrases in the options or sentences where appropriate.
-Profile tailoring: $profileInstruction
-${contextLine}For each question provide 3 to 4 concise answer options, the 0-based correctIndex, and brief 1-sentence feedback strictly in $langName.
+${contextLine}Profile tailoring: $profileInstruction
+
+Include a balanced mix of ALL 3 question types in quizQuestions:
+1. MULTIPLE_CHOICE (Transfer / Situational usage): A realistic situation or dialogue gap with 4 plausible $targetName or $langName options where distractors reflect real confusions.
+2. ORDER_TILES (Sentence / Phrase Assembly): Put 4 to 7 sequential $targetName words/tokens in `orderedTokens` so the learner must reconstruct a meaningful phrase or sentence (set `options` = [], `correctIndex` = 0).
+3. MULTIPLE_CHOICE (Error Spotting / Nuance): Ask which option contains an error, wrong register, or false friend (4 plausible options).
+4. TYPED_ANSWER (Active Recall without choices): Ask the learner to type the $targetName word/phrase or missing gap word from memory! Provide 1–3 valid variants in `acceptedAnswers` and a brief clue in `hint` (set `options` = [], `correctIndex` = 0).
+5. TYPED_ANSWER or MULTIPLE_CHOICE (Deep Application): A second active production or contrasting usage challenge.
+
+Keep all instructions, hints, and feedback strictly in $langName.
 """.trimIndent()
         } else {
             """
-Create exactly 3 short, unambiguous multiple-choice quiz questions strictly in $langName.
-CRITICAL LANGUAGE REQUIREMENT: Every question, every answer option, and every feedback sentence MUST be written 100% strictly in $langName! Even if the topic or brick text below is in another language, formulate all quiz content strictly in $langName without mixing languages.
+Create 5 varied, genuinely challenging tasks strictly in $langName for this study brick.
+CRITICAL LANGUAGE REQUIREMENT: Every question, option, token, accepted answer, hint, and feedback MUST be written 100% strictly in $langName without mixing languages!
+Avoid shallow definition-recall questions; demand transfer, application, error spotting, ordering, and active recall!
 
 Brick: "$brickTitle" (Topic: "$deckTitle", Subject: $subject)
 Profile tailoring: $profileInstruction
 Learning goal: $learningGoal
-${contextLine}For each question provide 3 to 4 concise answer options, the 0-based correctIndex, and brief 1-sentence feedback strictly in $langName.
+${contextLine}Include ALL 3 question types in quizQuestions:
+1. MULTIPLE_CHOICE (Applied Scenario): A realistic problem or transfer case with 4 plausible options (no obvious wrong choices).
+2. ORDER_TILES (Step Sequence / Logic / Derivation): Put 4 to 7 ordered steps, stages, or formula parts in `orderedTokens` that the learner must put into exact logical sequence (set `options` = [], `correctIndex` = 0).
+3. MULTIPLE_CHOICE (Error Spotting / Misconception): Ask which statement or solution step contains a subtle error or why a common misconception fails.
+4. TYPED_ANSWER (Active Recall without choices): Ask for a concise term, result, value, or missing keyword the learner must type themselves (`acceptedAnswers`: 1–3 valid short answers, `hint`: brief clue, `options` = [], `correctIndex` = 0).
+5. MULTIPLE_CHOICE or TYPED_ANSWER (Synthesis): Combine the concept with a second step or edge case.
 """.trimIndent()
         }
 
@@ -1137,7 +1267,11 @@ ${contextLine}For each question provide 3 to 4 concise answer options, the 0-bas
             if (jsonString.isBlank()) {
                 throw IllegalStateException(localizedAiError(langCode, "empty_quiz"))
             }
-            BrickQuizSet.fromJsonString(jsonString, fallbackLang = langCode).copy(lang = langCode)
+            BrickQuizSet.fromJsonString(
+                jsonStr = jsonString,
+                fallbackLang = langCode,
+                defaultVersion = BrickQuizSet.CURRENT_QUIZ_VERSION
+            ).copy(lang = langCode, version = BrickQuizSet.CURRENT_QUIZ_VERSION)
         }
     }
 
@@ -1169,20 +1303,26 @@ ${contextLine}For each question provide 3 to 4 concise answer options, the 0-bas
 
         val languageRule = if (cleanTargetLang != null) {
             val targetName = languageNameFor(cleanTargetLang)
-            "This is a $targetName language course for a $langName speaker. Write all question prompts and feedback strictly in $langName, testing authentic $targetName vocabulary/phrases."
+            "This is a $targetName language course for a $langName speaker. Write all instructions, hints, and feedback strictly in $langName, testing authentic $targetName usage, sentence construction, and active recall."
         } else {
-            "CRITICAL LANGUAGE REQUIREMENT: Every question, option, and feedback MUST be written strictly in $langName without mixing languages, even if the brick titles are in another language."
+            "CRITICAL LANGUAGE REQUIREMENT: Every question, option, token, accepted answer, hint, and feedback MUST be written strictly in $langName without mixing languages."
         }
 
         val promptContent: Content = content {
             text(
                 """
-For each of the following learning bricks in the topic "$deckTitle" (Subject: $subject), generate exactly 2 short, crisp multiple-choice quiz questions.
+For each of the following learning bricks in the topic "$deckTitle" (Subject: $subject), generate exactly 4 varied, challenging tasks — NOT just shallow multiple choice!
 $languageRule
 Profile tailoring: $profileInstruction
 $bricksSummary
 
-Return the defined JSON schema with matching orderIndex and quizQuestions (3-4 short options, correctIndex, brief 1-sentence feedback strictly in $langName).
+Each brick MUST include this 4-task mix in quizQuestions:
+1. MULTIPLE_CHOICE (Transfer / Context, 4 plausible options)
+2. ORDER_TILES (Sentence building or logical step ordering, 4–6 items in `orderedTokens`, `options` = [], `correctIndex` = 0)
+3. MULTIPLE_CHOICE (Error spotting / subtle contrast, 4 plausible options)
+4. TYPED_ANSWER (Active recall where learner types a short word/phrase/answer without options, 1–3 variants in `acceptedAnswers`, optional `hint`, `options` = [], `correctIndex` = 0)
+
+Return the defined JSON schema with matching orderIndex and quizQuestions.
 """.trimIndent()
             )
         }
@@ -1208,7 +1348,11 @@ Return the defined JSON schema with matching orderIndex and quizQuestions (3-4 s
                 val quizArr = itemObj.optJSONArray("quizQuestions") ?: continue
                 val questions = BrickQuizSet.parseQuizArray(quizArr)
                 if (questions.isNotEmpty()) {
-                    result[targetBrick.brickId] = BrickQuizSet(questions, lang = langCode)
+                    result[targetBrick.brickId] = BrickQuizSet(
+                        questions = questions,
+                        lang = langCode,
+                        version = BrickQuizSet.CURRENT_QUIZ_VERSION
+                    )
                 }
             }
             result

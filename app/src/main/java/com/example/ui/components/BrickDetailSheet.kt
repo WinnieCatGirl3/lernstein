@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -53,10 +55,12 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -654,7 +658,8 @@ fun BrickDetailContent(
                         brickId = brick.id,
                         quiz = quizState.quiz,
                         isMastered = brick.status == BrickStatus.MASTERED,
-                        onMarkMastered = onMarkMasteredFromQuiz
+                        onMarkMastered = onMarkMasteredFromQuiz,
+                        onRegenerateQuiz = onRetryQuiz
                     )
                 }
             }
@@ -753,7 +758,89 @@ private fun BrickHelpSection(
             }
         }
 
-        // 2. Mnemonic ("Eselsbrücke") Card
+        // 2. Concrete Example Card
+        if (help.concreteExample.isNotBlank()) {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f)
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.24f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("help_concrete_example_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MenuBook,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.help_section_example),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                    Text(
+                        text = help.concreteExample,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+
+        // 3. Common Mistake / Pitfall Card
+        if (help.commonMistake.isNotBlank()) {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.4f)
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.28f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("help_common_mistake_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.help_section_pitfall),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                    }
+                    Text(
+                        text = help.commonMistake,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+
+        // 4. Mnemonic ("Eselsbrücke") Card
         Card(
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = brickColors.inProgressFill),
@@ -811,20 +898,22 @@ private fun BrickQuizSection(
     brickId: Long,
     quiz: BrickQuizSet,
     isMastered: Boolean,
-    onMarkMastered: () -> Unit
+    onMarkMastered: () -> Unit,
+    onRegenerateQuiz: () -> Unit
 ) {
     val brickColors = LocalBrickColors.current
     var attemptSeed by remember(brickId, quiz) { mutableIntStateOf(0) }
     val shuffledQuestions = remember(brickId, quiz, attemptSeed) {
         quiz.questions.map { it.shuffled() }
     }
-    val selectedAnswers = remember(brickId, quiz, attemptSeed) { mutableStateMapOf<Int, Int>() }
+    val selectedOptions = remember(brickId, quiz, attemptSeed) { mutableStateMapOf<Int, Int>() }
+    val questionResults = remember(brickId, quiz, attemptSeed) { mutableStateMapOf<Int, Boolean>() }
 
-    val allAnswered = shuffledQuestions.isNotEmpty() && selectedAnswers.size == shuffledQuestions.size
-    val correctCount = shuffledQuestions.indices.count { qIdx ->
-        selectedAnswers[qIdx] == shuffledQuestions[qIdx].correctIndex
-    }
+    val answeredCount = questionResults.size
+    val allAnswered = shuffledQuestions.isNotEmpty() && answeredCount == shuffledQuestions.size
+    val correctCount = questionResults.values.count { it }
     val allCorrect = allAnswered && correctCount == shuffledQuestions.size
+    val progress = if (shuffledQuestions.isEmpty()) 0f else answeredCount.toFloat() / shuffledQuestions.size.toFloat()
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
@@ -834,7 +923,8 @@ private fun BrickQuizSection(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Quiz,
@@ -842,32 +932,76 @@ private fun BrickQuizSection(
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp)
                 )
-                Text(
-                    text = stringResource(R.string.help_section_quiz),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Column {
+                    Text(
+                        text = stringResource(R.string.help_section_quiz),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.quiz_challenge_progress,
+                            answeredCount,
+                            shuffledQuestions.size,
+                            correctCount
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (allCorrect) brickColors.masteredAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
-            if (allAnswered) {
+            TextButton(
+                onClick = onRegenerateQuiz,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("regenerate_quiz_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = stringResource(R.string.quiz_score_summary, correctCount, shuffledQuestions.size),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (allCorrect) brickColors.masteredAccent else MaterialTheme.colorScheme.error
+                    text = stringResource(R.string.quiz_new_challenge),
+                    style = MaterialTheme.typography.labelMedium
                 )
             }
         }
 
+        LinearProgressIndicator(
+            progress = { progress },
+            color = if (allCorrect) brickColors.masteredAccent else MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(50))
+        )
+
         shuffledQuestions.forEachIndexed { qIdx, question ->
-            QuizQuestionCard(
-                index = qIdx,
+            val isQAnswered = questionResults.containsKey(qIdx)
+            val isQSolved = questionResults[qIdx] == true
+            QuizChallengeCard(
+                questionNumber = qIdx + 1,
                 question = question,
-                selectedOption = selectedAnswers[qIdx],
-                onSelectOption = { optIdx ->
-                    if (selectedAnswers[qIdx] == null) {
-                        selectedAnswers[qIdx] = optIdx
+                attemptKey = attemptSeed,
+                isAnswered = isQAnswered,
+                isSolvedCorrectly = isQSolved,
+                selectedOption = selectedOptions[qIdx],
+                onSelectMultipleChoice = { optIdx ->
+                    if (!questionResults.containsKey(qIdx)) {
+                        selectedOptions[qIdx] = optIdx
+                        questionResults[qIdx] = (optIdx == question.correctIndex)
                     }
-                }
+                },
+                onSubmitOutcome = { isCorrect ->
+                    if (!questionResults.containsKey(qIdx)) {
+                        questionResults[qIdx] = isCorrect
+                    }
+                },
+                testTagPrefix = "quiz_$qIdx"
             )
         }
 
@@ -899,7 +1033,8 @@ private fun BrickQuizSection(
         } else if (allAnswered && !allCorrect) {
             OutlinedButton(
                 onClick = {
-                    selectedAnswers.clear()
+                    selectedOptions.clear()
+                    questionResults.clear()
                     attemptSeed += 1
                 },
                 modifier = Modifier
@@ -914,123 +1049,6 @@ private fun BrickQuizSection(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(stringResource(R.string.quiz_retry_attempt))
-            }
-        }
-    }
-}
-
-@Composable
-private fun QuizQuestionCard(
-    index: Int,
-    question: ShuffledQuizQuestion,
-    selectedOption: Int?,
-    onSelectOption: (Int) -> Unit
-) {
-    val brickColors = LocalBrickColors.current
-    val isAnswered = selectedOption != null
-    val isSolvedCorrectly = isAnswered && selectedOption == question.correctIndex
-
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = "${index + 1}. ${question.prompt}",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            question.options.forEachIndexed { optIdx, optionText ->
-                val isCorrectOption = optIdx == question.correctIndex
-                val isChosen = optIdx == selectedOption
-
-                // Never highlight the correct answer if the user answered wrongly
-                val showAsCorrect = isSolvedCorrectly && isCorrectOption
-                val showAsWrong = isAnswered && !isSolvedCorrectly && isChosen
-
-                val bgColor = when {
-                    !isAnswered -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                    showAsCorrect -> brickColors.masteredFill
-                    showAsWrong -> MaterialTheme.colorScheme.errorContainer
-                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
-                }
-                val borderColor = when {
-                    !isAnswered -> MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
-                    showAsCorrect -> brickColors.masteredBevel
-                    showAsWrong -> brickColors.notLearnedAccent
-                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = bgColor,
-                    border = BorderStroke(1.dp, borderColor),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(enabled = !isAnswered) { onSelectOption(optIdx) }
-                        .testTag("quiz_${index}_option_$optIdx")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = optionText,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (showAsCorrect) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = stringResource(R.string.quiz_correct),
-                                tint = brickColors.masteredAccent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        } else if (showAsWrong) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Icon(
-                                imageVector = Icons.Rounded.Cancel,
-                                contentDescription = stringResource(R.string.quiz_wrong_hidden),
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            AnimatedVisibility(visible = isAnswered) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = if (isSolvedCorrectly) {
-                            stringResource(R.string.quiz_correct)
-                        } else {
-                            stringResource(R.string.quiz_wrong_hidden)
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (isSolvedCorrectly) brickColors.masteredAccent else MaterialTheme.colorScheme.error
-                    )
-                    if (isSolvedCorrectly && question.feedback.isNotBlank()) {
-                        Text(
-                            text = question.feedback,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
             }
         }
     }
@@ -1159,6 +1177,14 @@ private fun LanguageFocusCard(
                             },
                             modifier = Modifier.weight(1f)
                         )
+                        if (showTranslation) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.language_hide_translation),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
             }

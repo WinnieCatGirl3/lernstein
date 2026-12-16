@@ -1050,7 +1050,10 @@ class StudyRepository(
         if (!forceRefresh && !brick.cachedHelpJson.isNullOrBlank()) {
             runCatching { BrickHelpContent.fromJsonString(brick.cachedHelpJson) }
                 .getOrNull()
-                ?.takeIf { it.lang.equals(targetLang, ignoreCase = true) }
+                ?.takeIf {
+                    it.lang.equals(targetLang, ignoreCase = true) &&
+                        it.version >= BrickHelpContent.CURRENT_HELP_VERSION
+                }
                 ?.let { return it }
         }
 
@@ -1082,16 +1085,11 @@ class StudyRepository(
             if (!brick.cachedQuizJson.isNullOrBlank()) {
                 runCatching { BrickQuizSet.fromJsonString(brick.cachedQuizJson) }
                     .getOrNull()
-                    ?.takeIf { it.lang.equals(targetLang, ignoreCase = true) }
-                    ?.let { return it }
-            }
-            if (!brick.cachedHelpJson.isNullOrBlank()) {
-                BrickQuizSet.fromLegacyHelpJsonOrNull(brick.cachedHelpJson)
-                    ?.takeIf { it.lang.equals(targetLang, ignoreCase = true) }
-                    ?.let { legacyQuiz ->
-                        studyDao.updateBrickQuiz(brickId = brick.id, quizJson = legacyQuiz.toJsonString())
-                        return legacyQuiz
+                    ?.takeIf {
+                        it.lang.equals(targetLang, ignoreCase = true) &&
+                            it.version >= BrickQuizSet.CURRENT_QUIZ_VERSION
                     }
+                    ?.let { return it }
             }
         }
 
@@ -1132,16 +1130,14 @@ class StudyRepository(
             val cachedQuiz = brick.cachedQuizJson?.let { raw ->
                 runCatching { BrickQuizSet.fromJsonString(raw) }.getOrNull()
             }
-            val legacyQuiz = brick.cachedHelpJson?.let { raw ->
-                BrickQuizSet.fromLegacyHelpJsonOrNull(raw)
-            }
-            val hasMatchingQuiz = (cachedQuiz != null && cachedQuiz.lang.equals(targetLang, ignoreCase = true)) ||
-                (legacyQuiz != null && legacyQuiz.lang.equals(targetLang, ignoreCase = true))
+            val hasMatchingQuiz = cachedQuiz != null &&
+                cachedQuiz.lang.equals(targetLang, ignoreCase = true) &&
+                cachedQuiz.version >= BrickQuizSet.CURRENT_QUIZ_VERSION
             !hasMatchingQuiz
         }
         if (missing.isEmpty()) return
 
-        missing.chunked(4).forEach { chunk ->
+        missing.chunked(2).forEach { chunk ->
             val inputs = chunk.map { brick ->
                 BrickQuizInput(
                     brickId = brick.id,

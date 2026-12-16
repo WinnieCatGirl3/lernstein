@@ -1932,10 +1932,10 @@ class LernsteinViewModel @JvmOverloads constructor(
                 fun extractQuiz(brick: LearningBrickEntity): BrickQuizSet? {
                     return brick.cachedQuizJson?.let { raw ->
                         runCatching { BrickQuizSet.fromJsonString(raw) }.getOrNull()
-                    }?.takeIf { it.lang.equals(targetLang, ignoreCase = true) }
-                        ?: brick.cachedHelpJson?.let { raw ->
-                            BrickQuizSet.fromLegacyHelpJsonOrNull(raw)
-                        }?.takeIf { it.lang.equals(targetLang, ignoreCase = true) }
+                    }?.takeIf {
+                        it.lang.equals(targetLang, ignoreCase = true) &&
+                            it.version >= BrickQuizSet.CURRENT_QUIZ_VERSION
+                    }
                 }
 
                 var pairs = latestBricks.mapNotNull { brick ->

@@ -443,4 +443,17 @@
     <string name="language_pronunciation_value">Prononciation : %1$s</string>
     <string name="empty_state_language_title">Démarre ton premier cours de langue</string>
     <string name="empty_state_language_subtitle">Aucun prérequis : commence au niveau A0 sur un parcours guidé avec prononciation et quiz.</string>
+    <string name="quiz_type_multiple_choice">Choix multiple</string>
+    <string name="quiz_type_order_tiles">Ordre &amp; construction</string>
+    <string name="quiz_type_typed_answer">Saisie libre</string>
+    <string name="quiz_show_hint">Indice</string>
+    <string name="quiz_order_placeholder">Touche les éléments ci-dessous dans le bon ordre.</string>
+    <string name="quiz_order_clear">Effacer</string>
+    <string name="quiz_check_answer">Vérifier</string>
+    <string name="quiz_typed_placeholder">Écris ta réponse…</string>
+    <string name="help_section_example">Exemple concret</string>
+    <string name="help_section_pitfall">Piège fréquent</string>
+    <string name="quiz_challenge_progress">%1$d/%2$d terminés · %3$d corrects</string>
+    <string name="quiz_new_challenge">Nouveaux défis</string>
+    <string name="language_hide_translation">Masquer</string>
 </resources>

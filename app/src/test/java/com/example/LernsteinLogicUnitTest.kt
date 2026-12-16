@@ -4,6 +4,7 @@ import com.example.ai.BrickHelpContent
 import com.example.ai.BrickQuizSet
 import com.example.ai.LernsteinAiService
 import com.example.ai.QuizQuestion
+import com.example.ai.QuizQuestionType
 import com.example.auth.KeycloakClaimsExtractor
 import com.example.data.BrickStatus
 import com.example.data.DeckTranslationCache
@@ -22,6 +23,7 @@ import com.example.data.UserRole
 import com.example.data.extractStudentBrickStates
 import com.example.data.resolveStudentBrickState
 import com.example.data.sanitizeCloudKey
+import com.example.ui.components.isTypedAnswerMatch
 import com.example.ui.components.shuffled
 import com.example.util.LocaleHelper
 import org.junit.Assert.assertEquals
@@ -458,6 +460,113 @@ class LernsteinLogicUnitTest {
         assertTrue(UserRole.entries.contains(UserRole.LANGUAGE_LEARNER))
         assertTrue(MainNavTab.entries.contains(MainNavTab.LANGUAGES))
         assertNotEquals(MainNavTab.CLASSES, MainNavTab.LANGUAGES)
+    }
+
+    @Test
+    fun orderTilesShuffle_mixesTilesAndPreservesOrderedTokens() {
+        val question = QuizQuestion(
+            question = "Bringe den spanischen Satz in die richtige Reihenfolge.",
+            options = emptyList(),
+            correctIndex = 0,
+            feedback = "Genau! 'Buenos días' steht zuerst.",
+            type = QuizQuestionType.ORDER_TILES,
+            orderedTokens = listOf("Buenos días,", "¿cómo", "está", "usted?"),
+            hint = "Beginne mit der Begrüßung."
+        )
+
+        val shuffled = question.shuffled(Random(42))
+        assertEquals(QuizQuestionType.ORDER_TILES, shuffled.type)
+        assertEquals(question.orderedTokens, shuffled.orderedTokens)
+        assertEquals(4, shuffled.shuffledTiles.size)
+        assertEquals(question.orderedTokens.toSet(), shuffled.shuffledTiles.map { it.text }.toSet())
+        assertNotEquals(question.orderedTokens, shuffled.shuffledTiles.map { it.text })
+        assertEquals("Beginne mit der Begrüßung.", shuffled.hint)
+    }
+
+    @Test
+    fun typedAnswerMatch_normalizesCaseWhitespacePunctuationAndDiacritics() {
+        val accepted = listOf("Buenos días", "buenos dias.")
+
+        assertTrue(isTypedAnswerMatch("buenos días!", accepted))
+        assertTrue(isTypedAnswerMatch("  BUENOS   DIAS ", accepted))
+        assertTrue(isTypedAnswerMatch("Buenos dias?", accepted))
+        assertFalse(isTypedAnswerMatch("", accepted))
+        assertFalse(isTypedAnswerMatch("Buenas noches", accepted))
+
+        val mathAccepted = listOf("3x^2", "3 * x^2")
+        assertTrue(isTypedAnswerMatch(" 3x^2 ", mathAccepted))
+        assertFalse(isTypedAnswerMatch("x^3", mathAccepted))
+    }
+
+    @Test
+    fun brickHelpAndQuizModels_useV2VersionsAndMultiFormatDefaults() {
+        val help = BrickHelpContent(
+            explanation = "Schritt 1: Summenregel. Schritt 2: Faktorregel.",
+            mnemonic = "Exponent vorziehen, um eins reduzieren.",
+            concreteExample = "f(x) = x^3 -> f'(x) = 3x^2",
+            commonMistake = "Den konstanten Term nicht stehen lassen, sondern auf 0 ableiten.",
+            lang = "de"
+        )
+        assertEquals(BrickHelpContent.CURRENT_HELP_VERSION, help.version)
+        assertEquals(2, BrickHelpContent.CURRENT_HELP_VERSION)
+        assertTrue(help.concreteExample.isNotBlank())
+        assertTrue(help.commonMistake.isNotBlank())
+
+        val legacyHelp = BrickHelpContent(
+            explanation = "Kurz",
+            mnemonic = "Merke",
+            version = 1
+        )
+        assertTrue(legacyHelp.version < BrickHelpContent.CURRENT_HELP_VERSION)
+
+        val quiz = BrickQuizSet(
+            questions = listOf(
+                QuizQuestion(
+                    question = "Welcher Fehler steckt in f'(x) = 2x^3?",
+                    options = listOf("Exponent nicht verringert", "Alles richtig", "Vorzeichen falsch", "Faktor fehlt"),
+                    correctIndex = 0,
+                    feedback = "Der Exponent sinkt um 1 auf 2.",
+                    type = QuizQuestionType.MULTIPLE_CHOICE
+                ),
+                QuizQuestion(
+                    question = "Ordne die Ableitungsschritte.",
+                    options = emptyList(),
+                    correctIndex = 0,
+                    feedback = "Zuerst Faktor, dann neuer Exponent.",
+                    type = QuizQuestionType.ORDER_TILES,
+                    orderedTokens = listOf("Exponent vorziehen", "mit Faktor multiplizieren", "Exponent minus 1"),
+                    hint = "Starte mit dem alten Exponenten."
+                ),
+                QuizQuestion(
+                    question = "Wie lautet f'(x) für f(x) = x^4?",
+                    options = emptyList(),
+                    correctIndex = 0,
+                    feedback = "4 vorziehen und Exponent auf 3 senken.",
+                    type = QuizQuestionType.TYPED_ANSWER,
+                    acceptedAnswers = listOf("4x^3", "4*x^3"),
+                    hint = "Form: a*x^b"
+                )
+            ),
+            lang = "de"
+        )
+        assertEquals(BrickQuizSet.CURRENT_QUIZ_VERSION, quiz.version)
+        assertEquals(2, BrickQuizSet.CURRENT_QUIZ_VERSION)
+        assertEquals(3, quiz.questions.size)
+        assertEquals(QuizQuestionType.ORDER_TILES, quiz.questions[1].type)
+        assertEquals(3, quiz.questions[1].orderedTokens.size)
+
+        val typedShuffled = quiz.questions[2].shuffled(Random(7))
+        assertEquals(QuizQuestionType.TYPED_ANSWER, typedShuffled.type)
+        assertEquals(listOf("4x^3", "4*x^3"), typedShuffled.acceptedAnswers)
+        assertTrue(typedShuffled.options.isEmpty())
+        assertTrue(isTypedAnswerMatch("4*x^3", typedShuffled.acceptedAnswers))
+
+        val legacyQuiz = BrickQuizSet(
+            questions = listOf(quiz.questions.first()),
+            lang = "de",
+            version = 1
+        )
+        assertTrue(legacyQuiz.version < BrickQuizSet.CURRENT_QUIZ_VERSION)
     }
 }
 
