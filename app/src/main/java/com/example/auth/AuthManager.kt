@@ -197,6 +197,87 @@ fun onGoogleSignInClicked(
     }
 }
 
+/**
+ * Verknüpft ein Google-Konto mit dem aktuell angemeldeten Firebase-User.
+ *
+ * Bewusst nur für Keycloak-OIDC-Nutzer erlaubt: Die Rolle kommt aus Keycloak
+ * (bzw. dem Firebase-Claim) und darf nicht über einen separaten Google-Login
+ * neu gesetzt werden. Nach der Verknüpfung kann der User am Login-Screen
+ * direkt mit Google signieren – Firebase behält dieselbe UID und damit alle
+ * Custom Claims.
+ */
+suspend fun linkGoogleAccount(
+    context: Context,
+    credentialManager: CredentialManager
+): Result<String> {
+    return try {
+        val user = Firebase.auth.currentUser
+            ?: throw IllegalStateException("Kein angemeldeter Nutzer vorhanden.")
+        if (!isKeycloakOidcUser(user)) {
+            throw IllegalStateException("Bitte zuerst mit Keycloak anmelden, bevor ein Google-Konto verknüpft wird.")
+        }
+        if (hasLinkedGoogleAccount(user)) {
+            throw IllegalStateException("Für dieses Konto ist bereits ein Google-Konto verknüpft.")
+        }
+
+        val activity = context.findActivity()
+            ?: throw IllegalStateException("Verknüpfung konnte nicht gestartet werden (kein Activity-Kontext).")
+        val clientId = resolveWebClientId(context)
+            ?: throw IllegalStateException("Google Sign-In Konfiguration fehlt (google-services.json / default_web_client_id).")
+
+        val option = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+        val request = GetCredentialRequest.Builder()
+            .addCredentialOption(option)
+            .build()
+        val credential = credentialManager.getCredential(activity, request).credential
+        if (credential !is CustomCredential || credential.type != TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+            throw IllegalStateException("Unerwarteter Anmelde-Typ empfangen.")
+        }
+
+        val googleCredential = GoogleIdTokenCredential.createFrom(credential.data)
+        val authCredential = GoogleAuthProvider.getCredential(googleCredential.idToken, null)
+        val linkResult = user.linkWithCredential(authCredential).await()
+        try {
+            linkResult.user?.reload()?.await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Reload ist nur kosmetisch; die Verknüpfung selbst ist bereits erfolgt.
+        }
+
+        val linkedEmail = googleCredential.email?.takeIf { it.isNotBlank() }
+            ?: linkResult.user?.email.orEmpty()
+        Log.i(TAG, "Google-Konto verknüpft: uid=${linkResult.user?.uid}")
+        Result.success(linkedEmail)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: GetCredentialCancellationException) {
+        Result.failure(IllegalStateException("Verknüpfung abgebrochen.", e))
+    } catch (e: FirebaseAuthException) {
+        Result.failure(IllegalStateException(googleLinkErrorMessage(e.errorCode), e))
+    } catch (e: Exception) {
+        Log.e(TAG, "Google-Verknüpfung fehlgeschlagen", e)
+        Result.failure(e)
+    }
+}
+
+private fun googleLinkErrorMessage(errorCode: String?): String = when (errorCode) {
+    "ERROR_EMAIL_ALREADY_IN_USE",
+    "ERROR_ACCOUNT_EXISTS_WITH_DIFFERENT_CREDENTIAL" ->
+        "Dieses Google-Konto gehört bereits zu einem anderen Lernstein-Konto."
+
+    "ERROR_PROVIDER_ALREADY_LINKED" ->
+        "Für dieses Konto ist bereits ein Google-Konto verknüpft."
+
+    "ERROR_CREDENTIAL_TOO_OLD_LOGIN_AGAIN" ->
+        "Bitte neu anmelden und die Verknüpfung danach erneut versuchen."
+
+    "ERROR_INVALID_CREDENTIAL" ->
+        "Das Google-Konto konnte nicht bestätigt werden."
+
+    else -> "Google-Verknüpfung fehlgeschlagen (${errorCode ?: "unbekannter Fehler"})."
+}
+
 fun signOut(
     credentialManager: CredentialManager,
     scope: CoroutineScope,
@@ -259,6 +340,10 @@ fun resolveFirebaseAuthCallbackUrl(context: Context): String {
 
 fun isKeycloakOidcUser(user: FirebaseUser?): Boolean {
     return user?.providerData?.any { it.providerId.startsWith("oidc.") } == true
+}
+
+fun hasLinkedGoogleAccount(user: FirebaseUser?): Boolean {
+    return user?.providerData?.any { it.providerId == GoogleAuthProvider.PROVIDER_ID } == true
 }
 
 private val ADMIN_ROLE_NAMES = setOf(

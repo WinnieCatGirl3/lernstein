@@ -101,7 +101,9 @@ import com.example.ai.resetAppCheckDebugToken
 import com.example.ai.saveCustomAppCheckDebugToken
 import com.example.ai.verifyAppCheckToken
 import com.example.auth.detectSchoolDomain
+import com.example.auth.hasLinkedGoogleAccount
 import com.example.auth.isKeycloakOidcUser
+import com.example.auth.linkGoogleAccount
 import com.example.auth.normalizeOidcProviderId
 import com.example.auth.resolveFirebaseAuthCallbackUrl
 import com.example.auth.signOut
@@ -146,6 +148,8 @@ fun RoleProfileSheetContent(
     val credentialManager = remember { CredentialManager.create(context) }
     val currentUser = Firebase.auth.currentUser
     val detectedSchool = detectSchoolDomain(currentUser?.email)
+    var isLinkingGoogle by remember { mutableStateOf(false) }
+    var googleLinkStatus by rememberSaveable { mutableStateOf<String?>(null) }
     var showJoinDialog by rememberSaveable { mutableStateOf(false) }
     var selectedSubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Profil, 1 = Einstellungen
 
@@ -369,6 +373,7 @@ fun RoleProfileSheetContent(
                     )
 
                     val isOidcUser = isKeycloakOidcUser(currentUser)
+                    val googleLinked = hasLinkedGoogleAccount(currentUser)
                     ProfileInfoRow(
                         icon = if (isOidcUser) Icons.Rounded.VpnKey else Icons.Rounded.Person,
                         label = stringResource(R.string.profile_auth_provider_label),
@@ -376,6 +381,69 @@ fun RoleProfileSheetContent(
                         chipColor = MaterialTheme.colorScheme.secondaryContainer,
                         chipContentColor = MaterialTheme.colorScheme.onSecondaryContainer
                     )
+
+                    if (isOidcUser) {
+                        if (googleLinked) {
+                            ProfileInfoRow(
+                                icon = Icons.Rounded.CheckCircle,
+                                label = stringResource(R.string.profile_auth_provider_label),
+                                value = stringResource(R.string.auth_provider_badge_google),
+                                chipColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                chipContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+
+                        Button(
+                            onClick = {
+                                coroutineScope.launch {
+                                    isLinkingGoogle = true
+                                    googleLinkStatus = null
+                                    linkGoogleAccount(context, credentialManager)
+                                        .onSuccess { email ->
+                                            googleLinkStatus = context.getString(
+                                                R.string.profile_google_link_success,
+                                                email.ifBlank { context.getString(R.string.auth_provider_badge_google) }
+                                            )
+                                        }
+                                        .onFailure { error ->
+                                            googleLinkStatus = context.getString(
+                                                R.string.profile_google_link_error,
+                                                error.localizedMessage ?: error::class.simpleName.orEmpty()
+                                            )
+                                        }
+                                    isLinkingGoogle = false
+                                }
+                            },
+                            enabled = !isLinkingGoogle && !googleLinked,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
+                                .testTag("profile_google_link_button")
+                        ) {
+                            Text(
+                                text = when {
+                                    isLinkingGoogle -> stringResource(R.string.profile_google_link_working)
+                                    googleLinked -> stringResource(R.string.profile_google_linked)
+                                    else -> stringResource(R.string.profile_google_link_button)
+                                }
+                            )
+                        }
+
+                        Text(
+                            text = stringResource(R.string.profile_google_link_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        googleLinkStatus?.let { status ->
+                            Text(
+                                text = status,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
 
                     ProfileInfoRow(
                         icon = Icons.Rounded.CloudDone,

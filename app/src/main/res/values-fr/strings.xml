@@ -268,6 +268,12 @@
     <string name="auth_oidc_callback_copied">URI de redirection copiée</string>
     <string name="auth_provider_badge_google">Compte Google</string>
     <string name="auth_provider_badge_keycloak">Keycloak (OIDC)</string>
+    <string name="profile_google_link_button">Lier le compte Google</string>
+    <string name="profile_google_linked">Compte Google lié</string>
+    <string name="profile_google_link_working">Liaison du compte Google…</string>
+    <string name="profile_google_link_hint">Ensuite, tu peux te connecter directement avec Google. Le rôle et les droits restent inchangés.</string>
+    <string name="profile_google_link_success">Compte Google lié : %1$s</string>
+    <string name="profile_google_link_error">Échec de la liaison : %1$s</string>
     <string name="role_locked_hint">Ton rôle est défini par Keycloak / le serveur et ne peut pas être modifié ici.</string>
     <string name="role_keycloak_pending_hint">Keycloak indique le rôle enseignant, mais Firebase utilise encore « Élève ». Mets à jour users/%1$s dans la console Firebase.</string>
     <string name="role_copy_uid">Copier l\'ID utilisateur</string>

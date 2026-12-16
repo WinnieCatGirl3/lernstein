@@ -268,6 +268,12 @@
     <string name="auth_oidc_callback_copied">Redirect URI copied to clipboard</string>
     <string name="auth_provider_badge_google">Google Account</string>
     <string name="auth_provider_badge_keycloak">Keycloak (OIDC)</string>
+    <string name="profile_google_link_button">Link Google account</string>
+    <string name="profile_google_linked">Google account linked</string>
+    <string name="profile_google_link_working">Linking Google account…</string>
+    <string name="profile_google_link_hint">Afterwards you can sign in directly with Google on the login screen. Role and permissions stay the same.</string>
+    <string name="profile_google_link_success">Google account linked: %1$s</string>
+    <string name="profile_google_link_error">Linking failed: %1$s</string>
     <string name="role_locked_hint">Your role is managed centrally via Keycloak / cloud server and cannot be changed manually.</string>
     <string name="role_keycloak_pending_hint">Keycloak reports the teacher role, while Firebase still has "Student" active. Set the role field to "teacher" under users/%1$s in the Firebase Console or enable a beforeSignIn Cloud Function.</string>
     <string name="role_copy_uid">Copy User ID</string>
