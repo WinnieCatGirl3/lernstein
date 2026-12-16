@@ -110,14 +110,26 @@ private val MIGRATION_7_8 = object : Migration(7, 8) {
     }
 }
 
+private val MIGRATION_8_9 = object : Migration(8, 9) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS daily_study_stats (" +
+                "day TEXT NOT NULL PRIMARY KEY, " +
+                "totalSeconds INTEGER NOT NULL, " +
+                "updatedAt INTEGER NOT NULL)"
+        )
+    }
+}
+
 @Database(
     entities = [
         StudyDeckEntity::class,
         LearningBrickEntity::class,
         ClassRoomEntity::class,
-        ClassStudentEntity::class
+        ClassStudentEntity::class,
+        DailyStudyStatEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 @TypeConverters(StudyTypeConverters::class)
@@ -146,7 +158,8 @@ abstract class StudyDatabase : RoomDatabase() {
                             MIGRATION_4_5,
                             MIGRATION_5_6,
                             MIGRATION_6_7,
-                            MIGRATION_7_8
+                            MIGRATION_7_8,
+                            MIGRATION_8_9
                         )
                         .build()
                 }

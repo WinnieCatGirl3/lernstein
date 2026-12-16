@@ -15,13 +15,16 @@ import com.example.data.BrickStatus
 import com.example.data.BrickType
 import com.example.data.ClassRoomWithDetails
 import com.example.data.ClassStudentEntity
+import com.example.data.DailyStudyStatEntity
 import com.example.data.DeckWithBricks
 import com.example.data.LearningBrickEntity
 import com.example.data.LearningFocusMode
 import com.example.data.MainNavTab
+import com.example.data.NotificationSettingsConfig
 import com.example.data.StagedUploadItem
 import com.example.data.StudyDatabase
 import com.example.data.StudyRepository
+import com.example.data.StudyTimer
 import com.example.data.TeacherBrickReview
 import com.example.data.UploadMaterialKind
 import com.example.data.UserPreferencesRepository
@@ -34,6 +37,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -51,6 +55,8 @@ import com.example.data.FirestoreRepository
 import com.example.data.UpdateSettingsConfig
 import com.example.data.resolveStudentBrickState
 import com.example.data.sanitizeCloudKey
+import com.example.notify.NotificationScheduler
+import com.example.notify.StudyNotifications
 import com.example.update.AppUpdateInfo
 import com.example.update.GitHubUpdateChecker
 import com.example.update.UpdateCheckResult
@@ -59,8 +65,10 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.flow.firstOrNull
 import java.util.Collections
+import kotlin.math.ceil
 
 private const val TAG = "LernsteinViewModel"
+private const val DAILY_STATS_HISTORY_DAYS = 7
 
 sealed interface HelpUiState {
     data object Idle : HelpUiState
@@ -99,6 +107,13 @@ data class SubjectSummary(
     val topicCount: Int,
     val masteredBricks: Int,
     val totalBricks: Int
+)
+
+/** Live study timer state exposed to the UI (statistics screen + quota progress). */
+data class StudyTimerUiState(
+    val todaySeconds: Long = 0L,
+    val sessionSeconds: Long = 0L,
+    val isRunning: Boolean = false
 )
 
 data class BrickFilterState(
@@ -175,6 +190,35 @@ class LernsteinViewModel @JvmOverloads constructor(
     private val firestoreRepository = FirestoreRepository.create(application)
     private var hasSyncedLegacyTeacherRooms = false
 
+    private val studyTimer = StudyTimer(database.studyDao())
+
+    private val _notificationSettings = MutableStateFlow(NotificationSettingsConfig())
+    val notificationSettings: StateFlow<NotificationSettingsConfig> = _notificationSettings.asStateFlow()
+
+    val dailyStudyStats: StateFlow<List<DailyStudyStatEntity>> = database.studyDao()
+        .observeRecentDailyStats(DAILY_STATS_HISTORY_DAYS)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList()
+        )
+
+    val studyTimerState: StateFlow<StudyTimerUiState> = combine(
+        studyTimer.todaySeconds,
+        studyTimer.sessionSeconds,
+        studyTimer.isRunning
+    ) { today, session, running ->
+        StudyTimerUiState(
+            todaySeconds = today,
+            sessionSeconds = session,
+            isRunning = running
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = StudyTimerUiState()
+    )
+
     @Volatile
     private var currentLanguage: String = "de"
     private val inFlightTranslations = Collections.synchronizedSet(mutableSetOf<String>())
@@ -182,6 +226,29 @@ class LernsteinViewModel @JvmOverloads constructor(
 
     private fun str(@StringRes resId: Int, vararg args: Any): String =
         LocaleHelper.getString(getApplication(), currentLanguage, resId, *args)
+
+    init {
+        // Celebrate the daily quota exactly once per day while the timer is running.
+        studyTimer.onDailyGoalReached = { _, totalSeconds ->
+            if (_notificationSettings.value.quotaAlertEnabled) {
+                StudyNotifications.showGoalReached(
+                    context = getApplication(),
+                    appLanguage = currentLanguage,
+                    studiedMinutes = ceil(totalSeconds / 60.0).toInt()
+                )
+            }
+        }
+
+        // Keep timer quota, notification channel and the reminder worker in sync.
+        viewModelScope.launch {
+            preferences.notificationSettings.collect { settings ->
+                _notificationSettings.value = settings
+                studyTimer.dailyGoalSeconds = settings.dailyGoalSeconds
+                runCatching { NotificationScheduler.sync(getApplication(), settings) }
+                    .onFailure { Log.w(TAG, "Notification scheduling failed: ${it.message}") }
+            }
+        }
+    }
 
     init {
         // Keep repository language synced & translate any decks whose language differs from appLanguage
@@ -1211,6 +1278,34 @@ class LernsteinViewModel @JvmOverloads constructor(
         }
     }
 
+    fun setNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setNotificationsEnabled(enabled)
+        }
+    }
+
+    fun setDailyGoalMinutes(minutes: Int) {
+        viewModelScope.launch {
+            preferences.setDailyGoalMinutes(minutes)
+        }
+    }
+
+    fun setQuotaAlertEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setQuotaAlertEnabled(enabled)
+        }
+    }
+
+    fun setReminderTime(hour: Int, minute: Int) {
+        viewModelScope.launch {
+            preferences.setReminderTime(hour, minute)
+        }
+    }
+
+    fun toggleStudyTimer() {
+        studyTimer.toggle()
+    }
+
     fun setGitHubRepo(repo: String) {
         viewModelScope.launch {
             if (uiState.value.userProfile.role != UserRole.ADMIN) {
@@ -2093,5 +2188,10 @@ class LernsteinViewModel @JvmOverloads constructor(
                 _backupEvents.send(str(R.string.backup_import_failed, detail))
             }
         }
+    }
+
+    override fun onCleared() {
+        studyTimer.shutdown()
+        super.onCleared()
     }
 }

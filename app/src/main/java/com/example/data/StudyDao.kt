@@ -234,4 +234,39 @@ interface StudyDao {
 
     @Query("DELETE FROM class_students WHERE id = :studentId")
     suspend fun deleteClassStudentById(studentId: Long)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertDailyStat(stat: DailyStudyStatEntity)
+
+    @Query("SELECT * FROM daily_study_stats WHERE day = :day LIMIT 1")
+    suspend fun getDailyStat(day: String): DailyStudyStatEntity?
+
+    @Query("SELECT * FROM daily_study_stats ORDER BY day DESC LIMIT :limit")
+    fun observeRecentDailyStats(limit: Int): Flow<List<DailyStudyStatEntity>>
+
+    @Query(
+        "UPDATE daily_study_stats SET totalSeconds = totalSeconds + :seconds, updatedAt = :updatedAt " +
+            "WHERE day = :day"
+    )
+    suspend fun addStudySecondsToDay(day: String, seconds: Long, updatedAt: Long): Int
+
+    /**
+     * Atomically adds [seconds] to the row for [day], creating it when missing.
+     * Returns the total study seconds stored for that day afterwards.
+     */
+    @Transaction
+    suspend fun addStudySeconds(day: String, seconds: Long): Long {
+        if (seconds <= 0L) return getDailyStat(day)?.totalSeconds ?: 0L
+        val updated = addStudySecondsToDay(day, seconds, System.currentTimeMillis())
+        if (updated == 0) {
+            insertDailyStat(
+                DailyStudyStatEntity(
+                    day = day,
+                    totalSeconds = seconds,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+        return getDailyStat(day)?.totalSeconds ?: seconds
+    }
 }

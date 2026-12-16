@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -27,6 +28,33 @@ data class UpdateSettingsConfig(
     val githubRepo: String = BuildConfig.GITHUB_REPO
 )
 
+/**
+ * Daily study quota + notification preferences.
+ *
+ * @property notificationsEnabled master switch for the daily reminder worker
+ * @property dailyGoalMinutes daily study quota in minutes (goal notifications + progress UI)
+ * @property quotaAlertEnabled post an immediate notification once the daily quota is reached
+ * @property reminderHour local hour of the daily reminder (0-23)
+ * @property reminderMinute local minute of the daily reminder (0-59)
+ */
+data class NotificationSettingsConfig(
+    val notificationsEnabled: Boolean = true,
+    val dailyGoalMinutes: Int = DEFAULT_DAILY_GOAL_MINUTES,
+    val quotaAlertEnabled: Boolean = true,
+    val reminderHour: Int = DEFAULT_REMINDER_HOUR,
+    val reminderMinute: Int = DEFAULT_REMINDER_MINUTE
+) {
+    val dailyGoalSeconds: Long
+        get() = dailyGoalMinutes.coerceAtLeast(1) * 60L
+
+    companion object {
+        const val DEFAULT_DAILY_GOAL_MINUTES = 30
+        const val DEFAULT_REMINDER_HOUR = 18
+        const val DEFAULT_REMINDER_MINUTE = 0
+        val GOAL_MINUTE_OPTIONS = listOf(10, 15, 20, 30, 45, 60, 90, 120)
+    }
+}
+
 class UserPreferencesRepository(private val context: Context) {
     private object Keys {
         val SELECTED_DECK_ID = longPreferencesKey("selected_deck_id")
@@ -46,6 +74,11 @@ class UserPreferencesRepository(private val context: Context) {
         val KEYCLOAK_PROFILE_NAME = stringPreferencesKey("keycloak_profile_name")
         val KEYCLOAK_GRADE_LEVEL = stringPreferencesKey("keycloak_grade_level")
         val LAST_USER_ID = stringPreferencesKey("last_user_id")
+        val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
+        val DAILY_GOAL_MINUTES = intPreferencesKey("daily_goal_minutes")
+        val QUOTA_ALERT_ENABLED = booleanPreferencesKey("quota_alert_enabled")
+        val REMINDER_HOUR = intPreferencesKey("reminder_hour")
+        val REMINDER_MINUTE = intPreferencesKey("reminder_minute")
     }
 
     val selectedDeckId: Flow<Long?> = context.lernsteinDataStore.data.map { prefs ->
@@ -89,6 +122,21 @@ class UserPreferencesRepository(private val context: Context) {
             githubRepo = savedRepo.ifBlank { BuildConfig.GITHUB_REPO }
         )
     }
+
+    val notificationSettings: Flow<NotificationSettingsConfig> =
+        context.lernsteinDataStore.data.map { prefs ->
+            NotificationSettingsConfig(
+                notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: true,
+                dailyGoalMinutes = (prefs[Keys.DAILY_GOAL_MINUTES]
+                    ?: NotificationSettingsConfig.DEFAULT_DAILY_GOAL_MINUTES)
+                    .coerceIn(1, 600),
+                quotaAlertEnabled = prefs[Keys.QUOTA_ALERT_ENABLED] ?: true,
+                reminderHour = (prefs[Keys.REMINDER_HOUR]
+                    ?: NotificationSettingsConfig.DEFAULT_REMINDER_HOUR).coerceIn(0, 23),
+                reminderMinute = (prefs[Keys.REMINDER_MINUTE]
+                    ?: NotificationSettingsConfig.DEFAULT_REMINDER_MINUTE).coerceIn(0, 59)
+            )
+        }
 
     val oidcProviderId: Flow<String> = context.lernsteinDataStore.data.map { prefs ->
         val saved = prefs[Keys.OIDC_PROVIDER_ID]?.trim().orEmpty()
@@ -174,6 +222,31 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setAutoCheckUpdates(enabled: Boolean) {
         context.lernsteinDataStore.edit { prefs ->
             prefs[Keys.AUTO_CHECK_UPDATES] = enabled
+        }
+    }
+
+    suspend fun setNotificationsEnabled(enabled: Boolean) {
+        context.lernsteinDataStore.edit { prefs ->
+            prefs[Keys.NOTIFICATIONS_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setDailyGoalMinutes(minutes: Int) {
+        context.lernsteinDataStore.edit { prefs ->
+            prefs[Keys.DAILY_GOAL_MINUTES] = minutes.coerceIn(1, 600)
+        }
+    }
+
+    suspend fun setQuotaAlertEnabled(enabled: Boolean) {
+        context.lernsteinDataStore.edit { prefs ->
+            prefs[Keys.QUOTA_ALERT_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setReminderTime(hour: Int, minute: Int) {
+        context.lernsteinDataStore.edit { prefs ->
+            prefs[Keys.REMINDER_HOUR] = hour.coerceIn(0, 23)
+            prefs[Keys.REMINDER_MINUTE] = minute.coerceIn(0, 59)
         }
     }
 

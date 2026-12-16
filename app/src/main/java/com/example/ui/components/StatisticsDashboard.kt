@@ -62,7 +62,10 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.BrickStatus
 import com.example.data.BrickType
+import com.example.data.DailyStudyStatEntity
 import com.example.data.DeckWithBricks
+import com.example.data.NotificationSettingsConfig
+import com.example.ui.StudyTimerUiState
 import com.example.ui.theme.LocalBrickColors
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -91,6 +94,10 @@ fun StatisticsDashboard(
     allDecks: List<DeckWithBricks>,
     onSelectSubject: (String) -> Unit,
     onSelectDeck: (DeckWithBricks) -> Unit,
+    dailyStudyStats: List<DailyStudyStatEntity> = emptyList(),
+    studyTimer: StudyTimerUiState = StudyTimerUiState(),
+    dailyGoalSeconds: Long = NotificationSettingsConfig.DEFAULT_DAILY_GOAL_MINUTES * 60L,
+    onToggleStudyTimer: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val allBricks = remember(allDecks) { allDecks.flatMap { it.bricks } }
@@ -106,7 +113,23 @@ fun StatisticsDashboard(
     )
 
     if (allDecks.isEmpty() || allBricks.isEmpty()) {
-        StatisticsEmptyState(modifier = modifier)
+        Column(modifier = modifier.fillMaxSize()) {
+            DailyStudyStatsCard(
+                todaySeconds = studyTimer.todaySeconds,
+                goalSeconds = dailyGoalSeconds,
+                recentStats = dailyStudyStats,
+                timer = studyTimer,
+                onToggleTimer = onToggleStudyTimer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 14.dp)
+            )
+            StatisticsEmptyState(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            )
+        }
         return
     }
 
@@ -183,6 +206,17 @@ fun StatisticsDashboard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+        }
+
+        item {
+            DailyStudyStatsCard(
+                todaySeconds = studyTimer.todaySeconds,
+                goalSeconds = dailyGoalSeconds,
+                recentStats = dailyStudyStats,
+                timer = studyTimer,
+                onToggleTimer = onToggleStudyTimer,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
 
         item {

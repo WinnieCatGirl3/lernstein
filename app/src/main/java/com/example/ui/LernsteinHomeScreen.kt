@@ -192,6 +192,9 @@ fun LernsteinHomeScreen(
     viewModel: LernsteinViewModel = rememberScopedLernsteinViewModel(userId)
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val studyTimerState by viewModel.studyTimerState.collectAsStateWithLifecycle()
+    val dailyStudyStats by viewModel.dailyStudyStats.collectAsStateWithLifecycle()
+    val notificationSettings by viewModel.notificationSettings.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
@@ -663,6 +666,10 @@ fun LernsteinHomeScreen(
                         ) {
                             StatisticsDashboard(
                                 allDecks = uiState.allDecks,
+                                dailyStudyStats = dailyStudyStats,
+                                studyTimer = studyTimerState,
+                                dailyGoalSeconds = notificationSettings.dailyGoalSeconds,
+                                onToggleStudyTimer = viewModel::toggleStudyTimer,
                                 onSelectSubject = { subject -> viewModel.selectSubject(subject) },
                                 onSelectDeck = { deck ->
                                     viewModel.selectDeck(deck.deck.id, deck.deck.subject)
@@ -828,6 +835,11 @@ fun LernsteinHomeScreen(
                                         canExportBackup = uiState.allDecks.isNotEmpty(),
                                         appLanguage = uiState.userProfile.appLanguage,
                                         onAppLanguageChange = viewModel::updateAppLanguage,
+                                        notificationSettings = notificationSettings,
+                                        onNotificationsEnabledChange = viewModel::setNotificationsEnabled,
+                                        onDailyGoalMinutesChange = viewModel::setDailyGoalMinutes,
+                                        onQuotaAlertEnabledChange = viewModel::setQuotaAlertEnabled,
+                                        onReminderTimeChange = viewModel::setReminderTime,
                                         onClose = null,
                                         modifier = Modifier
                                             .fillMaxSize()
@@ -1269,6 +1281,11 @@ fun LernsteinHomeScreen(
                 canExportBackup = uiState.allDecks.isNotEmpty(),
                 appLanguage = uiState.userProfile.appLanguage,
                 onAppLanguageChange = viewModel::updateAppLanguage,
+                notificationSettings = notificationSettings,
+                onNotificationsEnabledChange = viewModel::setNotificationsEnabled,
+                onDailyGoalMinutesChange = viewModel::setDailyGoalMinutes,
+                onQuotaAlertEnabledChange = viewModel::setQuotaAlertEnabled,
+                onReminderTimeChange = viewModel::setReminderTime,
                 onClose = { viewModel.closeRoleSheet() }
             )
         }

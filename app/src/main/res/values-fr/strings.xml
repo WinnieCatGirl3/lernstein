@@ -469,4 +469,31 @@
     <string name="quiz_words_counted">%1$d / %2$d mots</string>
     <string name="quiz_word_bank_toggle">Réserve de mots</string>
     <string name="quiz_order_undo">Annuler</string>
+    <!-- Daily study quota, timer & notifications -->
+    <string name="settings_notifications_section">Notifications et objectif d\'apprentissage</string>
+    <string name="settings_notifications_reminder_title">Rappel quotidien</string>
+    <string name="settings_notifications_reminder_desc">Me rappeler une fois par jour mon objectif d\'étude.</string>
+    <string name="settings_notifications_permission_missing">Les notifications sont désactivées sur cet appareil. Autorisez-les dans les paramètres du système pour recevoir les rappels.</string>
+    <string name="settings_quota_alert_title">Alerte objectif atteint</string>
+    <string name="settings_quota_alert_desc">Fêter avec moi l\'atteinte de mon objectif quotidien.</string>
+    <string name="settings_daily_goal_label">Objectif d\'étude quotidien</string>
+    <string name="settings_daily_goal_value">%1$d min</string>
+    <string name="settings_reminder_time_label">Heure du rappel</string>
+    <string name="stats_study_time_title">Temps d\'étude aujourd\'hui</string>
+    <string name="stats_study_time_goal_progress">%1$d sur %2$d minutes aujourd\'hui</string>
+    <string name="stats_study_time_goal_reached">Objectif quotidien atteint avec %1$d minutes</string>
+    <string name="stats_study_time_start">Démarrer</string>
+    <string name="stats_study_time_pause">Pause</string>
+    <string name="stats_study_time_session">Session : %1$s</string>
+    <string name="stats_study_time_week_total">7 derniers jours : %1$d min</string>
+    <string name="stats_study_time_goal_minutes">Objectif : %1$d min</string>
+    <string name="stats_study_time_hours">%1$d h %2$d min</string>
+    <string name="stats_study_time_minutes">%1$d min</string>
+    <string name="stats_study_time_chart_desc">Temps d\'étude des sept derniers jours, %1$d minutes au total</string>
+    <string name="notification_channel_name">Temps d\'étude et rappels</string>
+    <string name="notification_channel_desc">Rappel quotidien de l\'objectif d\'étude et alertes objectif atteint</string>
+    <string name="notification_reminder_title">C\'est l\'heure de Lernstein</string>
+    <string name="notification_reminder_text">Encore %1$d minutes avant votre objectif quotidien, lancez-vous !</string>
+    <string name="notification_goal_reached_title">Objectif quotidien atteint</string>
+    <string name="notification_goal_reached_text">Vous avez étudié %1$d minutes aujourd\'hui. Bien joué !</string>
 </resources>

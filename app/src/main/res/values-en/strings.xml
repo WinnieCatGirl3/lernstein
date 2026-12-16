@@ -469,4 +469,31 @@
     <string name="quiz_words_counted">%1$d / %2$d words</string>
     <string name="quiz_word_bank_toggle">Word bank</string>
     <string name="quiz_order_undo">Undo</string>
+    <!-- Daily study quota, timer & notifications -->
+    <string name="settings_notifications_section">Notifications &amp; Study Goal</string>
+    <string name="settings_notifications_reminder_title">Daily reminder</string>
+    <string name="settings_notifications_reminder_desc">Remind me once a day about my study goal.</string>
+    <string name="settings_notifications_permission_missing">Notifications are disabled on this device. Allow them in the system settings to receive reminders.</string>
+    <string name="settings_quota_alert_title">Goal reached alert</string>
+    <string name="settings_quota_alert_desc">Celebrate with me once I reach my daily goal.</string>
+    <string name="settings_daily_goal_label">Daily study goal</string>
+    <string name="settings_daily_goal_value">%1$d min</string>
+    <string name="settings_reminder_time_label">Reminder time</string>
+    <string name="stats_study_time_title">Study time today</string>
+    <string name="stats_study_time_goal_progress">%1$d of %2$d minutes today</string>
+    <string name="stats_study_time_goal_reached">Daily goal reached with %1$d minutes</string>
+    <string name="stats_study_time_start">Start</string>
+    <string name="stats_study_time_pause">Pause</string>
+    <string name="stats_study_time_session">Session: %1$s</string>
+    <string name="stats_study_time_week_total">Last 7 days: %1$d min</string>
+    <string name="stats_study_time_goal_minutes">Goal: %1$d min</string>
+    <string name="stats_study_time_hours">%1$d h %2$d min</string>
+    <string name="stats_study_time_minutes">%1$d min</string>
+    <string name="stats_study_time_chart_desc">Study time over the last seven days, %1$d minutes in total</string>
+    <string name="notification_channel_name">Study time &amp; reminders</string>
+    <string name="notification_channel_desc">Daily study goal reminder and goal reached alerts</string>
+    <string name="notification_reminder_title">Time for Lernstein</string>
+    <string name="notification_reminder_text">%1$d minutes left until your daily goal – get started!</string>
+    <string name="notification_goal_reached_title">Daily goal reached</string>
+    <string name="notification_goal_reached_text">You studied for %1$d minutes today. Great job!</string>
 </resources>

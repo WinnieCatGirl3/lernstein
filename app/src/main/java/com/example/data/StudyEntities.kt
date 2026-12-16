@@ -72,6 +72,20 @@ data class DeckWithBricks(
     val bricks: List<LearningBrickEntity>
 )
 
+/**
+ * Aggregated study time per local calendar day.
+ *
+ * @property day local day key in `yyyy-MM-dd` format (primary key)
+ * @property totalSeconds accumulated study seconds for that day
+ * @property updatedAt last modification timestamp (epoch millis)
+ */
+@Entity(tableName = "daily_study_stats")
+data class DailyStudyStatEntity(
+    @PrimaryKey val day: String,
+    val totalSeconds: Long = 0L,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
 @Entity(tableName = "class_rooms")
 data class ClassRoomEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,

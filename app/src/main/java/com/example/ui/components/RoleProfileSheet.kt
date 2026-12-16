@@ -1,5 +1,10 @@
 package com.example.ui.components
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,6 +52,7 @@ import android.content.Context
 import android.widget.Toast
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -71,11 +77,14 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -109,7 +118,9 @@ import com.example.auth.linkGoogleAccount
 import com.example.auth.normalizeOidcProviderId
 import com.example.auth.resolveFirebaseAuthCallbackUrl
 import com.example.auth.signOut
+import androidx.core.app.NotificationManagerCompat
 import com.example.data.LearningFocusMode
+import com.example.data.NotificationSettingsConfig
 import com.example.data.UpdateSettingsConfig
 import com.example.data.UserPreferencesRepository
 import com.example.data.UserProfileConfig
@@ -119,6 +130,8 @@ import com.example.update.UpdateCheckResult
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
+import java.util.Locale
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -142,6 +155,11 @@ fun RoleProfileSheetContent(
     canExportBackup: Boolean = false,
     appLanguage: String = "de",
     onAppLanguageChange: (String) -> Unit = {},
+    notificationSettings: NotificationSettingsConfig = NotificationSettingsConfig(),
+    onNotificationsEnabledChange: (Boolean) -> Unit = {},
+    onDailyGoalMinutesChange: (Int) -> Unit = {},
+    onQuotaAlertEnabledChange: (Boolean) -> Unit = {},
+    onReminderTimeChange: (hour: Int, minute: Int) -> Unit = { _, _ -> },
     onClose: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -804,7 +822,12 @@ fun RoleProfileSheetContent(
                 onImportBackup = onImportBackup,
                 canExportBackup = canExportBackup,
                 appLanguage = profile.appLanguage,
-                onAppLanguageChange = onAppLanguageChange
+                onAppLanguageChange = onAppLanguageChange,
+                notificationSettings = notificationSettings,
+                onNotificationsEnabledChange = onNotificationsEnabledChange,
+                onDailyGoalMinutesChange = onDailyGoalMinutesChange,
+                onQuotaAlertEnabledChange = onQuotaAlertEnabledChange,
+                onReminderTimeChange = onReminderTimeChange
             )
         }
 
@@ -823,6 +846,7 @@ fun RoleProfileSheetContent(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsTabContent(
     isAdmin: Boolean,
@@ -837,7 +861,12 @@ private fun SettingsTabContent(
     onImportBackup: (() -> Unit)?,
     canExportBackup: Boolean,
     appLanguage: String,
-    onAppLanguageChange: (String) -> Unit
+    onAppLanguageChange: (String) -> Unit,
+    notificationSettings: NotificationSettingsConfig = NotificationSettingsConfig(),
+    onNotificationsEnabledChange: (Boolean) -> Unit = {},
+    onDailyGoalMinutesChange: (Int) -> Unit = {},
+    onQuotaAlertEnabledChange: (Boolean) -> Unit = {},
+    onReminderTimeChange: (hour: Int, minute: Int) -> Unit = { _, _ -> }
 ) {
     var repoInput by rememberSaveable(updateSettings.githubRepo) {
         mutableStateOf(updateSettings.githubRepo)
@@ -913,6 +942,15 @@ private fun SettingsTabContent(
                 }
             }
         }
+        // 0b. Notifications & daily study quota Card
+        NotificationSettingsCard(
+            settings = notificationSettings,
+            onNotificationsEnabledChange = onNotificationsEnabledChange,
+            onDailyGoalMinutesChange = onDailyGoalMinutesChange,
+            onQuotaAlertEnabledChange = onQuotaAlertEnabledChange,
+            onReminderTimeChange = onReminderTimeChange
+        )
+
         // 1. App-Version Card
         Card(
             shape = RoundedCornerShape(22.dp),
@@ -1668,6 +1706,224 @@ private fun SettingsTabContent(
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NotificationSettingsCard(
+    settings: NotificationSettingsConfig,
+    onNotificationsEnabledChange: (Boolean) -> Unit,
+    onDailyGoalMinutesChange: (Int) -> Unit,
+    onQuotaAlertEnabledChange: (Boolean) -> Unit,
+    onReminderTimeChange: (hour: Int, minute: Int) -> Unit
+) {
+    val context = LocalContext.current
+    var notificationsAllowed by remember {
+        mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled())
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notificationsAllowed = granted ||
+            NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+    var showTimePicker by rememberSaveable { mutableStateOf(false) }
+
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_notifications_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Notifications,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = stringResource(R.string.settings_notifications_section),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = stringResource(R.string.settings_notifications_reminder_title),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_notifications_reminder_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = settings.notificationsEnabled,
+                    onCheckedChange = { enable ->
+                        onNotificationsEnabledChange(enable)
+                        if (enable &&
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            !notificationsAllowed
+                        ) {
+                            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    },
+                    modifier = Modifier.testTag("notifications_switch")
+                )
+            }
+
+            if (settings.notificationsEnabled && !notificationsAllowed) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("notifications_permission_missing")
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_notifications_permission_missing),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_daily_goal_label),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_daily_goal_value, settings.dailyGoalMinutes),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Slider(
+                    value = settings.dailyGoalMinutes.toFloat().coerceIn(5f, 180f),
+                    onValueChange = { onDailyGoalMinutesChange(it.roundToInt()) },
+                    valueRange = 5f..180f,
+                    steps = 34,
+                    modifier = Modifier.testTag("daily_goal_slider")
+                )
+            }
+
+            if (settings.notificationsEnabled) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = stringResource(R.string.settings_quota_alert_title),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_quota_alert_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = settings.quotaAlertEnabled,
+                        onCheckedChange = onQuotaAlertEnabledChange,
+                        modifier = Modifier.testTag("quota_alert_switch")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_reminder_time_label),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                        onClick = { showTimePicker = true },
+                        modifier = Modifier.testTag("reminder_time_button")
+                    ) {
+                        Text(
+                            text = String.format(
+                                Locale.getDefault(),
+                                "%02d:%02d",
+                                settings.reminderHour,
+                                settings.reminderMinute
+                            ),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showTimePicker) {
+        val timeState = rememberTimePickerState(
+            initialHour = settings.reminderHour,
+            initialMinute = settings.reminderMinute,
+            is24Hour = true
+        )
+        AlertDialog(
+            onDismissRequest = { showTimePicker = false },
+            title = { Text(stringResource(R.string.settings_reminder_time_label)) },
+            text = {
+                TimePicker(state = timeState)
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onReminderTimeChange(timeState.hour, timeState.minute)
+                        showTimePicker = false
+                    },
+                    modifier = Modifier.testTag("reminder_time_confirm")
+                ) {
+                    Text(stringResource(R.string.action_save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTimePicker = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
     }
 }
 

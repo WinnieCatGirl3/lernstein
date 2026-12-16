@@ -469,4 +469,31 @@
     <string name="quiz_words_counted">%1$d / %2$d Wörter</string>
     <string name="quiz_word_bank_toggle">Wort-Pool</string>
     <string name="quiz_order_undo">Rückgängig</string>
+    <!-- Daily study quota, timer & notifications -->
+    <string name="settings_notifications_section">Benachrichtigungen &amp; Lernziel</string>
+    <string name="settings_notifications_reminder_title">Tägliche Erinnerung</string>
+    <string name="settings_notifications_reminder_desc">Erinnere mich einmal pro Tag an mein Lernziel.</string>
+    <string name="settings_notifications_permission_missing">Benachrichtigungen sind auf diesem Gerät deaktiviert. Erlaube sie in den Systemeinstellungen, um Erinnerungen zu erhalten.</string>
+    <string name="settings_quota_alert_title">Hinweis beim Lernziel</string>
+    <string name="settings_quota_alert_desc">Sobald ich mein Tagesziel erreicht habe, gratuliere mir.</string>
+    <string name="settings_daily_goal_label">Tägliches Lernziel</string>
+    <string name="settings_daily_goal_value">%1$d Min</string>
+    <string name="settings_reminder_time_label">Erinnerungszeit</string>
+    <string name="stats_study_time_title">Lernzeit heute</string>
+    <string name="stats_study_time_goal_progress">Heute %1$d von %2$d Minuten</string>
+    <string name="stats_study_time_goal_reached">Tagesziel mit %1$d Minuten erreicht</string>
+    <string name="stats_study_time_start">Starten</string>
+    <string name="stats_study_time_pause">Pause</string>
+    <string name="stats_study_time_session">Sitzung: %1$s</string>
+    <string name="stats_study_time_week_total">Letzte 7 Tage: %1$d Min</string>
+    <string name="stats_study_time_goal_minutes">Ziel: %1$d Min</string>
+    <string name="stats_study_time_hours">%1$d Std %2$d Min</string>
+    <string name="stats_study_time_minutes">%1$d Min</string>
+    <string name="stats_study_time_chart_desc">Lernzeit der letzten sieben Tage, insgesamt %1$d Minuten</string>
+    <string name="notification_channel_name">Lernzeit &amp; Erinnerungen</string>
+    <string name="notification_channel_desc">Tägliche Erinnerung ans Lernziel und Hinweise auf das erreichte Tagesziel</string>
+    <string name="notification_reminder_title">Zeit für Lernstein</string>
+    <string name="notification_reminder_text">Noch %1$d Minuten bis zu deinem Tagesziel – leg los!</string>
+    <string name="notification_goal_reached_title">Tagesziel erreicht</string>
+    <string name="notification_goal_reached_text">Du hast heute %1$d Minuten gelernt. Stark gemacht!</string>
 </resources>
