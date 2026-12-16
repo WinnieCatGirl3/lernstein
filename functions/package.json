@@ -1,0 +1,12 @@
+{
+  "name": "lernstein-auth-roles",
+  "description": "Überträgt Keycloak-Rollen (realm_access.roles) in Firebase Custom Claims",
+  "private": true,
+  "main": "index.js",
+  "engines": {
+    "node": "20"
+  },
+  "dependencies": {
+    "firebase-functions": "6.1.0"
+  }
+}

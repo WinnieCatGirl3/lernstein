@@ -1,3 +1,7 @@
+// Lernstein Firestore Rules
+// Deploy-Ziel: firebase.json -> database ai-studio-android-lernstei-bf42d7d0-6904-4757-b678-c95338fb7de7
+// Stand 16.12.2026. Hinweis: Regeln sind keine Filter – Teacher-Queries in
+// studentProgress müssen zusätzlich teacherId == auth.uid enthalten.
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
