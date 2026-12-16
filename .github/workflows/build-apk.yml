@@ -221,7 +221,7 @@ jobs:
           fi
 
           if ! "${BUILD_CMD[@]}" $GRADLE_ARGS 2>&1 | tee /tmp/lernstein-build.log; then
-            grep -E '^e: |^error:|FAILURE:|What went wrong|^> ' /tmp/lernstein-build.log \
+            grep -E '^e: |^error:|FAILURE:|What went wrong|Caused by:' /tmp/lernstein-build.log \
               | head -30 \
               | while IFS= read -r line; do echo "::error::$line"; done
             exit 1
