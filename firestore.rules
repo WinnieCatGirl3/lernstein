@@ -66,7 +66,7 @@ service cloud.firestore {
       return data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
              data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 80 &&
              data.email is string && data.email.size() > 0 && data.email.size() <= 120 &&
-             (data.role == 'student' || data.role == 'teacher' || data.role == 'admin') &&
+             (data.role == 'student' || data.role == 'teacher' || data.role == 'admin' || data.role == 'language_learner') &&
              (!('schoolDomain' in data) || (data.schoolDomain is string && data.schoolDomain.size() <= 120)) &&
              (!('schoolClass' in data) || (data.schoolClass is string && data.schoolClass.size() <= 60)) &&
              (!('learningFocus' in data) || (data.learningFocus in ['balanced', 'exam', 'step_by_step']));
@@ -101,6 +101,9 @@ service cloud.firestore {
              data.teacherId is string && data.teacherId.size() > 0 && data.teacherId.size() <= 128 &&
              data.title is string && data.title.size() > 0 && data.title.size() <= 120 &&
              data.subject is string && data.subject.size() > 0 && data.subject.size() <= 60 &&
+             (!('deckKind' in data) || (data.deckKind is string && data.deckKind.size() <= 40)) &&
+             (!('targetLanguage' in data) || (data.targetLanguage is string && data.targetLanguage.size() <= 10)) &&
+             (!('languageLevel' in data) || (data.languageLevel is string && data.languageLevel.size() <= 10)) &&
              data.bricks is list && data.bricks.size() <= 100 &&
              (data.bricks.size() == 0 || data.bricks[0] is map);
     }
@@ -119,6 +122,11 @@ service cloud.firestore {
              data.title is string && data.title.size() > 0 && data.title.size() <= 120 &&
              data.subject is string && data.subject.size() > 0 && data.subject.size() <= 60 &&
              (!('sourceNote' in data) || (data.sourceNote is string && data.sourceNote.size() <= 1000)) &&
+             (!('sourceLanguage' in data) || (data.sourceLanguage is string && data.sourceLanguage.size() <= 10)) &&
+             (!('translationsJson' in data) || (data.translationsJson is string && data.translationsJson.size() <= 200000)) &&
+             (!('deckKind' in data) || (data.deckKind is string && data.deckKind.size() <= 40)) &&
+             (!('targetLanguage' in data) || (data.targetLanguage is string && data.targetLanguage.size() <= 10)) &&
+             (!('languageLevel' in data) || (data.languageLevel is string && data.languageLevel.size() <= 10)) &&
              data.brickCount is int && data.brickCount >= 0 &&
              data.masteredCount is int && data.masteredCount >= 0;
     }
@@ -131,7 +139,12 @@ service cloud.firestore {
              data.summary is string && data.summary.size() > 0 && data.summary.size() <= 1000 &&
              data.mastered is bool &&
              (data.difficulty in ['easy', 'medium', 'hard']) &&
-             (!('helpTip' in data) || (data.helpTip is string && data.helpTip.size() <= 1000));
+             (!('helpTip' in data) || (data.helpTip is string && data.helpTip.size() <= 1000)) &&
+             (!('targetPhrase' in data) || (data.targetPhrase is string && data.targetPhrase.size() <= 300)) &&
+             (!('nativeTranslation' in data) || (data.nativeTranslation is string && data.nativeTranslation.size() <= 300)) &&
+             (!('pronunciation' in data) || (data.pronunciation is string && data.pronunciation.size() <= 200)) &&
+             (!('exampleSentence' in data) || (data.exampleSentence is string && data.exampleSentence.size() <= 500)) &&
+             (!('exampleTranslation' in data) || (data.exampleTranslation is string && data.exampleTranslation.size() <= 500));
     }
 
     // --- Users Collection ---
@@ -146,6 +159,7 @@ service cloud.firestore {
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        (incoming().role == 'student' ||
+                        incoming().role == 'language_learner' ||
                         (incoming().role == 'teacher' && hasTeacherClaim()) ||
                         (incoming().role == 'admin' && hasAdminClaim())) &&
                        isValidUserProfile(incoming());
@@ -157,6 +171,9 @@ service cloud.firestore {
                        isValidUserProfile(incoming()) &&
                        (
                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'schoolDomain', 'schoolClass', 'learningFocus', 'updatedAt']) ||
+                         ((incoming().role == 'student' || incoming().role == 'language_learner') &&
+                          (existing().role == 'student' || existing().role == 'language_learner') &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'schoolDomain', 'schoolClass', 'learningFocus', 'updatedAt'])) ||
                          (hasTeacherClaim() && incoming().role == 'teacher' &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'schoolDomain', 'schoolClass', 'learningFocus', 'updatedAt'])) ||
                          (hasAdminClaim() && incoming().role == 'admin' &&
@@ -174,7 +191,7 @@ service cloud.firestore {
                          incoming().userId == userId &&
                          incoming().deckId == deckId &&
                          incoming().keys().hasAll(['userId', 'deckId', 'title', 'subject', 'brickCount', 'masteredCount', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'deckId', 'title', 'subject', 'sourceNote', 'brickCount', 'masteredCount', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'deckId', 'title', 'subject', 'sourceNote', 'sourceLanguage', 'translationsJson', 'deckKind', 'targetLanguage', 'languageLevel', 'brickCount', 'masteredCount', 'createdAt', 'updatedAt']) &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidStudyDeck(incoming());
@@ -185,7 +202,7 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidStudyDeck(incoming()) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'sourceNote', 'brickCount', 'masteredCount', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'sourceNote', 'sourceLanguage', 'translationsJson', 'deckKind', 'targetLanguage', 'languageLevel', 'brickCount', 'masteredCount', 'updatedAt']);
 
         allow delete: if isOwner(userId);
 
@@ -198,7 +215,7 @@ service cloud.firestore {
                            incoming().deckId == deckId &&
                            incoming().brickId == brickId &&
                            incoming().keys().hasAll(['brickId', 'deckId', 'stepNumber', 'title', 'summary', 'mastered', 'difficulty', 'createdAt', 'updatedAt']) &&
-                           incoming().keys().hasOnly(['brickId', 'deckId', 'stepNumber', 'title', 'summary', 'mastered', 'difficulty', 'helpTip', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['brickId', 'deckId', 'stepNumber', 'title', 'summary', 'mastered', 'difficulty', 'helpTip', 'targetPhrase', 'nativeTranslation', 'pronunciation', 'exampleSentence', 'exampleTranslation', 'createdAt', 'updatedAt']) &&
                            incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                            incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                            isValidStudyBrick(incoming());
@@ -209,7 +226,7 @@ service cloud.firestore {
                            incoming().createdAt == existing().createdAt &&
                            incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                            isValidStudyBrick(incoming()) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['stepNumber', 'title', 'summary', 'mastered', 'difficulty', 'helpTip', 'updatedAt']);
+                           incoming().diff(existing()).affectedKeys().hasOnly(['stepNumber', 'title', 'summary', 'mastered', 'difficulty', 'helpTip', 'targetPhrase', 'nativeTranslation', 'pronunciation', 'exampleSentence', 'exampleTranslation', 'updatedAt']);
 
           allow delete: if isOwner(userId);
         }
@@ -289,7 +306,7 @@ service cloud.firestore {
                          incoming().teacherId == request.auth.uid &&
                          get(/databases/$(database)/documents/classrooms/$(classId)).data.teacherId == request.auth.uid &&
                          incoming().keys().hasAll(['deckCloudId', 'classId', 'teacherId', 'title', 'subject', 'bricks', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['deckCloudId', 'classId', 'teacherId', 'title', 'subject', 'bricks', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['deckCloudId', 'classId', 'teacherId', 'title', 'subject', 'deckKind', 'targetLanguage', 'languageLevel', 'bricks', 'createdAt', 'updatedAt']) &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidSharedDeck(incoming());
@@ -303,7 +320,7 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidSharedDeck(incoming()) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'bricks', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'deckKind', 'targetLanguage', 'languageLevel', 'bricks', 'updatedAt']);
 
         allow delete: if isSignedIn() &&
                          isValidId(deckCloudId) &&
