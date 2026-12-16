@@ -39,6 +39,9 @@ service cloud.firestore {
       );
     }
 
+    // Lehrer ohne Functions (Spark): Claim ODER serverseitig gesetztes users-Dokument.
+    // Admin bleibt bewusst nur als Claim (manuell per Admin SDK), damit Schüler
+    // sich nicht selbst hochstufen können.
     function isVerifiedTeacher() {
       return isSignedIn() && (
         hasTeacherClaim() ||

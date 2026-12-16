@@ -1,0 +1,19 @@
+{
+  "name": "lernstein-firebase-claims",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Setzt Firebase Custom Claims ohne Cloud Functions (Spark-kompatibel)",
+  "scripts": {
+    "set-role": "node set-firebase-role.mjs"
+  },
+  "dependencies": {
+    "firebase-admin": "13.4.0"
+  },
+  "overrides": {
+    "@firebase/database-compat": "2.0.0",
+    "@firebase/database": "1.0.9",
+    "@firebase/component": "0.6.10",
+    "@firebase/util": "1.10.1"
+  }
+}

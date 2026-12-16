@@ -19,5 +19,6 @@ debug.keystore
 my-upload-key.jks
 *.jks
 functions/node_modules/
+scripts/claims/node_modules/
 .android-preview/
 *-debug.log

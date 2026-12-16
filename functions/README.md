@@ -1,30 +1,48 @@
-# Lernstein Blocking Function
+# Lernstein Blocking Function (optional, aktuell NICHT aktiv)
 
-Setzt beim Keycloak-Login Firebase Custom Claims aus den realm roles:
+> **Wichtig:** Das Projekt läuft auf dem **Spark-Tarif**. Cloud Functions – und damit
+> auch Blocking Functions – setzen den **Blaze-Tarif** voraus. Dieses Verzeichnis
+> ist deshalb **nicht** in `firebase.json` registriert und wird nicht deployt.
+
+Die Function ist nur für den Fall aufbewahrt, dass später doch auf Blaze
+gewechselt wird. Sie setzt beim Keycloak-Login Firebase Custom Claims aus den
+Realm-Rollen:
 
 - `lernstein-admin` / `admin` → `role = "admin"`
 - `teacher` / `lehrer` → `role = "teacher"`
 - sonst → `role = "student"`
 
-Andere Provider (inkl. verknüpfter Google-Accounts) werden **nicht** verändert; vorhandene Claims bleiben erhalten.
+Andere Provider (inkl. verknüpfter Google-Accounts) werden **nicht** verändert;
+vorhandene Claims bleiben erhalten.
 
-## Vorbereitung in der Firebase Console
+## Ohne Blaze (aktueller Stand)
 
-1. Authentication → Settings → **Blocking functions**: Weitergabe der **ID-Tokens/Claims** aktivieren.
-2. Identity Platform / Blaze-Tarif muss aktiv sein (für generisches OIDC ohnehin nötig).
+- `firestore.rules` funktioniert auf Spark und wird deployt mit
+  `firebase deploy --only firestore:rules`.
+- Lehrer-Rechte kommen aus `users/{uid}.role` (von einem Admin in der Firebase
+  Konsole gesetzt) oder aus dem Custom Claim.
+- Admin-Rechte kommen aus dem Custom Claim `role=admin` und werden mit dem
+  Admin-SDK-Skript under `scripts/claims/` gesetzt.
 
-## Deploy
+## Nur bei späterem Blaze-Wechsel
 
-```bash
-cd /pfad/zu/lernstein/functions
-npm install
-cd ..
-firebase deploy --only functions,firestore:rules
+```json
+// firebase.json ergänzen:
+"functions": { "source": "functions" }
 ```
 
-Danach müssen sich die Nutzer neu anmelden, damit die Claims im ID-Token ankommen.
+```bash
+cd functions
+npm install
+cd ..
+firebase deploy --only functions
+```
+
+Zusätzlich: Authentication → Settings → Blocking functions → Weitergabe der
+**ID-Tokens/Claims** aktivieren. Danach müssen sich die Nutzer neu anmelden.
 
 ## Widerruf
 
-Beim nächsten OIDC-Login werden die Claims neu berechnet. Ein in Firestore gespiegelter
-`role`-Wert bleibt bestehen und muss separat zurückgesetzt werden.
+Ohne Blocking Function werden Claims nicht automatisch neu berechnet. Zum
+Entzug der Rechte `scripts/claims/set-firebase-role.mjs` mit `student` aufrufen
+und zusätzlich `users/{uid}.role` in Firestore auf `student` setzen.
