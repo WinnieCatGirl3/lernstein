@@ -212,19 +212,11 @@ jobs:
             GRADLE_TASK="assembleDebug"
           fi
 
-          set -o pipefail
           if [ -f ./gradlew ]; then
             chmod +x ./gradlew
-            BUILD_CMD=(./gradlew "$GRADLE_TASK")
+            ./gradlew "$GRADLE_TASK" $GRADLE_ARGS
           else
-            BUILD_CMD=(gradle "$GRADLE_TASK")
-          fi
-
-          if ! "${BUILD_CMD[@]}" $GRADLE_ARGS 2>&1 | tee /tmp/lernstein-build.log; then
-            grep -E '^e: |^error:|FAILURE:|What went wrong|Caused by:' /tmp/lernstein-build.log \
-              | head -30 \
-              | while IFS= read -r line; do echo "::error::$line"; done
-            exit 1
+            gradle "$GRADLE_TASK" $GRADLE_ARGS
           fi
 
           RAW_APK_PATH="${{ steps.signing.outputs.raw_apk_path }}"

@@ -245,8 +245,9 @@ suspend fun linkGoogleAccount(
             // Reload ist nur kosmetisch; die Verknüpfung selbst ist bereits erfolgt.
         }
 
-        val linkedEmail = googleCredential.email?.takeIf { it.isNotBlank() }
-            ?: linkResult.user?.email.orEmpty()
+        // googleid 1.1.1 exposes no email property; the Firebase user record is
+        // authoritative for the address shown in the UI.
+        val linkedEmail = linkResult.user?.email.orEmpty()
         Log.i(TAG, "Google-Konto verknüpft: uid=${linkResult.user?.uid}")
         Result.success(linkedEmail)
     } catch (e: CancellationException) {
