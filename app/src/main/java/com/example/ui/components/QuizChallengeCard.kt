@@ -1,15 +1,18 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -17,18 +20,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Reorder
+import androidx.compose.material.icons.rounded.Undo
+import androidx.compose.material.icons.rounded.ViewModule
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -48,6 +58,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ai.QuizQuestionType
@@ -71,6 +82,8 @@ fun QuizChallengeCard(
     var selectedTileIds by remember(question, attemptKey) { mutableStateOf<List<Int>>(emptyList()) }
     var typedInput by remember(question, attemptKey) { mutableStateOf("") }
     var showHint by remember(question, attemptKey) { mutableStateOf(false) }
+    var orderModeIsTyping by remember(question, attemptKey) { mutableStateOf(false) }
+    var showWordBankInTypedMode by remember(question, attemptKey) { mutableStateOf(false) }
 
     val typeBadgeLabel = when (question.type) {
         QuizQuestionType.MULTIPLE_CHOICE -> stringResource(R.string.quiz_type_multiple_choice)
@@ -100,6 +113,7 @@ fun QuizChallengeCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // Header Row: Type badge + Mode Switcher / Hint Button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -128,33 +142,74 @@ fun QuizChallengeCard(
                     }
                 }
 
-                if (question.hint.isNotBlank() && question.type != QuizQuestionType.MULTIPLE_CHOICE && !isAnswered) {
-                    TextButton(
-                        onClick = { showHint = !showHint },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("${testTagPrefix}_hint_toggle")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lightbulb,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    // Mode toggle for ORDER_TILES: Box-assembly vs Direct Typing
+                    if (question.type == QuizQuestionType.ORDER_TILES && !isAnswered) {
+                        FilterChip(
+                            selected = !orderModeIsTyping,
+                            onClick = { orderModeIsTyping = false },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.ViewModule,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            },
+                            label = { Text(stringResource(R.string.quiz_mode_boxes), style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("${testTagPrefix}_mode_boxes")
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.quiz_show_hint),
-                            style = MaterialTheme.typography.labelSmall
+                        FilterChip(
+                            selected = orderModeIsTyping,
+                            onClick = { orderModeIsTyping = true },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Keyboard,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            },
+                            label = { Text(stringResource(R.string.quiz_mode_typing), style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("${testTagPrefix}_mode_typing")
                         )
+                    }
+
+                    if (question.hint.isNotBlank() && question.type != QuizQuestionType.MULTIPLE_CHOICE && !isAnswered) {
+                        TextButton(
+                            onClick = { showHint = !showHint },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("${testTagPrefix}_hint_toggle")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lightbulb,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.quiz_show_hint),
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
                     }
                 }
             }
 
+            // Question Prompt
             Text(
                 text = "$questionNumber. ${question.prompt}",
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface
             )
 
+            // Hint Callout
             AnimatedVisibility(visible = showHint && question.hint.isNotBlank()) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -243,70 +298,271 @@ fun QuizChallengeCard(
                         question.shuffledTiles.firstOrNull { it.id == id }
                     }
                     val availableTiles = question.shuffledTiles.filter { it.id !in selectedTileIds }
+                    val totalSlots = question.orderedTokens.size
 
-                    // Assembly Dropzone
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = when {
-                            isAnswered && isSolvedCorrectly -> brickColors.masteredFill.copy(alpha = 0.7f)
-                            isAnswered && !isSolvedCorrectly -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
-                            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-                        },
-                        border = BorderStroke(
-                            1.dp,
-                            when {
-                                isAnswered && isSolvedCorrectly -> brickColors.masteredBevel
-                                isAnswered && !isSolvedCorrectly -> MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
-                                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+                    if (orderModeIsTyping) {
+                        // Sentence Typing Mode
+                        Text(
+                            text = stringResource(R.string.quiz_type_sentence_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        val submitSentenceTyped = {
+                            if (!isAnswered && typedInput.isNotBlank()) {
+                                onSubmitOutcome(isSentenceMatch(typedInput, question.orderedTokens, question.acceptedAnswers))
                             }
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("${testTagPrefix}_order_zone")
-                    ) {
-                        if (selectedTiles.isEmpty()) {
-                            Text(
-                                text = stringResource(R.string.quiz_order_placeholder),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(12.dp)
-                            )
-                        } else {
-                            FlowRow(
+                        }
+                        OutlinedTextField(
+                            value = typedInput,
+                            onValueChange = { if (!isAnswered) typedInput = it },
+                            enabled = !isAnswered,
+                            singleLine = false,
+                            maxLines = 3,
+                            shape = RoundedCornerShape(12.dp),
+                            placeholder = { Text(stringResource(R.string.quiz_typed_placeholder)) },
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Sentences,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(onDone = { submitSentenceTyped() }),
+                            supportingText = {
+                                val wordCount = typedInput.trim().split(Regex("\\s+")).filter { it.isNotBlank() }.size
+                                Text(stringResource(R.string.quiz_words_counted, wordCount, totalSlots))
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("${testTagPrefix}_sentence_typing_input")
+                        )
+                        if (!isAnswered) {
+                            Button(
+                                onClick = submitSentenceTyped,
+                                enabled = typedInput.isNotBlank(),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("${testTagPrefix}_submit_sentence_typing_button")
                             ) {
-                                selectedTiles.forEach { tile ->
+                                Text(stringResource(R.string.quiz_check_answer))
+                            }
+                        }
+                    } else {
+                        // Drag & Drop / Slot Boxes Mode
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = when {
+                                isAnswered && isSolvedCorrectly -> brickColors.masteredFill.copy(alpha = 0.7f)
+                                isAnswered && !isSolvedCorrectly -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+                                else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                when {
+                                    isAnswered && isSolvedCorrectly -> brickColors.masteredBevel
+                                    isAnswered && !isSolvedCorrectly -> MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
+                                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("${testTagPrefix}_order_zone")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                // Designate Slot Boxes (1 to totalSlots)
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    for (slotIdx in 0 until totalSlots) {
+                                        val isFilled = slotIdx < selectedTiles.size
+                                        if (isFilled) {
+                                            val tile = selectedTiles[slotIdx]
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.primaryContainer,
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                                                modifier = Modifier.testTag("${testTagPrefix}_slot_box_$slotIdx")
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(4.dp),
+                                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                                                        ) {
+                                                            Text(
+                                                                text = "${slotIdx + 1}",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                                            )
+                                                        }
+                                                        Text(
+                                                            text = tile.text,
+                                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                                        )
+                                                    }
+
+                                                    if (!isAnswered) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                                        ) {
+                                                            if (slotIdx > 0) {
+                                                                IconButton(
+                                                                    onClick = {
+                                                                        val mutable = selectedTileIds.toMutableList()
+                                                                        val temp = mutable[slotIdx]
+                                                                        mutable[slotIdx] = mutable[slotIdx - 1]
+                                                                        mutable[slotIdx - 1] = temp
+                                                                        selectedTileIds = mutable
+                                                                    },
+                                                                    modifier = Modifier
+                                                                        .size(32.dp)
+                                                                        .minimumInteractiveComponentSize()
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                                                        contentDescription = stringResource(R.string.quiz_slot_move_left),
+                                                                        tint = MaterialTheme.colorScheme.primary,
+                                                                        modifier = Modifier.size(16.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                            IconButton(
+                                                                onClick = {
+                                                                    selectedTileIds = selectedTileIds.filterNot { it == tile.id }
+                                                                },
+                                                                modifier = Modifier
+                                                                    .size(32.dp)
+                                                                    .minimumInteractiveComponentSize()
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Rounded.Close,
+                                                                    contentDescription = stringResource(R.string.quiz_slot_remove),
+                                                                    tint = MaterialTheme.colorScheme.error,
+                                                                    modifier = Modifier.size(16.dp)
+                                                                )
+                                                            }
+                                                            if (slotIdx < selectedTiles.lastIndex) {
+                                                                IconButton(
+                                                                    onClick = {
+                                                                        val mutable = selectedTileIds.toMutableList()
+                                                                        val temp = mutable[slotIdx]
+                                                                        mutable[slotIdx] = mutable[slotIdx + 1]
+                                                                        mutable[slotIdx + 1] = temp
+                                                                        selectedTileIds = mutable
+                                                                    },
+                                                                    modifier = Modifier
+                                                                        .size(32.dp)
+                                                                        .minimumInteractiveComponentSize()
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                                                        contentDescription = stringResource(R.string.quiz_slot_move_right),
+                                                                        tint = MaterialTheme.colorScheme.primary,
+                                                                        modifier = Modifier.size(16.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            // Empty target slot box
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                                                modifier = Modifier.testTag("${testTagPrefix}_empty_slot_$slotIdx")
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        text = stringResource(R.string.quiz_slot_empty, slotIdx + 1),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Live sentence preview
+                                if (selectedTiles.isNotEmpty()) {
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable(enabled = !isAnswered) {
-                                                selectedTileIds = selectedTileIds.filterNot { it == tile.id }
-                                            }
+                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)),
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Text(
-                                                text = tile.text,
-                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                                            )
-                                            if (!isAnswered) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Close,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
-                                                    modifier = Modifier.size(14.dp)
+                                        Text(
+                                            text = stringResource(
+                                                R.string.quiz_sentence_preview,
+                                                selectedTiles.joinToString(" ") { it.text }
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Available word bank tiles
+                        if (!isAnswered) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = if (availableTiles.isNotEmpty()) {
+                                        stringResource(R.string.quiz_available_boxes_title, availableTiles.size)
+                                    } else {
+                                        stringResource(R.string.quiz_all_boxes_placed)
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                    color = if (availableTiles.isEmpty()) brickColors.masteredAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                if (availableTiles.isNotEmpty()) {
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        availableTiles.forEach { tile ->
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable {
+                                                        if (selectedTileIds.size < totalSlots) {
+                                                            selectedTileIds = selectedTileIds + tile.id
+                                                        }
+                                                    }
+                                                    .testTag("${testTagPrefix}_tile_${tile.id}")
+                                            ) {
+                                                Text(
+                                                    text = tile.text,
+                                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                                                 )
                                             }
                                         }
@@ -314,70 +570,55 @@ fun QuizChallengeCard(
                                 }
                             }
                         }
-                    }
 
-                    if (!isAnswered && availableTiles.isNotEmpty()) {
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            availableTiles.forEach { tile ->
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            selectedTileIds = selectedTileIds + tile.id
-                                        }
-                                        .testTag("${testTagPrefix}_tile_${tile.id}")
-                                ) {
-                                    Text(
-                                        text = tile.text,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (!isAnswered) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (selectedTileIds.isNotEmpty()) {
-                                OutlinedButton(
-                                    onClick = { selectedTileIds = emptyList() },
-                                    modifier = Modifier.minimumInteractiveComponentSize()
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Refresh,
-                                        contentDescription = stringResource(R.string.quiz_order_clear),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(stringResource(R.string.quiz_order_clear))
-                                }
-                            }
-                            Button(
-                                onClick = {
-                                    val assembled = selectedTiles.map { it.text }
-                                    onSubmitOutcome(assembled == question.orderedTokens)
-                                },
-                                enabled = selectedTileIds.size == question.orderedTokens.size,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("${testTagPrefix}_submit_order_button")
+                        // Bottom Actions for Boxes mode
+                        if (!isAnswered) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(stringResource(R.string.quiz_check_answer))
+                                if (selectedTileIds.isNotEmpty()) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            selectedTileIds = selectedTileIds.dropLast(1)
+                                        },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Undo,
+                                            contentDescription = stringResource(R.string.quiz_order_undo),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(stringResource(R.string.quiz_order_undo))
+                                    }
+                                    OutlinedButton(
+                                        onClick = { selectedTileIds = emptyList() },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = stringResource(R.string.quiz_order_clear),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(stringResource(R.string.quiz_order_clear))
+                                    }
+                                }
+                                Button(
+                                    onClick = {
+                                        val assembled = selectedTiles.map { it.text }
+                                        onSubmitOutcome(assembled == question.orderedTokens)
+                                    },
+                                    enabled = selectedTileIds.size == totalSlots,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("${testTagPrefix}_submit_order_button")
+                                ) {
+                                    Text(stringResource(R.string.quiz_check_answer))
+                                }
                             }
                         }
                     }
@@ -386,17 +627,84 @@ fun QuizChallengeCard(
                 QuizQuestionType.TYPED_ANSWER -> {
                     val submitTyped = {
                         if (!isAnswered && typedInput.isNotBlank()) {
-                            onSubmitOutcome(isTypedAnswerMatch(typedInput, question.acceptedAnswers))
+                            onSubmitOutcome(isSentenceMatch(typedInput, question.orderedTokens, question.acceptedAnswers))
                         }
                     }
+
+                    // Word pool hint toggle for learners who need spelling help
+                    if (!isAnswered && question.acceptedAnswers.isNotEmpty()) {
+                        val wordTokens = remember(question) {
+                            question.acceptedAnswers
+                                .flatMap { it.split(Regex("\\s+")) }
+                                .map { it.trim(',', '.', '!', '?', ';', ':', '¿', '¡') }
+                                .filter { it.isNotBlank() }
+                                .distinct()
+                                .shuffled()
+                        }
+                        if (wordTokens.size >= 2) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.quiz_type_sentence_label),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                TextButton(
+                                    onClick = { showWordBankInTypedMode = !showWordBankInTypedMode },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.quiz_word_bank_toggle),
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            }
+                            AnimatedVisibility(visible = showWordBankInTypedMode) {
+                                FlowRow(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    wordTokens.forEach { token ->
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable {
+                                                    typedInput = if (typedInput.isBlank()) token else "$typedInput $token"
+                                                }
+                                        ) {
+                                            Text(
+                                                text = token,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     OutlinedTextField(
                         value = typedInput,
                         onValueChange = { if (!isAnswered) typedInput = it },
                         enabled = !isAnswered,
-                        singleLine = true,
+                        singleLine = false,
+                        maxLines = 2,
                         shape = RoundedCornerShape(12.dp),
                         placeholder = { Text(stringResource(R.string.quiz_typed_placeholder)) },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Sentences,
+                            imeAction = ImeAction.Done
+                        ),
                         keyboardActions = KeyboardActions(onDone = { submitTyped() }),
                         modifier = Modifier
                             .fillMaxWidth()

@@ -456,4 +456,17 @@
     <string name="quiz_challenge_progress">%1$d/%2$d terminés · %3$d corrects</string>
     <string name="quiz_new_challenge">Nouveaux défis</string>
     <string name="language_hide_translation">Masquer</string>
+    <string name="quiz_mode_boxes">Boîtes</string>
+    <string name="quiz_mode_typing">Écrire</string>
+    <string name="quiz_slot_empty">Boîte %1$d</string>
+    <string name="quiz_slot_move_left">Vers la gauche</string>
+    <string name="quiz_slot_move_right">Vers la droite</string>
+    <string name="quiz_slot_remove">Retirer</string>
+    <string name="quiz_available_boxes_title">Boîtes de mots disponibles (%1$d restantes) :</string>
+    <string name="quiz_all_boxes_placed">✓ Toutes les boîtes sont placées – vérifie ta phrase !</string>
+    <string name="quiz_sentence_preview">Aperçu de la phrase : « %1$s »</string>
+    <string name="quiz_type_sentence_label">Écris la phrase complète :</string>
+    <string name="quiz_words_counted">%1$d / %2$d mots</string>
+    <string name="quiz_word_bank_toggle">Réserve de mots</string>
+    <string name="quiz_order_undo">Annuler</string>
 </resources>

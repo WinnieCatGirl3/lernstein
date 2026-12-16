@@ -98,3 +98,37 @@ fun isTypedAnswerMatch(userInput: String, acceptedAnswers: List<String>): Boolea
     }
 }
 
+fun isSentenceMatch(
+    userInput: String,
+    orderedTokens: List<String>,
+    acceptedAnswers: List<String> = emptyList()
+): Boolean {
+    val candidates = mutableListOf<String>()
+    if (orderedTokens.isNotEmpty()) {
+        candidates.add(orderedTokens.joinToString(" "))
+        candidates.add(
+            orderedTokens.joinToString(" ") { token ->
+                token.trim(',', '¿', '?', '¡', '!', '.', ';', ':', '„', '“', '"')
+            }
+        )
+    }
+    candidates.addAll(acceptedAnswers)
+    if (isTypedAnswerMatch(userInput, candidates)) return true
+
+    // Compare with punctuation completely collapsed to spaces
+    fun cleanSentence(text: String, stripDiacritics: Boolean): String {
+        val noPunctuation = text.replace(Regex("[,;¿¡\"'„“”?!.:]+"), " ")
+        return normalizeChallengeAnswer(noPunctuation, stripDiacritics)
+    }
+
+    val inputClean = cleanSentence(userInput, false)
+    val inputCleanAscii = cleanSentence(userInput, true)
+    if (inputClean.isBlank()) return false
+
+    return candidates.any { candidate ->
+        val candClean = cleanSentence(candidate, false)
+        val candCleanAscii = cleanSentence(candidate, true)
+        candClean.isNotBlank() && (inputClean == candClean || inputCleanAscii == candCleanAscii)
+    }
+}
+

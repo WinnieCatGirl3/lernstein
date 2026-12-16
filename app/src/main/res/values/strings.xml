@@ -456,4 +456,17 @@
     <string name="quiz_challenge_progress">%1$d/%2$d bearbeitet · %3$d richtig</string>
     <string name="quiz_new_challenge">Neue Aufgaben</string>
     <string name="language_hide_translation">Verbergen</string>
+    <string name="quiz_mode_boxes">Boxen</string>
+    <string name="quiz_mode_typing">Tippen</string>
+    <string name="quiz_slot_empty">Box %1$d</string>
+    <string name="quiz_slot_move_left">Nach links</string>
+    <string name="quiz_slot_move_right">Nach rechts</string>
+    <string name="quiz_slot_remove">Entfernen</string>
+    <string name="quiz_available_boxes_title">Verfügbare Wort-Boxen (%1$d übrig):</string>
+    <string name="quiz_all_boxes_placed">✓ Alle Boxen platziert – prüfe deinen Satz!</string>
+    <string name="quiz_sentence_preview">Satz-Vorschau: „%1$s“</string>
+    <string name="quiz_type_sentence_label">Schreibe den vollständigen Satz:</string>
+    <string name="quiz_words_counted">%1$d / %2$d Wörter</string>
+    <string name="quiz_word_bank_toggle">Wort-Pool</string>
+    <string name="quiz_order_undo">Rückgängig</string>
 </resources>

@@ -160,7 +160,7 @@ data class BrickQuizSet(
     }.toString()
 
     companion object {
-        const val CURRENT_QUIZ_VERSION = 2
+        const val CURRENT_QUIZ_VERSION = 3
 
         fun fromJsonString(
             jsonStr: String,
@@ -173,10 +173,16 @@ data class BrickQuizSet(
             if (questions.isEmpty()) {
                 throw IllegalStateException("No quiz questions found.")
             }
+            val rawVersion = json.optInt("version", defaultVersion)
+            val effectiveVersion = if (questions.isNotEmpty() && questions.all { it.type == QuizQuestionType.MULTIPLE_CHOICE }) {
+                1
+            } else {
+                rawVersion
+            }
             return BrickQuizSet(
                 questions = questions,
                 lang = json.optString("lang", fallbackLang).ifBlank { fallbackLang },
-                version = json.optInt("version", defaultVersion)
+                version = effectiveVersion
             )
         }
 

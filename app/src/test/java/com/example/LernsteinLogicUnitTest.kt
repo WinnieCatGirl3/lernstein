@@ -23,6 +23,7 @@ import com.example.data.UserRole
 import com.example.data.extractStudentBrickStates
 import com.example.data.resolveStudentBrickState
 import com.example.data.sanitizeCloudKey
+import com.example.ui.components.isSentenceMatch
 import com.example.ui.components.isTypedAnswerMatch
 import com.example.ui.components.shuffled
 import com.example.util.LocaleHelper
@@ -550,7 +551,7 @@ class LernsteinLogicUnitTest {
             lang = "de"
         )
         assertEquals(BrickQuizSet.CURRENT_QUIZ_VERSION, quiz.version)
-        assertEquals(2, BrickQuizSet.CURRENT_QUIZ_VERSION)
+        assertEquals(3, BrickQuizSet.CURRENT_QUIZ_VERSION)
         assertEquals(3, quiz.questions.size)
         assertEquals(QuizQuestionType.ORDER_TILES, quiz.questions[1].type)
         assertEquals(3, quiz.questions[1].orderedTokens.size)
@@ -567,6 +568,16 @@ class LernsteinLogicUnitTest {
             version = 1
         )
         assertTrue(legacyQuiz.version < BrickQuizSet.CURRENT_QUIZ_VERSION)
+    }
+
+    @Test
+    fun isSentenceMatch_validatesSentenceTypingWithAndWithoutPunctuation() {
+        val tokens = listOf("Buenos", "días,", "¿cómo", "está", "usted?")
+        assertTrue(isSentenceMatch("Buenos días, ¿cómo está usted?", tokens))
+        assertTrue(isSentenceMatch("buenos dias como esta usted", tokens))
+        assertTrue(isSentenceMatch("  Buenos dias, como esta usted?  ", tokens))
+        assertFalse(isSentenceMatch("Buenas noches", tokens))
+        assertFalse(isSentenceMatch("", tokens))
     }
 }
 
