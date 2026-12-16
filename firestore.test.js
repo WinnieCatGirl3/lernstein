@@ -110,6 +110,38 @@ test("Authenticated user: can create and update own profile, but cannot tamper o
     })
   );
 
+  // Allow creating and updating a profile with role: "language", but reject escalation to teacher/admin
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).set({
+      userId: BOB_UID,
+      displayName: "Bob Language",
+      email: "bob@language.de",
+      role: "language",
+      learningFocus: "step_by_step",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).update({
+      role: "language",
+      learningFocus: "balanced",
+      updatedAt: new Date(Date.now() - 350),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(BOB_UID).update({
+      role: "teacher",
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(BOB_UID).update({
+      role: "admin",
+      updatedAt: new Date(Date.now() - 250),
+    })
+  );
+
   await assertFails(aliceDb.collection("users").doc(BOB_UID).get());
 });
 

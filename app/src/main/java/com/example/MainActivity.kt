@@ -27,10 +27,10 @@ import com.example.data.UserProfileConfig
 import com.example.ui.LernsteinHomeScreen
 import com.example.ui.auth.AuthScreen
 import com.example.ui.theme.LernsteinTheme
+import com.example.util.LocaleHelper
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
-import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -49,20 +49,9 @@ class MainActivity : ComponentActivity() {
             val userProfile by prefs.userProfile.collectAsStateWithLifecycle(
                 initialValue = UserProfileConfig()
             )
-            val appLang = userProfile.appLanguage.lowercase().ifBlank { "de" }
-            val locale = remember(appLang) {
-                when (appLang) {
-                    "en" -> Locale.ENGLISH
-                    "fr" -> Locale.FRENCH
-                    "es" -> Locale("es", "ES")
-                    else -> Locale.GERMAN
-                }
-            }
-            val localizedConfig = remember(baseConfig, locale) {
-                Locale.setDefault(locale)
-                Configuration(baseConfig).apply {
-                    setLocale(locale)
-                }
+            val appLang = LocaleHelper.normalizeLanguage(userProfile.appLanguage)
+            val localizedConfig = remember(baseConfig, appLang) {
+                LocaleHelper.localizedConfiguration(baseConfig, appLang)
             }
             val localizedResources = remember(baseContext, localizedConfig) {
                 baseContext.createConfigurationContext(localizedConfig).resources

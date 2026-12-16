@@ -32,8 +32,8 @@ import org.json.JSONObject
 private const val TAG = "LernsteinAiService"
 private const val PRIMARY_MODEL = "gemini-4-hydrogen"
 private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val PRIMARY_TIMEOUT_MS = 35_000L
+private const val FALLBACK_TIMEOUT_MS = 45_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -55,13 +55,21 @@ data class ParsedBrick(
     val difficulty: Int,
     val orderIndex: Int,
     val brickType: BrickType = BrickType.THEORY,
-    val taskContext: String? = null
+    val taskContext: String? = null,
+    val targetPhrase: String? = null,
+    val nativeTranslation: String? = null,
+    val pronunciation: String? = null,
+    val exampleSentence: String? = null,
+    val exampleTranslation: String? = null
 )
 
 data class ParsedStudyDeck(
     val deckTitle: String,
     val subject: String,
-    val bricks: List<ParsedBrick>
+    val bricks: List<ParsedBrick>,
+    val deckKind: String = "STANDARD",
+    val targetLanguage: String = "",
+    val languageLevel: String = ""
 )
 
 data class QuizQuestion(
@@ -74,7 +82,7 @@ data class QuizQuestion(
 data class BrickHelpContent(
     val explanation: String,
     val mnemonic: String,
-    val lang: String = "de"
+    val lang: String = ""
 ) {
     fun toJsonString(): String = JSONObject().apply {
         put("explanation", explanation)
@@ -83,7 +91,7 @@ data class BrickHelpContent(
     }.toString()
 
     companion object {
-        fun fromJsonString(jsonStr: String, fallbackLang: String = "de"): BrickHelpContent {
+        fun fromJsonString(jsonStr: String, fallbackLang: String = ""): BrickHelpContent {
             val json = JSONObject(jsonStr)
             return BrickHelpContent(
                 explanation = json.getString("explanation"),
@@ -96,7 +104,7 @@ data class BrickHelpContent(
 
 data class BrickQuizSet(
     val questions: List<QuizQuestion>,
-    val lang: String = "de"
+    val lang: String = ""
 ) {
     fun toJsonString(): String = JSONObject().apply {
         val quizArray = JSONArray()
@@ -115,12 +123,12 @@ data class BrickQuizSet(
     }.toString()
 
     companion object {
-        fun fromJsonString(jsonStr: String, fallbackLang: String = "de"): BrickQuizSet {
+        fun fromJsonString(jsonStr: String, fallbackLang: String = ""): BrickQuizSet {
             val json = JSONObject(jsonStr)
             val quizArr = json.optJSONArray("quizQuestions") ?: JSONArray()
             val questions = parseQuizArray(quizArr)
             if (questions.isEmpty()) {
-                throw IllegalStateException("Keine Quizfragen gefunden.")
+                throw IllegalStateException("No quiz questions found.")
             }
             return BrickQuizSet(
                 questions = questions,
@@ -133,7 +141,7 @@ data class BrickQuizSet(
                 val json = JSONObject(jsonStr)
                 val quizArr = json.optJSONArray("quizQuestions") ?: return@runCatching null
                 val questions = parseQuizArray(quizArr)
-                val lang = json.optString("lang", "de").ifBlank { "de" }
+                val lang = json.optString("lang", "").trim()
                 if (questions.isEmpty()) null else BrickQuizSet(questions, lang = lang)
             }.getOrNull()
         }
@@ -161,7 +169,35 @@ data class BrickQuizInput(
     val title: String,
     val learningGoal: String,
     val brickType: BrickType,
-    val taskContext: String?
+    val taskContext: String?,
+    val targetPhrase: String? = null,
+    val nativeTranslation: String? = null,
+    val exampleSentence: String? = null
+)
+
+data class BrickTranslationInput(
+    val brickId: Long,
+    val title: String,
+    val learningGoal: String,
+    val taskContext: String?,
+    val targetPhrase: String? = null,
+    val nativeTranslation: String? = null,
+    val exampleTranslation: String? = null
+)
+
+data class TranslatedBrickItem(
+    val brickId: Long,
+    val title: String,
+    val learningGoal: String,
+    val taskContext: String?,
+    val nativeTranslation: String? = null,
+    val exampleTranslation: String? = null
+)
+
+data class TranslatedStudyDeck(
+    val deckTitle: String,
+    val subject: String,
+    val bricks: List<TranslatedBrickItem>
 )
 
 sealed interface MultimodalInput {
@@ -174,9 +210,12 @@ class LernsteinAiService {
     companion object {
         fun languageNameFor(code: String): String = when (code.lowercase()) {
             "en" -> "English"
-            "fr" -> "Français"
-            "es" -> "Español"
-            else -> "Deutsch"
+            "fr" -> "French"
+            "es" -> "Spanish"
+            "it" -> "Italian"
+            "pt" -> "Portuguese"
+            "ja" -> "Japanese"
+            else -> "German"
         }
 
         fun canDoPrefixFor(code: String): String = when (code.lowercase()) {
@@ -186,57 +225,233 @@ class LernsteinAiService {
             else -> "Ich kann"
         }
 
+        private fun defaultDeckTitleFor(code: String): String = when (code.lowercase()) {
+            "en" -> "Study Sheet"
+            "fr" -> "Fiche de révision"
+            "es" -> "Ficha de estudio"
+            else -> "Lernzettel"
+        }
+
+        private fun defaultSubjectFor(code: String): String = when (code.lowercase()) {
+            "en" -> "General"
+            "fr" -> "Général"
+            "es" -> "General"
+            else -> "Allgemein"
+        }
+
+        private fun sampleSubjectsFor(code: String): String = when (code.lowercase()) {
+            "en" -> "\"Biology\", \"Mathematics\", \"Computer Science\", \"History\""
+            "fr" -> "\"Biologie\", \"Mathématiques\", \"Informatique\", \"Histoire\""
+            "es" -> "\"Biología\", \"Matemáticas\", \"Informática\", \"Historia\""
+            else -> "\"Biologie\", \"Mathematik\", \"Informatik\", \"Geschichte\""
+        }
+
+        private fun localizedAiError(code: String, key: String, detail: String = ""): String {
+            return when (code.lowercase()) {
+                "en" -> when (key) {
+                    "min_page" -> "At least one page is required."
+                    "empty_deck" -> "The AI returned an empty response."
+                    "empty_help" -> "The AI did not return a study explanation."
+                    "empty_quiz" -> "The AI did not return any quiz questions."
+                    "empty_batch_quiz" -> "The AI did not return any batch quiz questions."
+                    "empty_translation" -> "The AI returned an empty translation."
+                    "no_bricks" -> "No learning bricks could be recognized from the uploaded material."
+                    "app_check" -> "Security check (App Check) failed: $detail"
+                    else -> detail
+                }
+                "fr" -> when (key) {
+                    "min_page" -> "Au moins une page est requise."
+                    "empty_deck" -> "L'IA a renvoyé une réponse vide."
+                    "empty_help" -> "L'IA n'a renvoyé aucune aide à l'étude."
+                    "empty_quiz" -> "L'IA n'a renvoyé aucune question de quiz."
+                    "empty_batch_quiz" -> "L'IA n'a renvoyé aucune question de quiz groupé."
+                    "empty_translation" -> "L'IA a renvoyé une traduction vide."
+                    "no_bricks" -> "Aucune brique d'apprentissage n'a pu être extraite du document."
+                    "app_check" -> "Échec de la vérification de sécurité (App Check) : $detail"
+                    else -> detail
+                }
+                "es" -> when (key) {
+                    "min_page" -> "Se requiere al menos una página."
+                    "empty_deck" -> "La IA devolvió una respuesta vacía."
+                    "empty_help" -> "La IA no devolvió ninguna ayuda de estudio."
+                    "empty_quiz" -> "La IA no devolvió ninguna pregunta de quiz."
+                    "empty_batch_quiz" -> "La IA no devolvió preguntas de quiz en lote."
+                    "empty_translation" -> "La IA devolvió una traducción vacía."
+                    "no_bricks" -> "No se pudieron extraer bloques de aprendizaje del material."
+                    "app_check" -> "Error de verificación de seguridad (App Check): $detail"
+                    else -> detail
+                }
+                else -> when (key) {
+                    "min_page" -> "Mindestens eine Seite ist erforderlich."
+                    "empty_deck" -> "Die KI hat eine leere Antwort zurückgegeben."
+                    "empty_help" -> "Die KI hat keine Lernhilfe zurückgegeben."
+                    "empty_quiz" -> "Die KI hat keine Quizfragen zurückgegeben."
+                    "empty_batch_quiz" -> "Die KI hat keine Batch-Quizfragen zurückgegeben."
+                    "empty_translation" -> "Die KI hat eine leere Übersetzung zurückgegeben."
+                    "no_bricks" -> "Es konnten keine Lern-Bausteine aus der Vorlage erkannt werden."
+                    "app_check" -> "Sicherheitsprüfung (App Check) fehlgeschlagen: $detail"
+                    else -> detail
+                }
+            }
+        }
+
         fun buildSheetAnalysisPrompt(
             pageCount: Int,
             existingSubjects: List<String>,
             subjectOverride: String?,
             materialKind: UploadMaterialKind,
-            profile: UserProfileConfig = UserProfileConfig()
+            profile: UserProfileConfig = UserProfileConfig(),
+            targetLanguageCode: String? = null
         ): String {
-            val subjectInstruction = when {
-                !subjectOverride.isNullOrBlank() ->
-                    "Ordne dieses Material zwingend dem Fach \"$subjectOverride\" zu (subject = \"$subjectOverride\")."
-                existingSubjects.isNotEmpty() ->
-                    "Bereits vorhandene Fächer des Nutzers: ${existingSubjects.joinToString(", ")}. Wenn der Inhalt zu einem dieser Fächer passt, verwende exakt denselben Fachnamen in \"subject\"; erstelle nur dann einen neuen Fachnamen (z. B. \"Biologie\", \"Mathematik\", \"Informatik\", \"Geschichte\"), wenn keines passt."
-                else ->
-                    "Bestimme das passende Schulfach oder Themengebiet (z. B. \"Biologie\", \"Mathematik\", \"Geschichte\", \"Informatik\")."
-            }
-
             val langCode = profile.appLanguage.lowercase().ifBlank { "de" }
             val langName = languageNameFor(langCode)
             val canDoPrefix = canDoPrefixFor(langCode)
+            val sampleSubjects = sampleSubjectsFor(langCode)
+            val cleanTargetLang = targetLanguageCode?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+
+            if (cleanTargetLang != null) {
+                val targetLangName = languageNameFor(cleanTargetLang)
+                val subjectRule = when {
+                    !subjectOverride.isNullOrBlank() ->
+                        "You MUST assign this material to the subject \"$subjectOverride\" (subject = \"$subjectOverride\")."
+                    else ->
+                        "Use the localized name of $targetLangName as \"subject\" in $langName (e.g., \"Spanisch\" / \"Spanish\")."
+                }
+                val sourceScope = if (pageCount > 1) "all $pageCount uploaded pages" else "the uploaded language worksheet or vocabulary photo"
+                val profileInstruction = buildProfileTailoringInstruction(profile)
+                return """
+Carefully analyze $sourceScope as a $targetLangName language learning unit for a learner whose interface language is $langName.
+Profile tailoring: $profileInstruction
+Extract 6 to 12 progressive vocabulary, phrase, or grammar bricks from the sheet.
+
+CRITICAL BILINGUAL RULES:
+- deckTitle: Short topic title strictly in $langName (max 5 words).
+- subject: $subjectRule
+- For each brick:
+  - targetPhrase: The exact word, expression, or grammar pattern to learn strictly in $targetLangName (preserved authentically!).
+  - title: Put the same concise $targetLangName expression here.
+  - nativeTranslation: Accurate meaning/translation strictly in $langName.
+  - pronunciation: Helpful phonetic hint or IPA/reading guide (or kana/romaji if applicable), or null if obvious.
+  - exampleSentence: One natural short example sentence strictly in $targetLangName using the phrase.
+  - exampleTranslation: Translation of exampleSentence strictly in $langName.
+  - learningGoal: One concise sentence strictly in $langName starting with "$canDoPrefix ..." describing when to use this phrase/rule.
+  - difficulty: 1 = foundation, 2 = core, 3 = advanced.
+  - orderIndex: Sequential integer starting at 1.
+  - brickType: "WORKSHEET" if it is a concrete sheet exercise, otherwise "THEORY".
+  - taskContext: Optional concise summary of any concrete exercise strictly in $langName.
+
+Respond exclusively in the defined JSON schema.
+""".trimIndent()
+            }
+
+            val subjectInstruction = when {
+                !subjectOverride.isNullOrBlank() ->
+                    "You MUST assign this material to the subject \"$subjectOverride\" (subject = \"$subjectOverride\")."
+                existingSubjects.isNotEmpty() ->
+                    "Existing user subjects: ${existingSubjects.joinToString(", ")}. If the content matches one of these subjects, reuse its exact name in \"subject\"; only create a new subject name in $langName (e.g. $sampleSubjects) if none fits."
+                else ->
+                    "Determine the matching school subject or topic area strictly in $langName (e.g. $sampleSubjects)."
+            }
 
             val kindInstruction = when (materialKind) {
                 UploadMaterialKind.THEORY_SHEET ->
-                    "Es handelt sich um einen Lernzettel mit Lernstoff. Erzeuge Wissens-Bausteine mit brickType = \"THEORY\"."
+                    "This is a study/summary sheet. Create knowledge bricks with brickType = \"THEORY\"."
                 UploadMaterialKind.WORKSHEET ->
-                    "Es handelt sich um ein Arbeitsblatt mit Aufgaben oder Übungen. Extrahiere die Aufgabenbereiche als konkrete Übungs-Bausteine mit brickType = \"WORKSHEET\", formuliere learningGoal als \"$canDoPrefix ...\"-Kompetenz (auf $langName) und speichere in taskContext eine knappe Zusammenfassung der konkreten Aufgabe vom Arbeitsblatt."
+                    "This is a worksheet with exercises or problems. Extract each task area as a practice brick with brickType = \"WORKSHEET\", write learningGoal as \"$canDoPrefix ...\" in $langName, and put a concise summary of the concrete worksheet task in taskContext (in $langName)."
                 UploadMaterialKind.MIXED ->
-                    "Die Seiten enthalten sowohl Lernzettel-Theorie als auch Arbeitsblatt-Aufgaben. Kennzeichne Theorie-Bausteine mit brickType = \"THEORY\" und Übungs-/Aufgaben-Bausteine vom Arbeitsblatt mit brickType = \"WORKSHEET\" (inklusive taskContext mit der konkreten Aufgabe)."
+                    "The pages contain both study notes and worksheet tasks. Label theory bricks with brickType = \"THEORY\" and worksheet tasks with brickType = \"WORKSHEET\" (including taskContext in $langName)."
             }
 
             val profileInstruction = buildProfileTailoringInstruction(profile)
+            val sourceScope = if (pageCount > 1) {
+                "all $pageCount uploaded pages"
+            } else {
+                "the uploaded document or photo"
+            }
 
             return """
-Analysiere ${if (pageCount > 1) "alle $pageCount hochgeladenen Seiten" else "das hochgeladene Dokument bzw. Foto"} sorgfältig als zusammengehöriges Thema.
+Carefully analyze $sourceScope as one cohesive topic.
 $kindInstruction
-Profil-Anpassung: $profileInstruction
-WICHTIGE SPRACHVORGABE: Generiere ALLE Ausgabefelder (deckTitle, brick.title, learningGoal als "$canDoPrefix ...", taskContext) konsequent in folgender Sprache: $langName!
-Zerlege den gesamten Stoff über alle Seiten hinweg in logische, aufeinander aufbauende Lern-Bausteine (6 bis 12 Bausteine).
+Profile tailoring: $profileInstruction
+CRITICAL LANGUAGE REQUIREMENT: Write EVERY output text field (deckTitle, subject unless fixed above, every brick.title, every brick.learningGoal starting with "$canDoPrefix ...", and taskContext) 100% strictly in $langName! Even if the uploaded pages are written in a different language, translate and formulate all output text strictly in $langName without mixing languages.
+Break the full content across all pages into 6 to 12 logical, progressive learning bricks.
 
-Regeln für die Extraktion:
-1. deckTitle: Ein kurzer, prägnanter Themen-Titel für das Gesamtthema (max. 5 Wörter, auf $langName).
+Extraction rules:
+1. deckTitle: A short, clear topic title for the whole topic (max 5 words, strictly in $langName).
 2. subject: $subjectInstruction
-3. bricks: Eine geordnete Liste von Lern-Bausteinen vom Fundament bis zur Vertiefung:
-   - title: Kurzer Baustein-Name (2 bis 5 Wörter, auf $langName).
-   - learningGoal: Ein prägnanter Satz auf $langName, beginnend mit "$canDoPrefix ...".
-   - difficulty: 1 = Grundlagen / Fundament, 2 = Aufbauwissen / Anwendung, 3 = Vertiefung / Transfer.
-   - Wichtig: Verteile die Schwierigkeitsgrade (1, 2 und 3) ausgewogen und gleichmäßig über die Bausteine, sodass alle drei Stufen (Fundament, Aufbau, Vertiefung) angemessen und vergleichbar oft vertreten sind.
-   - orderIndex: Fortlaufende Nummerierung ab 1 in didaktisch sinnvoller Reihenfolge.
-   - brickType: "THEORY" für Theorie/Wissen oder "WORKSHEET" für konkrete Arbeitsblatt-Übungen.
-   - taskContext: Optional (besonders bei WORKSHEET): knappe Zusammenfassung der zugehörigen Aufgabenstellung vom Blatt (auf $langName).
+3. bricks: An ordered list of learning bricks from foundation to advanced:
+   - title: Short brick name (2 to 5 words, strictly in $langName).
+   - learningGoal: One concise sentence strictly in $langName, starting with "$canDoPrefix ...".
+   - difficulty: 1 = foundation/basics, 2 = core/application, 3 = advanced/transfer.
+   - Distribute difficulty levels (1, 2, and 3) evenly across the bricks so all three tiers are well represented.
+   - orderIndex: Sequential integer starting at 1 in a logical learning order.
+   - brickType: "THEORY" for concepts/notes or "WORKSHEET" for concrete worksheet exercises.
+   - taskContext: Optional (especially for WORKSHEET): brief summary of the specific exercise from the sheet (strictly in $langName).
 
-Antworte ausschließlich im definierten JSON-Schema auf $langName.
+Respond exclusively in the defined JSON schema, strictly in $langName.
+""".trimIndent()
+        }
+
+        fun buildLanguageCoursePrompt(
+            targetLanguageCode: String,
+            cefrLevel: String,
+            topicOrFocus: String,
+            profile: UserProfileConfig = UserProfileConfig()
+        ): String {
+            val langCode = profile.appLanguage.lowercase().ifBlank { "de" }
+            val uiLangName = languageNameFor(langCode)
+            val canDoPrefix = canDoPrefixFor(langCode)
+            val targetLangName = languageNameFor(targetLanguageCode)
+            val cleanLevel = cefrLevel.trim().uppercase().ifBlank { "A0" }
+            val isAbsoluteBeginner = cleanLevel == "A0"
+            val defaultFocus = if (isAbsoluteBeginner) {
+                "First steps from zero: pronunciation, greetings, essential words & simple sentences"
+            } else {
+                "Intensive everyday communication, core patterns & practical dialogues"
+            }
+            val focusText = topicOrFocus.trim().ifBlank { defaultFocus }
+            val profileInstruction = buildProfileTailoringInstruction(profile)
+
+            val levelCurriculumGuidance = if (isAbsoluteBeginner) {
+                """
+ABSOLUTE BEGINNER (A0 - ZERO PRIOR KNOWLEDGE) CURRICULUM RULES:
+- Assume the learner knows ZERO words, ZERO grammar, and NO pronunciation/script rules in $targetLangName!
+- Bricks 1–4 (Tier 1 - Pure Foundations): Start at absolute zero with essential greetings, politeness, yes/no, key sounds/spelling patterns, or core survival words (1–3 words per brick). Explain EVERY new sound clearly for a $uiLangName speaker.
+- Bricks 5–9 (Tier 2 - Building First Sentences): Introduce simple everyday building blocks (I am / I would like / Where is / numbers / key nouns) and include a short literal word-for-word breakdown inside learningGoal or taskContext strictly in $uiLangName so the learner immediately understands WHY the phrase works.
+- Bricks 10–14 (Tier 3 - Guided Intensive Practice): Combine the exact words learned in Bricks 1–9 into realistic short exchanges, polite requests, and guided mini-dialogues. Never jump into unexplained advanced grammar or long complex clauses!
+""".trimIndent()
+            } else {
+                """
+INTENSIVE $cleanLevel CURRICULUM PROGRESSION:
+- Bricks 1–5 (Tier 1 - Core Vocabulary & Essential Structures): High-frequency expressions, key verbs/patterns, and pronunciation traps for $cleanLevel.
+- Bricks 6–10 (Tier 2 - Sentence Patterns & Nuances): Natural sentence builders, register variations, and practical combinations with clear grammar takeaways in $uiLangName.
+- Bricks 11–14 (Tier 3 - Intensive Applied Communication): Realistic dialogues, situational drills, and active response tasks combining earlier bricks.
+""".trimIndent()
+            }
+
+            return """
+Create an intensive, deeply structured $targetLangName language learning path (CEFR level: $cleanLevel) focused on "$focusText" for a learner whose interface language is $uiLangName.
+Profile tailoring: $profileInstruction
+Build 14 progressive, intensive learning bricks designed as a step-by-step guided path (no wall/skipping ahead).
+
+$levelCurriculumGuidance
+
+CRITICAL BILINGUAL RULES:
+1. deckTitle: Short, motivating unit title strictly in $uiLangName (max 6 words, e.g., "$targetLangName $cleanLevel: ...").
+2. subject: Localized name of $targetLangName strictly in $uiLangName (e.g., "Spanisch", "Englisch", "Spanish", "French").
+3. bricks: Exactly 14 ordered bricks progressing smoothly from difficulty 1 (bricks 1–5) to difficulty 2 (bricks 6–10) to difficulty 3 (bricks 11–14):
+   - targetPhrase: The key word, phrase, or sentence pattern strictly in $targetLangName.
+   - title: Keep identical to targetPhrase (concise phrase/word strictly in $targetLangName).
+   - nativeTranslation: Accurate, natural translation strictly in $uiLangName (for A0, include helpful literal gloss in parentheses if different from word order).
+   - pronunciation: Clear, learner-friendly phonetic reading guide + syllable stress (plus romaji/kana if Japanese) tailored for a $uiLangName speaker.
+   - exampleSentence: One natural, level-appropriate sentence strictly in $targetLangName using targetPhrase (keep very short and simple for A0/A1).
+   - exampleTranslation: Clear translation of exampleSentence strictly in $uiLangName.
+   - learningGoal: One concise sentence strictly in $uiLangName starting with "$canDoPrefix ..." stating what the learner can say or understand.
+   - difficulty: 1 (bricks 1–5), 2 (bricks 6–10), 3 (bricks 11–14).
+   - orderIndex: 1 to 14 sequentially.
+   - brickType: Use "THEORY" for concept/vocabulary/pattern bricks (9 bricks) and "WORKSHEET" for active sentence-building or mini-dialogue drills (5 bricks, e.g., bricks 4, 7, 10, 13, 14) with a clear beginner-friendly exercise or word-by-word explanation in taskContext strictly in $uiLangName.
+
+Respond exclusively in the defined JSON schema.
 """.trimIndent()
         }
 
@@ -249,7 +464,7 @@ Antworte ausschließlich im definierten JSON-Schema auf $langName.
             profile: UserProfileConfig = UserProfileConfig()
         ): String {
             val existingList = if (existingBrickTitles.isEmpty()) {
-                "Noch keine."
+                "None yet."
             } else {
                 existingBrickTitles.joinToString("; ")
             }
@@ -258,36 +473,37 @@ Antworte ausschließlich im definierten JSON-Schema auf $langName.
             val canDoPrefix = canDoPrefixFor(langCode)
             val kindHint = when (materialKind) {
                 UploadMaterialKind.THEORY_SHEET ->
-                    "Es handelt sich um ergänzende Lernzettel-Seiten (brickType = \"THEORY\")."
+                    "These are supplementary study notes (brickType = \"THEORY\")."
                 UploadMaterialKind.WORKSHEET ->
-                    "Es handelt sich um ein Arbeitsblatt mit Übungsaufgaben (brickType = \"WORKSHEET\"). Extrahiere die einzelnen Aufgaben/Aufgabengruppen als Übungs-Bausteine und halte in taskContext die jeweilige Aufgabenstellung fest."
+                    "This is a worksheet with practice problems (brickType = \"WORKSHEET\"). Extract each task/task group as a practice brick and summarize each problem in taskContext."
                 UploadMaterialKind.MIXED ->
-                    "Die Seiten enthalten Theorie und Arbeitsblatt-Aufgaben. Nutze brickType = \"THEORY\" für Theorie und \"WORKSHEET\" für Aufgaben (mit taskContext)."
+                    "The pages contain both study notes and worksheet tasks. Use brickType = \"THEORY\" for theory and \"WORKSHEET\" for exercises (with taskContext)."
             }
             val profileInstruction = buildProfileTailoringInstruction(profile)
+            val pagesPhrase = if (pageCount > 1) "$pageCount new pages" else "one new page"
 
             return """
-Der Nutzer erweitert das bestehende Lern-Thema "$deckTitle" (Fach: $subject) um ${if (pageCount > 1) "$pageCount neue Seiten" else "eine neue Seite"}.
+The user is extending the existing topic "$deckTitle" (Subject: $subject) with $pagesPhrase.
 $kindHint
-Profil-Anpassung: $profileInstruction
-WICHTIGE SPRACHVORGABE: Generiere alle neuen Bausteine (title, learningGoal beginnend mit "$canDoPrefix ...", taskContext) konsequent auf $langName!
+Profile tailoring: $profileInstruction
+CRITICAL LANGUAGE REQUIREMENT: Write all new bricks (title, learningGoal starting with "$canDoPrefix ...", and taskContext) 100% strictly in $langName! Even if the uploaded pages are in another language, output strictly in $langName without mixing languages.
 
-Bereits vorhandene Bausteine in diesem Thema: $existingList
+Already existing bricks in this topic: $existingList
 
-Aufgabe:
-Extrahiere 2 bis 8 neue, ergänzende Lern- oder Übungs-Bausteine aus den hochgeladenen Seiten, sodass die Arbeitsblatt-Aufgaben bzw. neuen Inhalte direkt mitgelernt und abgehakt werden können. Vermeide exakte Duplikate der bereits vorhandenen Bausteine, sofern das Arbeitsblatt nicht gezielt neue Übungen dazu liefert.
+Task:
+Extract 2 to 8 new, complementary learning or practice bricks from the uploaded pages. Avoid exact duplicates of existing bricks unless the new pages provide distinct new tasks.
 - deckTitle: "$deckTitle"
 - subject: "$subject"
-- bricks: Neue Bausteine auf $langName mit orderIndex ab 1, brickType ("WORKSHEET" oder "THEORY") und taskContext (konkrete Aufgabe vom Arbeitsblatt, falls vorhanden).
+- bricks: New bricks strictly in $langName with orderIndex starting at 1, brickType ("WORKSHEET" or "THEORY"), and taskContext (strictly in $langName, if applicable).
 
-Antworte ausschließlich im definierten JSON-Schema auf $langName.
+Respond exclusively in the defined JSON schema, strictly in $langName.
 """.trimIndent()
         }
 
         private fun buildProfileTailoringInstruction(profile: UserProfileConfig): String {
             val gradeHint = if (profile.role == UserRole.STUDENT) {
                 profile.gradeLevel.takeIf { it.isNotBlank() }?.let {
-                    "Niveau / Klassenstufe: $it."
+                    "Grade / level: $it."
                 }.orEmpty()
             } else {
                 ""
@@ -295,19 +511,27 @@ Antworte ausschließlich im definierten JSON-Schema auf $langName.
             val roleHint = when (profile.role) {
                 UserRole.STUDENT, UserRole.ADMIN -> when (profile.focusMode) {
                     LearningFocusMode.BALANCED ->
-                        "Schüler-Profil: Formuliere verständlich, motivierend und mit alltagsnahen Beispielen."
+                        "Student profile: Write clearly, encouragingly, and use relatable everyday examples."
                     LearningFocusMode.EXAM_PREP ->
-                        "Schüler-Profil (Prüfungsfit): Fokus auf prüfungsrelevante Kernpunkte, klare Definitionen und typische Klausurfallen."
+                        "Student profile (Exam Prep): Focus on exam-relevant core points, crisp definitions, and common test pitfalls."
                     LearningFocusMode.STEP_BY_STEP ->
-                        "Schüler-Profil (Schritt für Schritt): Erkläre kleinschrittig, einfach und ohne Vorwissen vorauszusetzen."
+                        "Student profile (Step by Step): Explain in small, accessible steps without assuming prior knowledge."
                 }
                 UserRole.TEACHER -> when (profile.focusMode) {
                     LearningFocusMode.BALANCED ->
-                        "Lehrer-Profil: Strukturiere fachdidaktisch sauber für den Unterrichtseinsatz mit Fokus auf Kompetenzziele und typische Schüler-Fehlvorstellungen."
+                        "Teacher profile: Structure pedagogically for classroom instruction, highlighting competencies and typical student misconceptions."
                     LearningFocusMode.EXAM_PREP ->
-                        "Lehrer-Profil (Prüfungsvorbereitung): Betone abprüfbare Kompetenzen, Bewertungsmaßstäbe und häufige Fehlerquellen."
+                        "Teacher profile (Exam Prep): Emphasize testable competencies, grading criteria, and frequent student errors."
                     LearningFocusMode.STEP_BY_STEP ->
-                        "Lehrer-Profil (Förderung & Differenzierung): Baue kleinschrittige Lern- und Übungsstufen vom Fundament bis zum Transfer auf."
+                        "Teacher profile (Scaffolding & Differentiation): Build step-by-step progression from foundation to transfer."
+                }
+                UserRole.LANGUAGE_LEARNER -> when (profile.focusMode) {
+                    LearningFocusMode.BALANCED ->
+                        "Language learner profile: Teach with zero-assumption clarity, natural spoken examples, clear pronunciation cues, and literal word-order hints."
+                    LearningFocusMode.EXAM_PREP ->
+                        "Language learner profile (Intensive Drill): Focus on active recall, accurate phrasing, common false friends, and crisp grammar checks."
+                    LearningFocusMode.STEP_BY_STEP ->
+                        "Language learner profile (Absolute Beginner Step-by-Step): Explain from absolute scratch in tiny digestible steps without assuming any prior grammar or vocabulary."
                 }
             }
             return listOf(roleHint, gradeHint).filter { it.isNotBlank() }.joinToString(" ")
@@ -316,47 +540,74 @@ Antworte ausschließlich im definierten JSON-Schema auf $langName.
 
     private val deckSchema = Schema.obj(
         properties = mapOf(
-            "deckTitle" to Schema.string(description = "Kurzer Titel des Lernzettels"),
-            "subject" to Schema.string(description = "Schulfach oder Fachgebiet"),
+            "deckTitle" to Schema.string(description = "Short topic title in the requested output language"),
+            "subject" to Schema.string(description = "School subject or domain in the requested output language"),
             "bricks" to Schema.array(
                 items = Schema.obj(
                     properties = mapOf(
-                        "title" to Schema.string(description = "Kurzer Name des Lern-Bausteins"),
-                        "learningGoal" to Schema.string(description = "Lernziel im Format 'Ich kann ...'"),
-                        "difficulty" to Schema.integer(description = "Schwierigkeitsgrad 1 (Fundament), 2 (Aufbau) oder 3 (Vertiefung)"),
-                        "orderIndex" to Schema.integer(description = "Didaktische Reihenfolge ab 1"),
+                        "title" to Schema.string(description = "Short brick name in the requested output language (or target language phrase if language deck)"),
+                        "learningGoal" to Schema.string(description = "Can-do learning goal statement in the requested output language"),
+                        "difficulty" to Schema.integer(description = "Difficulty tier 1 (foundation), 2 (intermediate), or 3 (advanced)"),
+                        "orderIndex" to Schema.integer(description = "Didactic sequence order starting at 1"),
                         "brickType" to Schema.enumeration(
                             values = listOf("THEORY", "WORKSHEET"),
-                            description = "THEORY für Lernstoff, WORKSHEET für Arbeitsblatt-Aufgaben"
+                            description = "THEORY for study notes, WORKSHEET for practice tasks"
                         ),
                         "taskContext" to Schema.string(
-                            description = "Konkrete Aufgabenstellung vom Arbeitsblatt",
+                            description = "Concrete exercise prompt from the worksheet in the requested output language",
+                            nullable = true
+                        ),
+                        "targetPhrase" to Schema.string(
+                            description = "Target-language word, phrase, or grammar pattern when generating/scanning language learning decks",
+                            nullable = true
+                        ),
+                        "nativeTranslation" to Schema.string(
+                            description = "Meaning of targetPhrase in the user's interface language",
+                            nullable = true
+                        ),
+                        "pronunciation" to Schema.string(
+                            description = "Concise pronunciation or phonetic guide for targetPhrase",
+                            nullable = true
+                        ),
+                        "exampleSentence" to Schema.string(
+                            description = "Natural example sentence in the target language",
+                            nullable = true
+                        ),
+                        "exampleTranslation" to Schema.string(
+                            description = "Translation of exampleSentence in the user's interface language",
                             nullable = true
                         )
                     ),
-                    optionalProperties = listOf("taskContext")
+                    optionalProperties = listOf(
+                        "taskContext",
+                        "targetPhrase",
+                        "nativeTranslation",
+                        "pronunciation",
+                        "exampleSentence",
+                        "exampleTranslation"
+                    )
                 ),
-                description = "Geordnete Liste der extrahierten Lern-Bausteine"
+                description = "Ordered list of extracted learning bricks"
             )
         )
     )
 
     private val helpSchema = Schema.obj(
         properties = mapOf(
-            "explanation" to Schema.string(description = "Klare, alltagsnahe Kurzerklärung oder Schritt-für-Schritt-Hilfe in 3-5 Sätzen"),
-            "mnemonic" to Schema.string(description = "Einprägsame Eselsbrücke, Merkregel oder typische Stolperfalle")
+            "explanation" to Schema.string(description = "Clear, relatable short explanation or step-by-step guide in 3-5 sentences in the requested language"),
+            "mnemonic" to Schema.string(description = "Memorable mnemonic, rule of thumb, or typical pitfall in the requested language")
         )
     )
 
     private val quizQuestionSchema = Schema.obj(
         properties = mapOf(
-            "question" to Schema.string(description = "Präzise Verständnisfrage zum Baustein"),
+            "question" to Schema.string(description = "Precise comprehension question in the requested language"),
             "options" to Schema.array(
                 items = Schema.string(),
-                description = "3 bis 4 kurze Antwortmöglichkeiten"
+                description = "3 to 4 concise answer choices in the requested language"
             ),
-            "correctIndex" to Schema.integer(description = "0-basierter Index der richtigen Antwort"),
-            "feedback" to Schema.string(description = "Kurze Erklärung, warum die Antwort richtig ist")
+            "correctIndex" to Schema.integer(description = "0-based index of the correct answer"),
+            "feedback" to Schema.string(description = "Brief 1-sentence explanation of why the answer is correct, in the requested language")
         )
     )
 
@@ -364,7 +615,7 @@ Antworte ausschließlich im definierten JSON-Schema auf $langName.
         properties = mapOf(
             "quizQuestions" to Schema.array(
                 items = quizQuestionSchema,
-                description = "Genau 3 kurze Multiple-Choice-Fragen zum Testen"
+                description = "Exactly 3 short multiple-choice questions in the requested language"
             )
         )
     )
@@ -374,14 +625,44 @@ Antworte ausschließlich im definierten JSON-Schema auf $langName.
             "items" to Schema.array(
                 items = Schema.obj(
                     properties = mapOf(
-                        "orderIndex" to Schema.integer(description = "orderIndex des zugehörigen Bausteins"),
+                        "orderIndex" to Schema.integer(description = "orderIndex of the matching brick"),
                         "quizQuestions" to Schema.array(
                             items = quizQuestionSchema,
-                            description = "Genau 2 kurze Multiple-Choice-Fragen für diesen Baustein"
+                            description = "Exactly 2 short multiple-choice questions for this brick in the requested language"
                         )
                     )
                 ),
-                description = "Quizfragen je Baustein"
+                description = "Quiz questions per brick"
+            )
+        )
+    )
+
+    private val deckTranslationSchema = Schema.obj(
+        properties = mapOf(
+            "deckTitle" to Schema.string(description = "Translated topic title in the target language"),
+            "subject" to Schema.string(description = "Translated subject name in the target language"),
+            "bricks" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "brickId" to Schema.integer(description = "Original brickId unchanged"),
+                        "title" to Schema.string(description = "Translated brick title in the target language (keep foreign targetPhrase unchanged for language bricks)"),
+                        "learningGoal" to Schema.string(description = "Translated can-do learning goal in the target language"),
+                        "taskContext" to Schema.string(
+                            description = "Translated taskContext in the target language, or null if absent",
+                            nullable = true
+                        ),
+                        "nativeTranslation" to Schema.string(
+                            description = "Translated meaning of the foreign phrase in the target UI language, or null",
+                            nullable = true
+                        ),
+                        "exampleTranslation" to Schema.string(
+                            description = "Translated meaning of the example sentence in the target UI language, or null",
+                            nullable = true
+                        )
+                    ),
+                    optionalProperties = listOf("taskContext", "nativeTranslation", "exampleTranslation")
+                ),
+                description = "Translated bricks preserving every brickId"
             )
         )
     )
@@ -420,6 +701,16 @@ Antworte ausschließlich im definierten JSON-Schema auf $langName.
         responseMimeType = "application/json"
         responseSchema = batchQuizSchema
         temperature = 0.25f
+        maxOutputTokens = 6144
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private fun translationConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = deckTranslationSchema
+        temperature = 0.1f
         maxOutputTokens = 6144
         thinkingConfig = thinkingConfig {
             thinkingLevel = level
@@ -482,6 +773,20 @@ Antworte ausschließlich im definierten JSON-Schema auf $langName.
         )
     }
 
+    private val primaryTranslationModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = translationConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
+    private val fallbackTranslationModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = translationConfig(ThinkingLevel.LOW)
+        )
+    }
+
     private fun isTransientOrMalformedOutputFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException || e is JSONException || e is UnknownException) {
             return true
@@ -500,14 +805,20 @@ Antworte ausschließlich im definierten JSON-Schema auf $langName.
         return false
     }
 
-    private fun formatErrorMessage(e: Exception): String {
-        val base = e.localizedMessage?.takeIf { it.isNotBlank() } ?: e::class.simpleName.orEmpty()
-        val causeMsg = e.cause?.localizedMessage?.takeIf { it.isNotBlank() && it != base }
-        val raw = if (causeMsg != null) "$base ($causeMsg)" else base
+    private fun formatErrorMessage(e: Exception, appLanguage: String): String {
+        val messages = generateSequence<Throwable>(e) { it.cause }
+            .take(4)
+            .mapNotNull { t ->
+                t.localizedMessage?.trim()?.takeIf { it.isNotBlank() }
+                    ?: t::class.simpleName
+            }
+            .distinct()
+            .toList()
+        val raw = messages.joinToString(" → ")
         val lower = raw.lowercase()
-        return if ("app check" in lower || "appcheck" in lower || "attestation" in lower) {
+        return if ("app check" in lower || "appcheck" in lower || "attestation" in lower || "recaptcha" in lower) {
             Log.e(TAG, "App Check attestation failed: $raw")
-            "Sicherheitsprüfung (App Check) fehlgeschlagen: $raw"
+            localizedAiError(appLanguage, "app_check", raw)
         } else {
             raw
         }
@@ -516,6 +827,7 @@ Antworte ausschließlich im definierten JSON-Schema auf $langName.
     private suspend fun <T> runWithFallback(
         primary: GenerativeModel,
         fallback: GenerativeModel,
+        appLanguage: String,
         block: suspend (GenerativeModel) -> T
     ): T {
         try {
@@ -527,9 +839,9 @@ Antworte ausschließlich im definierten JSON-Schema auf $langName.
             throw e
         } catch (e: Exception) {
             if (!isTransientOrMalformedOutputFailure(e)) {
-                throw IllegalStateException(formatErrorMessage(e), e)
+                throw IllegalStateException(formatErrorMessage(e, appLanguage), e)
             }
-            Log.w(TAG, "Primary model failed (${formatErrorMessage(e)}); falling back to $FALLBACK_MODEL", e)
+            Log.w(TAG, "Primary model failed (${formatErrorMessage(e, appLanguage)}); falling back to $FALLBACK_MODEL", e)
         }
         return try {
             withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
@@ -538,7 +850,7 @@ Antworte ausschließlich im definierten JSON-Schema auf $langName.
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            throw IllegalStateException(formatErrorMessage(e), e)
+            throw IllegalStateException(formatErrorMessage(e, appLanguage), e)
         }
     }
 
@@ -547,9 +859,11 @@ Antworte ausschließlich im definierten JSON-Schema auf $langName.
         existingSubjects: List<String>,
         subjectOverride: String?,
         materialKind: UploadMaterialKind,
-        profile: UserProfileConfig = UserProfileConfig()
+        profile: UserProfileConfig = UserProfileConfig(),
+        targetLanguageCode: String? = null
     ): ParsedStudyDeck {
-        require(inputs.isNotEmpty()) { "Mindestens eine Seite ist erforderlich." }
+        val langCode = profile.appLanguage.lowercase().ifBlank { "de" }
+        require(inputs.isNotEmpty()) { localizedAiError(langCode, "min_page") }
 
         val prompt = buildMultimodalContent(
             inputs = inputs,
@@ -558,11 +872,53 @@ Antworte ausschließlich im definierten JSON-Schema auf $langName.
                 existingSubjects = existingSubjects,
                 subjectOverride = subjectOverride,
                 materialKind = materialKind,
-                profile = profile
+                profile = profile,
+                targetLanguageCode = targetLanguageCode
             )
         )
 
-        return executeDeckAnalysis(prompt, subjectOverride, materialKind, profile.appLanguage)
+        val parsed = executeDeckAnalysis(prompt, subjectOverride, materialKind, langCode)
+        val cleanTarget = targetLanguageCode?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+        return if (cleanTarget != null) {
+            parsed.copy(
+                deckKind = "LANGUAGE",
+                targetLanguage = cleanTarget,
+                languageLevel = ""
+            )
+        } else {
+            parsed
+        }
+    }
+
+    suspend fun generateLanguageCourse(
+        targetLanguageCode: String,
+        cefrLevel: String,
+        topicOrFocus: String,
+        profile: UserProfileConfig = UserProfileConfig()
+    ): ParsedStudyDeck {
+        val langCode = profile.appLanguage.lowercase().ifBlank { "de" }
+        val cleanTarget = targetLanguageCode.trim().lowercase().ifBlank { "en" }
+        val cleanLevel = cefrLevel.trim().uppercase().ifBlank { "A0" }
+        val prompt = content {
+            text(
+                buildLanguageCoursePrompt(
+                    targetLanguageCode = cleanTarget,
+                    cefrLevel = cleanLevel,
+                    topicOrFocus = topicOrFocus,
+                    profile = profile
+                )
+            )
+        }
+        return executeDeckAnalysis(
+            prompt = prompt,
+            subjectOverride = null,
+            fallbackMaterialKind = UploadMaterialKind.THEORY_SHEET,
+            appLanguage = langCode
+        ).copy(
+            deckKind = "LANGUAGE",
+            targetLanguage = cleanTarget,
+            languageLevel = cleanLevel
+        )
     }
 
     suspend fun analyzeMaterialsForExistingDeck(
@@ -573,7 +929,8 @@ Antworte ausschließlich im definierten JSON-Schema auf $langName.
         materialKind: UploadMaterialKind,
         profile: UserProfileConfig = UserProfileConfig()
     ): List<ParsedBrick> {
-        require(inputs.isNotEmpty()) { "Mindestens eine Seite ist erforderlich." }
+        val langCode = profile.appLanguage.lowercase().ifBlank { "de" }
+        require(inputs.isNotEmpty()) { localizedAiError(langCode, "min_page") }
 
         val prompt = buildMultimodalContent(
             inputs = inputs,
@@ -591,7 +948,7 @@ Antworte ausschließlich im definierten JSON-Schema auf $langName.
             prompt = prompt,
             subjectOverride = subject,
             fallbackMaterialKind = materialKind,
-            appLanguage = profile.appLanguage
+            appLanguage = langCode
         ).bricks
     }
 
@@ -601,7 +958,7 @@ Antworte ausschließlich im definierten JSON-Schema auf $langName.
     ): Content = content {
         inputs.forEachIndexed { idx, input ->
             if (inputs.size > 1) {
-                text("Seite ${idx + 1}:")
+                text("Page ${idx + 1}:")
             }
             when (input) {
                 is MultimodalInput.ImageBitmap -> image(input.bitmap)
@@ -618,12 +975,13 @@ Antworte ausschließlich im definierten JSON-Schema auf $langName.
         appLanguage: String
     ): ParsedStudyDeck = runWithFallback(
         primary = primaryDeckModel,
-        fallback = fallbackDeckModel
+        fallback = fallbackDeckModel,
+        appLanguage = appLanguage
     ) { model ->
         val response = model.generateContent(prompt)
         val jsonString = response.text.orEmpty()
         if (jsonString.isBlank()) {
-            throw IllegalStateException("Die KI hat eine leere Antwort zurückgegeben.")
+            throw IllegalStateException(localizedAiError(appLanguage, "empty_deck"))
         }
         parseDeckJson(jsonString, subjectOverride, fallbackMaterialKind, appLanguage)
     }
@@ -635,31 +993,55 @@ Antworte ausschließlich im definierten JSON-Schema auf $langName.
         learningGoal: String,
         brickType: BrickType,
         taskContext: String?,
-        profile: UserProfileConfig = UserProfileConfig()
+        profile: UserProfileConfig = UserProfileConfig(),
+        targetLanguageCode: String = "",
+        targetPhrase: String? = null,
+        nativeTranslation: String? = null,
+        exampleSentence: String? = null
     ): BrickHelpContent {
         val langCode = profile.appLanguage.lowercase().ifBlank { "de" }
         val langName = languageNameFor(langCode)
+        val cleanTargetLang = targetLanguageCode.trim().lowercase().takeIf { it.isNotBlank() }
         val worksheetBlock = if (brickType == BrickType.WORKSHEET) {
             val contextDetail = taskContext?.takeIf { it.isNotBlank() } ?: learningGoal
             """
-Hinweis: Dies ist ein Übungs-Baustein von einem Arbeitsblatt!
-Aufgabenstellung / Kontext: $contextDetail
-Erkläre in "explanation" einen klaren Schritt-für-Schritt-Lösungsweg bzw. Ansatz für diese Aufgabe (ohne nur das Endergebnis hinzuschreiben) und nenne in "mnemonic" die wichtigste Regel oder typische Fehlerquelle/Stolperfalle (auf $langName).
+Note: This is a practice brick from a worksheet.
+Task / Context: $contextDetail
+In "explanation", give a clear step-by-step approach for solving this problem (without only giving the final answer). In "mnemonic", name the key rule or common mistake strictly in $langName.
+""".trimIndent()
+        } else {
+            ""
+        }
+
+        val languageCoachBlock = if (cleanTargetLang != null && !targetPhrase.isNullOrBlank()) {
+            val tName = languageNameFor(cleanTargetLang)
+            """
+Language learning brick (Target language: $tName):
+- Expression/Pattern ($tName): $targetPhrase
+- Meaning ($langName): ${nativeTranslation ?: learningGoal}
+${exampleSentence?.let { "- Example ($tName): $it" }.orEmpty()}
+Teach like to a beginner who may have zero prior knowledge: in "explanation", give a clear word-by-word breakdown, explain when/how to say it, and note pronunciation/sound tips strictly in $langName (quoting short $tName words only where helpful). In "mnemonic", give a vivid sound/word memory hook in $langName.
 """.trimIndent()
         } else {
             ""
         }
 
         val personaIntro = if (profile.role == UserRole.TEACHER) {
-            "Du bist ein erfahrener Fachdidaktiker und unterstützt eine Lehrkraft bei der Unterrichtsvorbereitung."
+            "You are an experienced subject didactics expert supporting a teacher with lesson preparation."
         } else {
-            "Du bist ein geduldiger, motivierender Lern-Coach."
+            "You are a patient, encouraging study coach."
         }
         val profileInstruction = buildProfileTailoringInstruction(profile)
         val mnemonicInstruction = if (profile.role == UserRole.TEACHER) {
-            "2. mnemonic: Ein kompakter Unterrichts-Tipp, eine typische Schüler-Fehlerquelle oder eine einprägsame Merkregel für die Tafel (auf $langName)."
+            "2. mnemonic: A concise teaching tip, common student misconception, or memorable board rule, written strictly in $langName."
         } else {
-            "2. mnemonic: Eine kreative Eselsbrücke, Merkregel oder typische Stolperfalle (auf $langName)."
+            "2. mnemonic: A creative memory hook, rule of thumb, or typical pitfall, written strictly in $langName."
+        }
+
+        val languageStrictness = if (cleanTargetLang != null) {
+            "CRITICAL LANGUAGE REQUIREMENT: Write all explanatory prose in \"explanation\" and \"mnemonic\" strictly in $langName, quoting the $targetPhrase expression in ${languageNameFor(cleanTargetLang)} where needed."
+        } else {
+            "CRITICAL LANGUAGE REQUIREMENT: Write BOTH \"explanation\" and \"mnemonic\" 100% strictly in $langName! Even if the brick or topic title below contains terms from another language, translate and write your entire output strictly in $langName without mixing languages."
         }
 
         val promptContent: Content = content {
@@ -667,14 +1049,16 @@ Erkläre in "explanation" einen klaren Schritt-für-Schritt-Lösungsweg bzw. Ans
                 """
 $personaIntro
 $profileInstruction
-Erstelle für folgenden Lern-Baustein aus dem Thema "$deckTitle" (Fach: $subject) eine kurze, hilfreiche Erklärung in folgender Sprache: $langName.
+$languageStrictness
 
-Baustein: $brickTitle
-Lernziel: $learningGoal
+Topic: "$deckTitle" (Subject: $subject)
+Brick: $brickTitle
+Learning goal: $learningGoal
 $worksheetBlock
+$languageCoachBlock
 
-Liefere im definierten JSON-Schema (beide Felder konsequent auf $langName):
-1. explanation: Eine leicht verständliche, präzise Erklärung bzw. Schritt-für-Schritt-Hilfe (3 bis 5 Sätze) mit einem anschaulichen Beispiel (auf $langName).
+Return the defined JSON schema strictly in $langName:
+1. explanation: An easy-to-understand, precise explanation or step-by-step guide (3 to 5 sentences) with one concrete example, written strictly in $langName.
 $mnemonicInstruction
 """.trimIndent()
             )
@@ -682,12 +1066,13 @@ $mnemonicInstruction
 
         return runWithFallback(
             primary = primaryHelpModel,
-            fallback = fallbackHelpModel
+            fallback = fallbackHelpModel,
+            appLanguage = langCode
         ) { model ->
             val response = model.generateContent(promptContent)
             val jsonString = response.text.orEmpty()
             if (jsonString.isBlank()) {
-                throw IllegalStateException("Die KI hat keine Lernhilfe zurückgegeben.")
+                throw IllegalStateException(localizedAiError(langCode, "empty_help"))
             }
             BrickHelpContent.fromJsonString(jsonString, fallbackLang = langCode).copy(lang = langCode)
         }
@@ -700,37 +1085,57 @@ $mnemonicInstruction
         learningGoal: String,
         brickType: BrickType,
         taskContext: String?,
-        profile: UserProfileConfig = UserProfileConfig()
+        profile: UserProfileConfig = UserProfileConfig(),
+        targetLanguageCode: String = "",
+        targetPhrase: String? = null,
+        nativeTranslation: String? = null,
+        exampleSentence: String? = null
     ): BrickQuizSet {
         val langCode = profile.appLanguage.lowercase().ifBlank { "de" }
         val langName = languageNameFor(langCode)
         val profileInstruction = buildProfileTailoringInstruction(profile)
+        val cleanTargetLang = targetLanguageCode.trim().lowercase().takeIf { it.isNotBlank() }
         val contextLine = if (brickType == BrickType.WORKSHEET && !taskContext.isNullOrBlank()) {
-            "Arbeitsblatt-Aufgabe: $taskContext\n"
+            "Worksheet task: $taskContext\n"
         } else {
             ""
         }
 
-        val promptContent: Content = content {
-            text(
-                """
-Erstelle genau 3 kurze, eindeutige Multiple-Choice-Quizfragen in folgender Sprache: $langName.
-Baustein: "$brickTitle" (Thema: "$deckTitle", Fach: $subject).
-Profil-Anpassung: $profileInstruction
-Lernziel: $learningGoal
-${contextLine}Alle Fragen, Antwortmöglichkeiten und Feedback-Texte müssen konsequent auf $langName formuliert sein. Jeweils 3 bis 4 knappe Antwortmöglichkeiten, korrekter 0-basierter Index und kurzes Feedback (1 Satz).
+        val promptText = if (cleanTargetLang != null && !targetPhrase.isNullOrBlank()) {
+            val targetName = languageNameFor(cleanTargetLang)
+            """
+Create exactly 3 active-recall language quiz questions for a learner studying $targetName (UI language: $langName).
+Test ONLY the phrase, meaning, pronunciation/register, or simple situational usage directly taught in this brick (never ask about unrelated untaught grammar):
+- $targetName phrase: "$targetPhrase"
+- Meaning ($langName): "${nativeTranslation ?: learningGoal}"
+${exampleSentence?.let { "- Example: \"$it\"" }.orEmpty()}
+Keep question instructions and feedback strictly in $langName, while testing authentic $targetName words/phrases in the options or sentences where appropriate.
+Profile tailoring: $profileInstruction
+${contextLine}For each question provide 3 to 4 concise answer options, the 0-based correctIndex, and brief 1-sentence feedback strictly in $langName.
 """.trimIndent()
-            )
+        } else {
+            """
+Create exactly 3 short, unambiguous multiple-choice quiz questions strictly in $langName.
+CRITICAL LANGUAGE REQUIREMENT: Every question, every answer option, and every feedback sentence MUST be written 100% strictly in $langName! Even if the topic or brick text below is in another language, formulate all quiz content strictly in $langName without mixing languages.
+
+Brick: "$brickTitle" (Topic: "$deckTitle", Subject: $subject)
+Profile tailoring: $profileInstruction
+Learning goal: $learningGoal
+${contextLine}For each question provide 3 to 4 concise answer options, the 0-based correctIndex, and brief 1-sentence feedback strictly in $langName.
+""".trimIndent()
         }
+
+        val promptContent: Content = content { text(promptText) }
 
         return runWithFallback(
             primary = primaryQuizModel,
-            fallback = fallbackQuizModel
+            fallback = fallbackQuizModel,
+            appLanguage = langCode
         ) { model ->
             val response = model.generateContent(promptContent)
             val jsonString = response.text.orEmpty()
             if (jsonString.isBlank()) {
-                throw IllegalStateException("Die KI hat keine Quizfragen zurückgegeben.")
+                throw IllegalStateException(localizedAiError(langCode, "empty_quiz"))
             }
             BrickQuizSet.fromJsonString(jsonString, fallbackLang = langCode).copy(lang = langCode)
         }
@@ -740,41 +1145,57 @@ ${contextLine}Alle Fragen, Antwortmöglichkeiten und Feedback-Texte müssen kons
         deckTitle: String,
         subject: String,
         bricks: List<BrickQuizInput>,
-        profile: UserProfileConfig = UserProfileConfig()
+        profile: UserProfileConfig = UserProfileConfig(),
+        targetLanguageCode: String = ""
     ): Map<Long, BrickQuizSet> {
         if (bricks.isEmpty()) return emptyMap()
         val langCode = profile.appLanguage.lowercase().ifBlank { "de" }
         val langName = languageNameFor(langCode)
         val profileInstruction = buildProfileTailoringInstruction(profile)
+        val cleanTargetLang = targetLanguageCode.trim().lowercase().takeIf { it.isNotBlank() }
         val bricksSummary = bricks.joinToString("\n") { b ->
-            val extra = if (b.brickType == BrickType.WORKSHEET && !b.taskContext.isNullOrBlank()) {
-                " | Arbeitsblatt-Aufgabe: ${b.taskContext}"
+            val langExtra = if (!b.targetPhrase.isNullOrBlank()) {
+                " | Target phrase: ${b.targetPhrase} | Meaning: ${b.nativeTranslation.orEmpty()}"
             } else {
                 ""
             }
-            "- orderIndex=${b.orderIndex}: ${b.title} (${b.learningGoal}$extra)"
+            val extra = if (b.brickType == BrickType.WORKSHEET && !b.taskContext.isNullOrBlank()) {
+                " | Worksheet task: ${b.taskContext}"
+            } else {
+                ""
+            }
+            "- orderIndex=${b.orderIndex}: ${b.title} (${b.learningGoal}$langExtra$extra)"
+        }
+
+        val languageRule = if (cleanTargetLang != null) {
+            val targetName = languageNameFor(cleanTargetLang)
+            "This is a $targetName language course for a $langName speaker. Write all question prompts and feedback strictly in $langName, testing authentic $targetName vocabulary/phrases."
+        } else {
+            "CRITICAL LANGUAGE REQUIREMENT: Every question, option, and feedback MUST be written strictly in $langName without mixing languages, even if the brick titles are in another language."
         }
 
         val promptContent: Content = content {
             text(
                 """
-Erstelle für diese Lern-Bausteine aus dem Thema "$deckTitle" (Fach: $subject) jeweils genau 2 kurze, knackige Multiple-Choice-Quizfragen konsequent auf $langName:
-Profil-Anpassung: $profileInstruction
+For each of the following learning bricks in the topic "$deckTitle" (Subject: $subject), generate exactly 2 short, crisp multiple-choice quiz questions.
+$languageRule
+Profile tailoring: $profileInstruction
 $bricksSummary
 
-Liefere im definierten JSON-Schema für jeden Baustein den passenden orderIndex und quizQuestions auf $langName (3-4 kurze Optionen, correctIndex, kurzes Feedback).
+Return the defined JSON schema with matching orderIndex and quizQuestions (3-4 short options, correctIndex, brief 1-sentence feedback strictly in $langName).
 """.trimIndent()
             )
         }
 
         return runWithFallback(
             primary = primaryBatchQuizModel,
-            fallback = fallbackBatchQuizModel
+            fallback = fallbackBatchQuizModel,
+            appLanguage = langCode
         ) { model ->
             val response = model.generateContent(promptContent)
             val jsonString = response.text.orEmpty()
             if (jsonString.isBlank()) {
-                throw IllegalStateException("Die KI hat keine Batch-Quizfragen zurückgegeben.")
+                throw IllegalStateException(localizedAiError(langCode, "empty_batch_quiz"))
             }
             val root = JSONObject(jsonString)
             val itemsArr = root.optJSONArray("items") ?: JSONArray()
@@ -794,6 +1215,129 @@ Liefere im definierten JSON-Schema für jeden Baustein den passenden orderIndex 
         }
     }
 
+    suspend fun translateStudyDeck(
+        deckTitle: String,
+        subject: String,
+        bricks: List<BrickTranslationInput>,
+        targetLang: String,
+        courseTargetLanguage: String = ""
+    ): TranslatedStudyDeck {
+        val langCode = targetLang.lowercase().ifBlank { "de" }
+        val langName = languageNameFor(langCode)
+        val canDoPrefix = canDoPrefixFor(langCode)
+        val isLanguageCourse = courseTargetLanguage.isNotBlank()
+        val bricksPayload = JSONArray().apply {
+            bricks.forEach { b ->
+                put(
+                    JSONObject().apply {
+                        put("brickId", b.brickId)
+                        put("title", b.title)
+                        put("learningGoal", b.learningGoal)
+                        if (!b.taskContext.isNullOrBlank()) {
+                            put("taskContext", b.taskContext)
+                        }
+                        if (!b.targetPhrase.isNullOrBlank()) {
+                            put("targetPhrase", b.targetPhrase)
+                        }
+                        if (!b.nativeTranslation.isNullOrBlank()) {
+                            put("nativeTranslation", b.nativeTranslation)
+                        }
+                        if (!b.exampleTranslation.isNullOrBlank()) {
+                            put("exampleTranslation", b.exampleTranslation)
+                        }
+                    }
+                )
+            }
+        }.toString()
+
+        val languageCourseRule = if (isLanguageCourse) {
+            val studiedName = languageNameFor(courseTargetLanguage)
+            "- IMPORTANT: This is a $studiedName language deck! Keep targetPhrase / title in $studiedName UNCHANGED; only translate deckTitle, subject, learningGoal, taskContext, nativeTranslation, and exampleTranslation into $langName."
+        } else {
+            "- Output EVERY translated field (deckTitle, subject, brick.title, brick.learningGoal, brick.taskContext) 100% strictly in $langName."
+        }
+
+        val promptContent: Content = content {
+            text(
+                """
+Translate this study deck header and all of its bricks faithfully into $langName.
+CRITICAL LANGUAGE REQUIREMENT:
+$languageCourseRule
+- If a field is already written in $langName, preserve or refine it cleanly into natural $langName so there is zero language mixing.
+- Every translated learningGoal MUST begin with "$canDoPrefix ".
+- Keep every numeric brickId exactly unchanged.
+- Keep technical terms accurate for the school subject.
+
+Input JSON:
+deckTitle: "$deckTitle"
+subject: "$subject"
+bricks: $bricksPayload
+""".trimIndent()
+            )
+        }
+
+        return runWithFallback(
+            primary = primaryTranslationModel,
+            fallback = fallbackTranslationModel,
+            appLanguage = langCode
+        ) { model ->
+            val response = model.generateContent(promptContent)
+            val jsonString = response.text.orEmpty()
+            if (jsonString.isBlank()) {
+                throw IllegalStateException(localizedAiError(langCode, "empty_translation"))
+            }
+            val root = JSONObject(jsonString)
+            val translatedTitle = root.optString("deckTitle", deckTitle).trim().ifBlank { deckTitle }
+            val translatedSubject = root.optString("subject", subject).trim().ifBlank { subject }
+            val itemsArr = root.optJSONArray("bricks") ?: JSONArray()
+            val translatedBricks = (0 until itemsArr.length()).mapNotNull { i ->
+                val obj = itemsArr.optJSONObject(i) ?: return@mapNotNull null
+                val brickId = obj.optLong("brickId", -1L)
+                if (brickId <= 0L) return@mapNotNull null
+                val rawGoal = obj.optString("learningGoal", "").trim()
+                val formattedGoal = formatCanDoGoal(rawGoal, canDoPrefix)
+                val taskContext = obj.optString("taskContext", "").trim().takeIf {
+                    it.isNotBlank() && it != "null"
+                }
+                val nativeTranslation = obj.optString("nativeTranslation", "").trim().takeIf {
+                    it.isNotBlank() && it != "null"
+                }
+                val exampleTranslation = obj.optString("exampleTranslation", "").trim().takeIf {
+                    it.isNotBlank() && it != "null"
+                }
+                TranslatedBrickItem(
+                    brickId = brickId,
+                    title = obj.optString("title", "").trim(),
+                    learningGoal = formattedGoal,
+                    taskContext = taskContext,
+                    nativeTranslation = nativeTranslation,
+                    exampleTranslation = exampleTranslation
+                )
+            }
+            TranslatedStudyDeck(
+                deckTitle = translatedTitle,
+                subject = translatedSubject,
+                bricks = translatedBricks
+            )
+        }
+    }
+
+    private fun formatCanDoGoal(rawGoal: String, expectedPrefix: String): String {
+        val clean = rawGoal.trim()
+        if (clean.isBlank()) return ""
+        val hasExpectedPrefix = clean.startsWith(expectedPrefix, ignoreCase = true)
+        return if (hasExpectedPrefix) {
+            clean
+        } else {
+            // Strip any foreign prefix if translation missed converting it
+            val stripped = listOf("Ich kann ", "I can ", "Je peux ", "Puedo ")
+                .firstOrNull { clean.startsWith(it, ignoreCase = true) }
+                ?.let { clean.substring(it.length).trimStart() }
+                ?: clean
+            "$expectedPrefix $stripped"
+        }
+    }
+
     private fun parseDeckJson(
         jsonStr: String,
         subjectOverride: String?,
@@ -801,8 +1345,10 @@ Liefere im definierten JSON-Schema für jeden Baustein den passenden orderIndex 
         appLanguage: String = "de"
     ): ParsedStudyDeck {
         val json = JSONObject(jsonStr)
-        val deckTitle = json.getString("deckTitle").trim().ifBlank { "Neuer Lernzettel" }
-        val rawSubject = json.optString("subject", "Allgemein").trim().ifBlank { "Allgemein" }
+        val deckTitle = json.getString("deckTitle").trim().ifBlank { defaultDeckTitleFor(appLanguage) }
+        val rawSubject = json.optString("subject", defaultSubjectFor(appLanguage))
+            .trim()
+            .ifBlank { defaultSubjectFor(appLanguage) }
         val finalSubject = subjectOverride?.trim()?.takeIf { it.isNotBlank() } ?: rawSubject
         val bricksArray = json.getJSONArray("bricks")
         val defaultType = if (fallbackMaterialKind == UploadMaterialKind.WORKSHEET) {
@@ -814,32 +1360,45 @@ Liefere im definierten JSON-Schema für jeden Baustein den passenden orderIndex 
         val bricks = (0 until bricksArray.length()).map { idx ->
             val obj = bricksArray.getJSONObject(idx)
             val rawGoal = obj.getString("learningGoal").trim()
-            val hasKnownPrefix = rawGoal.startsWith("Ich kann", ignoreCase = true) ||
-                rawGoal.startsWith("I can", ignoreCase = true) ||
-                rawGoal.startsWith("Je peux", ignoreCase = true) ||
-                rawGoal.startsWith("Puedo", ignoreCase = true)
-            val formattedGoal = if (hasKnownPrefix) {
-                rawGoal
-            } else {
-                "$expectedPrefix $rawGoal"
-            }
+            val formattedGoal = formatCanDoGoal(rawGoal, expectedPrefix)
             val rawType = obj.optString("brickType", defaultType.name)
             val parsedType = runCatching { BrickType.valueOf(rawType) }.getOrDefault(defaultType)
             val taskContext = obj.optString("taskContext", "").trim().takeIf {
                 it.isNotBlank() && it != "null"
             }
+            val targetPhrase = obj.optString("targetPhrase", "").trim().takeIf {
+                it.isNotBlank() && it != "null"
+            }
+            val nativeTranslation = obj.optString("nativeTranslation", "").trim().takeIf {
+                it.isNotBlank() && it != "null"
+            }
+            val pronunciation = obj.optString("pronunciation", "").trim().takeIf {
+                it.isNotBlank() && it != "null"
+            }
+            val exampleSentence = obj.optString("exampleSentence", "").trim().takeIf {
+                it.isNotBlank() && it != "null"
+            }
+            val exampleTranslation = obj.optString("exampleTranslation", "").trim().takeIf {
+                it.isNotBlank() && it != "null"
+            }
+            val rawTitle = obj.getString("title").trim()
             ParsedBrick(
-                title = obj.getString("title").trim(),
+                title = targetPhrase ?: rawTitle,
                 learningGoal = formattedGoal,
                 difficulty = obj.optInt("difficulty", 1).coerceIn(1, 3),
                 orderIndex = obj.optInt("orderIndex", idx + 1),
                 brickType = parsedType,
-                taskContext = taskContext
+                taskContext = taskContext,
+                targetPhrase = targetPhrase,
+                nativeTranslation = nativeTranslation,
+                pronunciation = pronunciation,
+                exampleSentence = exampleSentence,
+                exampleTranslation = exampleTranslation
             )
         }.sortedBy { it.orderIndex }
 
         if (bricks.isEmpty()) {
-            throw IllegalStateException("Es konnten keine Lern-Bausteine aus der Vorlage erkannt werden.")
+            throw IllegalStateException(localizedAiError(appLanguage, "no_bricks"))
         }
 
         return ParsedStudyDeck(

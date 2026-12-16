@@ -274,7 +274,12 @@ suspend fun verifyAppCheckToken(forceRefresh: Boolean = true): Result<String> {
             Result.failure(IllegalStateException("Leeres App Check Token erhalten."))
         }
     } catch (e: Exception) {
-        Log.e(TAG, "App Check verification failed", e)
-        Result.failure(e)
+        val chain = generateSequence<Throwable>(e) { it.cause }
+            .take(4)
+            .mapNotNull { it.localizedMessage?.trim()?.takeIf { m -> m.isNotBlank() } ?: it::class.simpleName }
+            .distinct()
+            .joinToString(" → ")
+        Log.e(TAG, "App Check verification failed: $chain", e)
+        Result.failure(IllegalStateException(chain.ifBlank { "App Check fehlgeschlagen" }, e))
     }
 }

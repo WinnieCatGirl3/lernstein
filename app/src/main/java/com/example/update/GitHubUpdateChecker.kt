@@ -1,6 +1,9 @@
 package com.example.update
 
+import android.content.Context
 import com.example.BuildConfig
+import com.example.R
+import com.example.util.LocaleHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -76,7 +79,9 @@ object GitHubUpdateChecker {
     suspend fun checkLatestRelease(
         repoSlug: String,
         currentVersionName: String = BuildConfig.VERSION_NAME,
-        currentVersionCode: Int = BuildConfig.VERSION_CODE
+        currentVersionCode: Int = BuildConfig.VERSION_CODE,
+        context: Context? = null,
+        appLanguage: String = "de"
     ): UpdateCheckResult = withContext(Dispatchers.IO) {
         val cleanRepo = normalizeRepoSlug(repoSlug)
         if (cleanRepo.isBlank()) {
@@ -103,16 +108,18 @@ object GitHubUpdateChecker {
             val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
 
             if (code == 404) {
-                return@withContext UpdateCheckResult.Error(
-                    "Kein GitHub-Release unter „$cleanRepo“ gefunden."
-                )
+                val msg = context?.let {
+                    LocaleHelper.getString(it, appLanguage, R.string.update_err_not_found, cleanRepo)
+                } ?: "No GitHub release found for \"$cleanRepo\"."
+                return@withContext UpdateCheckResult.Error(msg)
             }
             if (code !in 200..299) {
                 val apiMsg = runCatching { JSONObject(body).optString("message") }.getOrNull()
                 val detail = apiMsg?.takeIf { it.isNotBlank() } ?: "HTTP $code"
-                return@withContext UpdateCheckResult.Error(
-                    "Update-Prüfung fehlgeschlagen ($detail)."
-                )
+                val msg = context?.let {
+                    LocaleHelper.getString(it, appLanguage, R.string.update_err_http, detail)
+                } ?: "Update check failed ($detail)."
+                return@withContext UpdateCheckResult.Error(msg)
             }
 
             val json = JSONObject(body)
@@ -153,9 +160,10 @@ object GitHubUpdateChecker {
                 UpdateCheckResult.UpToDate(currentVersionName)
             }
         } catch (e: Exception) {
-            UpdateCheckResult.Error(
-                e.localizedMessage ?: "Verbindung zu GitHub fehlgeschlagen."
-            )
+            val fallback = context?.let {
+                LocaleHelper.getString(it, appLanguage, R.string.update_err_network)
+            } ?: "Could not connect to GitHub."
+            UpdateCheckResult.Error(e.localizedMessage ?: fallback)
         } finally {
             connection?.disconnect()
         }

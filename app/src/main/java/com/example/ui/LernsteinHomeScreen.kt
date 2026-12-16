@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.speech.tts.TextToSpeech
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -76,6 +77,7 @@ import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.AlertDialog
@@ -91,6 +93,7 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -113,6 +116,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -123,7 +127,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -147,6 +151,7 @@ import com.example.data.BrickStatus
 import com.example.data.BrickType
 import com.example.data.ClassRoomWithDetails
 import com.example.data.DeckWithBricks
+import com.example.data.LearningBrickEntity
 import com.example.data.LearningFocusMode
 import com.example.data.MainNavTab
 import com.example.data.TeacherBrickReview
@@ -157,12 +162,15 @@ import com.example.ui.components.BrickDetailContent
 import com.example.ui.components.BrickEditorDialog
 import com.example.ui.components.BrickStructureView
 import com.example.ui.components.ClassManagementView
+import com.example.ui.components.LanguageCourseSheetContent
 import com.example.ui.components.RoleProfileSheetContent
 import com.example.ui.components.SearchAndFilterView
 import com.example.ui.components.StatisticsDashboard
 import com.example.ui.components.TopicQuizSheetContent
 import com.example.ui.components.UploadSourceSheetContent
+import com.example.ui.components.targetLanguageLabel
 import com.example.ui.theme.LocalBrickColors
+import com.example.util.LocaleHelper
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -197,6 +205,34 @@ fun LernsteinHomeScreen(
     var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
 
     val noCameraMessage = stringResource(R.string.error_no_camera_app)
+    var cardTts by remember { mutableStateOf<TextToSpeech?>(null) }
+
+    DisposableEffect(context) {
+        var localTts: TextToSpeech? = null
+        localTts = TextToSpeech(context) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                cardTts = localTts
+            }
+        }
+        onDispose {
+            localTts?.stop()
+            localTts?.shutdown()
+            cardTts = null
+        }
+    }
+
+    fun speakBrickPhrase(brick: LearningBrickEntity, deckTargetLanguage: String?) {
+        val phrase = brick.targetPhrase?.takeIf { it.isNotBlank() } ?: brick.title
+        val engine = cardTts ?: return
+        val locale = if (!deckTargetLanguage.isNullOrBlank()) {
+            LocaleHelper.ttsLocaleFor(deckTargetLanguage)
+        } else {
+            LocaleHelper.ttsLocaleFor(uiState.userProfile.appLanguage)
+        }
+        engine.stop()
+        engine.language = locale
+        engine.speak(phrase, TextToSpeech.QUEUE_FLUSH, null, "card_tts_${brick.id}")
+    }
 
     LaunchedEffect(Unit) {
         viewModel.backupEvents.collect { message ->
@@ -387,6 +423,7 @@ fun LernsteinHomeScreen(
                         text = when {
                             uiState.isShowingStatistics -> stringResource(R.string.stats_title)
                             uiState.isShowingSearch -> stringResource(R.string.search_screen_title)
+                            uiState.mainNavTab == MainNavTab.LANGUAGES -> stringResource(R.string.languages_hub_title)
                             uiState.mainNavTab == MainNavTab.CLASSES -> {
                                 if (uiState.userProfile.role == UserRole.TEACHER) {
                                     stringResource(R.string.teacher_classes_title)
@@ -398,7 +435,9 @@ fun LernsteinHomeScreen(
                             else -> stringResource(R.string.app_name)
                         },
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onBackground
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 },
                 actions = {
@@ -417,32 +456,6 @@ fun LernsteinHomeScreen(
                             )
                         }
                     }
-                    if (uiState.activeDeck != null &&
-                        uiState.mainNavTab == MainNavTab.LEARN &&
-                        !uiState.isShowingAllSubjectsOverview &&
-                        !uiState.isShowingStatistics &&
-                        !uiState.isShowingSearch &&
-                        !uiState.isShowingClassManagement
-                    ) {
-                        IconButton(
-                            onClick = { showEditDeckDialog = true },
-                            modifier = Modifier.testTag("edit_deck_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Edit,
-                                contentDescription = stringResource(R.string.action_edit_deck)
-                            )
-                        }
-                        IconButton(
-                            onClick = { showDeleteConfirm = true },
-                            modifier = Modifier.testTag("delete_deck_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = stringResource(R.string.action_delete_deck)
-                            )
-                        }
-                    }
                     Box {
                         IconButton(
                             onClick = { showBackupMenu = true },
@@ -457,6 +470,20 @@ fun LernsteinHomeScreen(
                             expanded = showBackupMenu,
                             onDismissRequest = { showBackupMenu = false }
                         ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.language_course_title)) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Translate,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = {
+                                    showBackupMenu = false
+                                    viewModel.openLanguageCourseSheet()
+                                },
+                                modifier = Modifier.testTag("menu_new_language_course")
+                            )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.action_export_backup)) },
                                 leadingIcon = {
@@ -496,18 +523,33 @@ fun LernsteinHomeScreen(
                 modifier = Modifier.testTag("main_bottom_nav_bar")
             ) {
                 val isOverlayActive = uiState.isShowingStatistics || uiState.isShowingSearch
-                NavigationBarItem(
-                    selected = !isOverlayActive && uiState.mainNavTab == MainNavTab.CLASSES,
-                    onClick = { viewModel.setMainNavTab(MainNavTab.CLASSES) },
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Groups,
-                            contentDescription = stringResource(R.string.nav_classes)
-                        )
-                    },
-                    label = { Text(stringResource(R.string.nav_classes)) },
-                    modifier = Modifier.testTag("nav_item_classes")
-                )
+                if (uiState.userProfile.role == UserRole.LANGUAGE_LEARNER) {
+                    NavigationBarItem(
+                        selected = !isOverlayActive && uiState.mainNavTab == MainNavTab.LANGUAGES,
+                        onClick = { viewModel.setMainNavTab(MainNavTab.LANGUAGES) },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Translate,
+                                contentDescription = stringResource(R.string.nav_languages)
+                            )
+                        },
+                        label = { Text(stringResource(R.string.nav_languages)) },
+                        modifier = Modifier.testTag("nav_item_languages")
+                    )
+                } else {
+                    NavigationBarItem(
+                        selected = !isOverlayActive && uiState.mainNavTab == MainNavTab.CLASSES,
+                        onClick = { viewModel.setMainNavTab(MainNavTab.CLASSES) },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Groups,
+                                contentDescription = stringResource(R.string.nav_classes)
+                            )
+                        },
+                        label = { Text(stringResource(R.string.nav_classes)) },
+                        modifier = Modifier.testTag("nav_item_classes")
+                    )
+                }
                 NavigationBarItem(
                     selected = !isOverlayActive && uiState.mainNavTab == MainNavTab.LEARN,
                     onClick = { viewModel.setMainNavTab(MainNavTab.LEARN) },
@@ -661,6 +703,10 @@ fun LernsteinHomeScreen(
                                         viewModel.generateBrickHelp(brick)
                                     }
                                 },
+                                onSpeakClick = { brick ->
+                                    val ownerDeck = uiState.allDecks.firstOrNull { it.deck.id == brick.deckId }?.deck
+                                    speakBrickPhrase(brick, ownerDeck?.targetLanguage)
+                                },
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .widthIn(max = 680.dp)
@@ -668,6 +714,28 @@ fun LernsteinHomeScreen(
                         }
                     } else {
                         when (uiState.mainNavTab) {
+                            MainNavTab.LANGUAGES -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 16.dp),
+                                    contentAlignment = Alignment.TopCenter
+                                ) {
+                                    LanguageHubView(
+                                        allDecks = uiState.allDecks,
+                                        onOpenDeck = { deck ->
+                                            viewModel.selectDeck(deck.deck.id, deck.deck.subject)
+                                            viewModel.setMainNavTab(MainNavTab.LEARN)
+                                        },
+                                        onStartLanguageCourse = { langCode ->
+                                            viewModel.openLanguageCourseSheet(initialTargetLanguage = langCode)
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .widthIn(max = 720.dp)
+                                    )
+                                }
+                            }
                             MainNavTab.CLASSES -> {
                                 Box(
                                     modifier = Modifier
@@ -783,9 +851,11 @@ fun LernsteinHomeScreen(
                                     ) {
                                         if (activeDeck == null) {
                                             EmptyStudyState(
+                                                isLanguageLearnerRole = uiState.userProfile.role == UserRole.LANGUAGE_LEARNER,
                                                 onCameraClick = { launchCamera() },
                                                 onGalleryClick = { launchGallery() },
                                                 onPdfClick = { launchPdfOrFile() },
+                                                onStartLanguageCourse = { viewModel.openLanguageCourseSheet() },
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .fillMaxWidth()
@@ -797,7 +867,8 @@ fun LernsteinHomeScreen(
                                                 subjects = uiState.subjects,
                                                 selectedSubject = if (uiState.isShowingAllSubjectsOverview) null else uiState.selectedSubject,
                                                 isOverviewActive = uiState.isShowingAllSubjectsOverview,
-                                                onSelectSubject = viewModel::selectSubject
+                                                onSelectSubject = viewModel::selectSubject,
+                                                onOpenLanguageCourse = { viewModel.openLanguageCourseSheet() }
                                             )
                                         }
 
@@ -843,12 +914,13 @@ fun LernsteinHomeScreen(
                                                 ?.classRoom
                                                 ?.name
 
-                                            // Mastery Progress Header
+                                            // Minimalist Mastery Progress Header
                                             DeckProgressHeader(
                                                 deckWithBricks = activeDeck,
                                                 isTeacherMode = uiState.userProfile.role == UserRole.TEACHER,
                                                 assignedClassName = assignedClassName,
                                                 onEditMetadata = { showEditDeckDialog = true },
+                                                onDeleteDeck = { showDeleteConfirm = true },
                                                 onStartTopicQuiz = { viewModel.startTopicQuiz() },
                                                 onAddWorksheet = {
                                                     viewModel.openUploadSheet(
@@ -860,16 +932,27 @@ fun LernsteinHomeScreen(
                                                 onAssignClassClick = { showAssignClassDialog = true }
                                             )
 
-                                            // Layout Mode Switcher: Pfad / Mauer / Turm
-                                            LayoutModeSwitcher(
-                                                selectedMode = uiState.layoutMode,
-                                                onModeSelected = viewModel::setLayoutMode
-                                            )
+                                            val isLanguageOnlyWorkspace =
+                                                uiState.userProfile.role == UserRole.LANGUAGE_LEARNER ||
+                                                    activeDeck.deck.isLanguageDeck
+                                            val effectiveLayoutMode = if (isLanguageOnlyWorkspace) {
+                                                BrickLayoutMode.PATH
+                                            } else {
+                                                uiState.layoutMode
+                                            }
+
+                                            // Layout Mode Switcher: Pfad / Mauer / Turm (only Pfad for language role/decks)
+                                            if (!isLanguageOnlyWorkspace) {
+                                                LayoutModeSwitcher(
+                                                    selectedMode = uiState.layoutMode,
+                                                    onModeSelected = viewModel::setLayoutMode
+                                                )
+                                            }
 
                                             // Interactive Brick Wall / Tower / Path
                                             BrickStructureView(
                                                 bricks = activeDeck.bricks,
-                                                layoutMode = uiState.layoutMode,
+                                                layoutMode = effectiveLayoutMode,
                                                 selectedBrickId = uiState.selectedBrickId,
                                                 onBrickClick = { brick -> viewModel.openBrick(brick) },
                                                 onStatusCycle = { brick -> viewModel.cycleBrickStatus(brick) },
@@ -878,6 +961,9 @@ fun LernsteinHomeScreen(
                                                     if (brick.cachedHelpJson.isNullOrBlank()) {
                                                         viewModel.generateBrickHelp(brick)
                                                     }
+                                                },
+                                                onSpeakClick = { brick ->
+                                                    speakBrickPhrase(brick, activeDeck.deck.targetLanguage)
                                                 },
                                                 modifier = Modifier
                                                     .weight(1f)
@@ -892,10 +978,10 @@ fun LernsteinHomeScreen(
                                 val selectedBrick = uiState.selectedBrick!!
                                 Surface(
                                     shape = RoundedCornerShape(24.dp),
-                                    tonalElevation = 2.dp,
+                                    tonalElevation = 1.dp,
                                     border = BorderStroke(
                                         1.dp,
-                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
                                     ),
                                     modifier = Modifier
                                         .weight(0.95f)
@@ -923,6 +1009,8 @@ fun LernsteinHomeScreen(
                                         deckCloudId = brickDeck?.cloudId.orEmpty(),
                                         deckClassRoomId = brickDeck?.classRoomId,
                                         appLanguage = uiState.userProfile.appLanguage,
+                                        targetLanguage = brickDeck?.targetLanguage.orEmpty(),
+                                        languageLevel = brickDeck?.languageLevel.orEmpty(),
                                         onEditBrickClick = { editingBrickId = selectedBrick.id },
                                         onMarkMasteredFromQuiz = {
                                             viewModel.setBrickStatus(
@@ -930,6 +1018,7 @@ fun LernsteinHomeScreen(
                                                 status = BrickStatus.MASTERED,
                                                 verifiedByQuiz = true
                                             )
+                                            viewModel.closeBrick()
                                         }
                                     )
                                 }
@@ -1017,6 +1106,8 @@ fun LernsteinHomeScreen(
                         deckCloudId = brickDeck?.cloudId.orEmpty(),
                         deckClassRoomId = brickDeck?.classRoomId,
                         appLanguage = uiState.userProfile.appLanguage,
+                        targetLanguage = brickDeck?.targetLanguage.orEmpty(),
+                        languageLevel = brickDeck?.languageLevel.orEmpty(),
                         onEditBrickClick = { editingBrickId = brick.id },
                         onMarkMasteredFromQuiz = {
                             viewModel.setBrickStatus(
@@ -1024,6 +1115,7 @@ fun LernsteinHomeScreen(
                                 status = BrickStatus.MASTERED,
                                 verifiedByQuiz = true
                             )
+                            viewModel.closeBrick()
                         }
                     )
                 }
@@ -1071,12 +1163,39 @@ fun LernsteinHomeScreen(
                 onSelectTargetDeckId = viewModel::setStagedTargetDeckId,
                 targetClassRoomName = targetClassName,
                 onClearTargetClassRoom = { viewModel.setStagedTargetClassRoomId(null) },
+                selectedTargetLanguage = uiState.stagedTargetLanguage,
+                onSelectTargetLanguage = viewModel::setStagedTargetLanguage,
+                onOpenLanguageCourse = {
+                    viewModel.closeUploadSheet()
+                    viewModel.openLanguageCourseSheet()
+                },
                 onCameraClick = { launchCamera() },
                 onGalleryClick = { launchGallery() },
                 onPdfClick = { launchPdfOrFile() },
                 onRemoveItem = viewModel::removeStagedUri,
                 onClearAll = viewModel::clearStagedUploads,
                 onAnalyzeClick = { viewModel.analyzeStagedUploads() }
+            )
+        }
+    }
+
+    if (uiState.isLanguageCourseSheetOpen) {
+        val languageSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { viewModel.closeLanguageCourseSheet() },
+            sheetState = languageSheetState,
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            LanguageCourseSheetContent(
+                onGenerateCourse = { targetLang, level, topicFocus ->
+                    viewModel.generateLanguageCourse(
+                        targetLanguageCode = targetLang,
+                        cefrLevel = level,
+                        topic = topicFocus
+                    )
+                },
+                onClose = { viewModel.closeLanguageCourseSheet() },
+                initialTargetLanguage = uiState.preselectedCourseLanguage
             )
         }
     }
@@ -1346,7 +1465,10 @@ private fun AssignDeckToClassDialog(
         onDismissRequest = onDismiss,
         title = { Text("$deckTitle – ${stringResource(R.string.teacher_assign_to_class)}") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 FilterChip(
                     selected = currentClassRoomId == null,
                     onClick = { onSelectClassRoom(null) },
@@ -1395,7 +1517,8 @@ private fun SubjectSelectorRow(
     subjects: List<SubjectSummary>,
     selectedSubject: String?,
     isOverviewActive: Boolean,
-    onSelectSubject: (String?) -> Unit
+    onSelectSubject: (String?) -> Unit,
+    onOpenLanguageCourse: () -> Unit
 ) {
     LazyRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1431,6 +1554,21 @@ private fun SubjectSelectorRow(
                 modifier = Modifier.testTag("subject_chip_${subject.name}")
             )
         }
+        item {
+            FilterChip(
+                selected = false,
+                onClick = onOpenLanguageCourse,
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Translate,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                label = { Text(stringResource(R.string.language_course_chip)) },
+                modifier = Modifier.testTag("subject_chip_language_course")
+            )
+        }
     }
 }
 
@@ -1442,6 +1580,7 @@ private fun SubjectsOverviewContent(
     modifier: Modifier = Modifier
 ) {
     val brickColors = LocalBrickColors.current
+    val defaultGeneralSubject = stringResource(R.string.default_subject_general)
 
     LazyColumn(
         modifier = modifier
@@ -1467,7 +1606,7 @@ private fun SubjectsOverviewContent(
 
         items(subjects, key = { it.name }) { subject ->
             val subjectDecks = allDecks.filter {
-                it.deck.subject.trim().ifBlank { "Allgemein" }
+                it.deck.subject.trim().ifBlank { defaultGeneralSubject }
                     .equals(subject.name, ignoreCase = true)
             }
             val subjectProgress = if (subject.totalBricks > 0) {
@@ -1479,7 +1618,7 @@ private fun SubjectsOverviewContent(
             Card(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("subject_folder_card_${subject.name}")
@@ -1660,12 +1799,14 @@ private fun EditDeckMetadataDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DeckProgressHeader(
     deckWithBricks: DeckWithBricks,
     isTeacherMode: Boolean,
     assignedClassName: String?,
     onEditMetadata: () -> Unit,
+    onDeleteDeck: () -> Unit,
     onStartTopicQuiz: () -> Unit,
     onAddWorksheet: () -> Unit,
     onAddManualBrick: () -> Unit,
@@ -1681,101 +1822,155 @@ private fun DeckProgressHeader(
         label = "deckProgress"
     )
     val allDone = mastered == deckWithBricks.bricks.size && deckWithBricks.bricks.isNotEmpty()
+    val deck = deckWithBricks.deck
 
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (allDone) brickColors.masteredBevel else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-        ),
+    Surface(
+        color = Color.Transparent,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("deck_progress_header")
     ) {
         Column(
-            modifier = Modifier
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(
-                            MaterialTheme.colorScheme.surface,
-                            if (allDone) brickColors.masteredFill.copy(alpha = 0.35f)
-                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
-                        )
-                    )
-                )
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    val subjectTagText = if (deck.isLanguageDeck) {
+                        buildString {
+                            append(deck.targetLanguage.uppercase())
+                            if (deck.languageLevel.isNotBlank()) {
+                                append(" · ")
+                                append(deck.languageLevel.uppercase())
+                            }
+                            append(" · ")
+                            append(deck.subject.uppercase())
+                        }
+                    } else {
+                        deck.subject.uppercase()
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                        onClick = onEditMetadata
                     ) {
+                        Text(
+                            text = subjectTagText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
+                    if (isTeacherMode) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                            onClick = onEditMetadata
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+                            onClick = onAssignClassClick,
+                            modifier = Modifier.testTag("deck_assign_class_pill")
                         ) {
-                            Text(
-                                text = deckWithBricks.deck.subject.uppercase(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                        if (isTeacherMode) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.75f),
-                                onClick = onAssignClassClick,
-                                modifier = Modifier.testTag("deck_assign_class_pill")
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Groups,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                    Text(
-                                        text = if (assignedClassName != null) "Klasse: $assignedClassName" else stringResource(R.string.teacher_unassigned_class),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.Groups,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = if (assignedClassName != null) {
+                                        stringResource(R.string.teacher_assigned_class_label, assignedClassName)
+                                    } else {
+                                        stringResource(R.string.teacher_unassigned_class)
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
-                    Text(
-                        text = deckWithBricks.deck.title,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = if (allDone) brickColors.masteredFill else MaterialTheme.colorScheme.surfaceVariant
+                IconButton(
+                    onClick = onEditMetadata,
+                    modifier = Modifier.testTag("edit_deck_button")
                 ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = stringResource(R.string.action_edit_deck),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onDeleteDeck,
+                    modifier = Modifier.testTag("delete_deck_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = stringResource(R.string.action_delete_deck),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                if (isTeacherMode) {
+                    IconButton(
+                        onClick = onAddManualBrick,
+                        modifier = Modifier.testTag("teacher_add_brick_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = stringResource(R.string.teacher_add_brick),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom
+            ) {
+                Text(
+                    text = deck.title,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (allDone) {
+                        Icon(
+                            imageVector = Icons.Rounded.Celebration,
+                            contentDescription = null,
+                            tint = brickColors.masteredAccent,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
                     Text(
-                        text = "${(progressTarget * 100).toInt()}%",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = if (allDone) brickColors.masteredAccent else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        text = "$mastered/${deckWithBricks.bricks.size} · ${(progressTarget * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (allDone) brickColors.masteredAccent else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -1786,44 +1981,9 @@ private fun DeckProgressHeader(
                 trackColor = MaterialTheme.colorScheme.surfaceVariant,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(6.dp)
+                    .height(4.dp)
                     .clip(RoundedCornerShape(50))
             )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = stringResource(
-                        R.string.progress_bricks_count,
-                        mastered,
-                        deckWithBricks.bricks.size
-                    ),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                if (allDone) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Celebration,
-                            contentDescription = null,
-                            tint = brickColors.masteredAccent,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.progress_complete_banner),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = brickColors.masteredText
-                        )
-                    }
-                }
-            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1833,7 +1993,7 @@ private fun DeckProgressHeader(
                 FilledTonalButton(
                     onClick = onStartTopicQuiz,
                     enabled = deckWithBricks.bricks.isNotEmpty(),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     modifier = Modifier
                         .weight(1f)
                         .minimumInteractiveComponentSize()
@@ -1844,7 +2004,7 @@ private fun DeckProgressHeader(
                         contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = stringResource(R.string.action_topic_quiz),
                         style = MaterialTheme.typography.labelMedium,
@@ -1856,7 +2016,8 @@ private fun DeckProgressHeader(
 
                 OutlinedButton(
                     onClick = onAddWorksheet,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     modifier = Modifier
                         .weight(1f)
                         .minimumInteractiveComponentSize()
@@ -1867,7 +2028,7 @@ private fun DeckProgressHeader(
                         contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = stringResource(R.string.action_add_worksheet),
                         style = MaterialTheme.typography.labelMedium,
@@ -1876,22 +2037,9 @@ private fun DeckProgressHeader(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-
-                if (isTeacherMode) {
-                    IconButton(
-                        onClick = onAddManualBrick,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("teacher_add_brick_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = stringResource(R.string.teacher_add_brick),
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
             }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
         }
     }
 }
@@ -1934,9 +2082,11 @@ private fun LayoutModeSwitcher(
 
 @Composable
 private fun EmptyStudyState(
+    isLanguageLearnerRole: Boolean = false,
     onCameraClick: () -> Unit,
     onGalleryClick: () -> Unit,
     onPdfClick: () -> Unit,
+    onStartLanguageCourse: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -1947,15 +2097,15 @@ private fun EmptyStudyState(
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
     ) {
         Card(
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
             modifier = Modifier.widthIn(max = 460.dp)
         ) {
             Column(
                 modifier = Modifier.padding(22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_empty_tower_1796992991378),
@@ -1963,73 +2113,413 @@ private fun EmptyStudyState(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(190.dp)
-                        .clip(RoundedCornerShape(18.dp))
+                        .height(176.dp)
+                        .clip(RoundedCornerShape(16.dp))
                 )
 
                 Text(
-                    text = stringResource(R.string.empty_state_title),
+                    text = stringResource(
+                        if (isLanguageLearnerRole) R.string.empty_state_language_title else R.string.empty_state_title
+                    ),
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = stringResource(R.string.empty_state_subtitle),
+                    text = stringResource(
+                        if (isLanguageLearnerRole) R.string.empty_state_language_subtitle else R.string.empty_state_subtitle
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                if (isLanguageLearnerRole) {
                     Button(
-                        onClick = onCameraClick,
+                        onClick = onStartLanguageCourse,
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .minimumInteractiveComponentSize()
-                            .testTag("empty_camera_button")
+                            .testTag("empty_language_course_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.PhotoCamera,
+                            imageVector = Icons.Rounded.Translate,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(stringResource(R.string.action_camera), maxLines = 1)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.language_course_zero_cta))
                     }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onCameraClick,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("empty_camera_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PhotoCamera,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.action_camera), maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onGalleryClick,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("empty_gallery_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PhotoLibrary,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.action_gallery), maxLines = 1)
+                        }
+                    }
+
                     OutlinedButton(
-                        onClick = onGalleryClick,
+                        onClick = onPdfClick,
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .minimumInteractiveComponentSize()
-                            .testTag("empty_gallery_button")
+                            .testTag("empty_pdf_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.PhotoLibrary,
+                            imageVector = Icons.Rounded.PictureAsPdf,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(stringResource(R.string.action_gallery), maxLines = 1)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.action_pdf))
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onCameraClick,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("empty_camera_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PhotoCamera,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.action_camera), maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onGalleryClick,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("empty_gallery_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PhotoLibrary,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.action_gallery), maxLines = 1)
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onPdfClick,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("empty_pdf_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PictureAsPdf,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.action_pdf))
+                    }
+
+                    FilledTonalButton(
+                        onClick = onStartLanguageCourse,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("empty_language_course_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Translate,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.language_course_cta))
                     }
                 }
+            }
+        }
+    }
+}
 
-                OutlinedButton(
-                    onClick = onPdfClick,
+@Composable
+private fun LanguageHubView(
+    allDecks: List<DeckWithBricks>,
+    onOpenDeck: (DeckWithBricks) -> Unit,
+    onStartLanguageCourse: (String?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val brickColors = LocalBrickColors.current
+    val languageDecks = remember(allDecks) { allDecks.filter { it.deck.isLanguageDeck } }
+    val totalBricks = languageDecks.sumOf { it.bricks.size }
+    val masteredBricks = languageDecks.sumOf { deck -> deck.bricks.count { it.status == BrickStatus.MASTERED } }
+    val overallProgress = if (totalBricks > 0) masteredBricks.toFloat() / totalBricks.toFloat() else 0f
+    val activeLangCodes = remember(languageDecks) {
+        languageDecks.mapNotNull { it.deck.targetLanguage.trim().lowercase().takeIf(String::isNotBlank) }.toSet()
+    }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("languages_hub_view"),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 32.dp)
+    ) {
+        item {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("languages_stats_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.languages_hub_stats_title),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.languages_hub_stats_summary,
+                                    activeLangCodes.size,
+                                    masteredBricks,
+                                    totalBricks
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = "${(overallProgress * 100).toInt()}%",
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            color = brickColors.masteredAccent
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { overallProgress },
+                        color = brickColors.masteredAccent,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(50))
+                    )
+                    Button(
+                        onClick = { onStartLanguageCourse(null) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("languages_hub_new_course_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.language_course_zero_cta))
+                    }
+                }
+            }
+        }
+
+        if (languageDecks.isNotEmpty()) {
+            item {
+                Text(
+                    text = stringResource(R.string.languages_hub_active_courses),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+            }
+            items(languageDecks, key = { it.deck.id }) { deckItem ->
+                val doneCount = deckItem.bricks.count { it.status == BrickStatus.MASTERED }
+                val totalCount = deckItem.bricks.size.coerceAtLeast(1)
+                val deckProgress = doneCount.toFloat() / totalCount.toFloat()
+
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
+                    onClick = { onOpenDeck(deckItem) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .minimumInteractiveComponentSize()
-                        .testTag("empty_pdf_button")
+                        .testTag("languages_hub_deck_${deckItem.deck.id}")
                 ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = buildString {
+                                        append(targetLanguageLabel(deckItem.deck.targetLanguage))
+                                        if (deckItem.deck.languageLevel.isNotBlank()) {
+                                            append(" · ")
+                                            append(deckItem.deck.languageLevel.uppercase())
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = deckItem.deck.title,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "$doneCount/${deckItem.bricks.size}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = brickColors.masteredAccent
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        LinearProgressIndicator(
+                            progress = { deckProgress },
+                            color = brickColors.masteredAccent,
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(50))
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Text(
+                text = stringResource(R.string.languages_hub_discover_title),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onBackground
+            )
+        }
+
+        items(LocaleHelper.supportedTargetLanguages) { code ->
+            val coursesCount = languageDecks.count {
+                it.deck.targetLanguage.equals(code, ignoreCase = true)
+            }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
+                onClick = { onStartLanguageCourse(code) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("languages_hub_pick_$code")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = code.uppercase(),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = targetLanguageLabel(code),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (coursesCount > 0) {
+                                    stringResource(R.string.languages_hub_course_count, coursesCount)
+                                } else {
+                                    stringResource(R.string.languages_hub_start_from_zero)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                     Icon(
-                        imageVector = Icons.Rounded.PictureAsPdf,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = stringResource(R.string.language_course_title),
+                        tint = MaterialTheme.colorScheme.primary
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.action_pdf))
                 }
             }
         }
@@ -2069,7 +2559,7 @@ private fun StudentClassesView(
                         onValueChange = { joinCodeInput = it.uppercase() },
                         singleLine = true,
                         label = { Text(stringResource(R.string.teacher_join_class_code_hint)) },
-                        placeholder = { Text("z. B. MATHE-9B") },
+                        placeholder = { Text(stringResource(R.string.student_join_code_placeholder)) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("student_join_code_input")
@@ -2079,7 +2569,7 @@ private fun StudentClassesView(
                         onValueChange = { studentNameInput = it },
                         singleLine = true,
                         label = { Text(stringResource(R.string.teacher_student_name_label)) },
-                        placeholder = { Text("Dein Name") },
+                        placeholder = { Text(stringResource(R.string.student_name_placeholder)) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("student_name_input")
@@ -2143,6 +2633,7 @@ private fun StudentClassesView(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                Spacer(modifier = Modifier.width(8.dp))
                 Button(
                     onClick = { showJoinDialog = true },
                     modifier = Modifier
@@ -2151,7 +2642,11 @@ private fun StudentClassesView(
                 ) {
                     Icon(imageVector = Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.teacher_join_class), maxLines = 1)
+                    Text(
+                        text = stringResource(R.string.teacher_join_class),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -2273,7 +2768,7 @@ private fun StudentClassesView(
                             )
                         } else {
                             Text(
-                                text = "Zugewiesene Themen:",
+                                text = stringResource(R.string.student_assigned_topics_header),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

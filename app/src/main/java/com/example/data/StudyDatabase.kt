@@ -90,6 +90,26 @@ private val MIGRATION_5_6 = object : Migration(5, 6) {
     }
 }
 
+private val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE study_decks ADD COLUMN sourceLanguage TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE study_decks ADD COLUMN translationsJson TEXT NOT NULL DEFAULT ''")
+    }
+}
+
+private val MIGRATION_7_8 = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE study_decks ADD COLUMN deckKind TEXT NOT NULL DEFAULT 'STANDARD'")
+        db.execSQL("ALTER TABLE study_decks ADD COLUMN targetLanguage TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE study_decks ADD COLUMN languageLevel TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE learning_bricks ADD COLUMN targetPhrase TEXT")
+        db.execSQL("ALTER TABLE learning_bricks ADD COLUMN nativeTranslation TEXT")
+        db.execSQL("ALTER TABLE learning_bricks ADD COLUMN pronunciation TEXT")
+        db.execSQL("ALTER TABLE learning_bricks ADD COLUMN exampleSentence TEXT")
+        db.execSQL("ALTER TABLE learning_bricks ADD COLUMN exampleTranslation TEXT")
+    }
+}
+
 @Database(
     entities = [
         StudyDeckEntity::class,
@@ -97,7 +117,7 @@ private val MIGRATION_5_6 = object : Migration(5, 6) {
         ClassRoomEntity::class,
         ClassStudentEntity::class
     ],
-    version = 6,
+    version = 8,
     exportSchema = false
 )
 @TypeConverters(StudyTypeConverters::class)
@@ -119,7 +139,15 @@ abstract class StudyDatabase : RoomDatabase() {
                         StudyDatabase::class.java,
                         dbName
                     )
-                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                        .addMigrations(
+                            MIGRATION_1_2,
+                            MIGRATION_2_3,
+                            MIGRATION_3_4,
+                            MIGRATION_4_5,
+                            MIGRATION_5_6,
+                            MIGRATION_6_7,
+                            MIGRATION_7_8
+                        )
                         .build()
                 }
             }

@@ -1,15 +1,29 @@
 package com.example
 
+import com.example.ai.BrickHelpContent
+import com.example.ai.BrickQuizSet
+import com.example.ai.LernsteinAiService
 import com.example.ai.QuizQuestion
 import com.example.auth.KeycloakClaimsExtractor
 import com.example.data.BrickStatus
+import com.example.data.DeckTranslationCache
+import com.example.data.DeckWithBricks
 import com.example.data.FirestoreClassStudentProgress
+import com.example.data.LearningBrickEntity
+import com.example.data.MainNavTab
 import com.example.data.StudentBrickState
+import com.example.data.StudyDeckEntity
 import com.example.data.TeacherBrickReview
+import com.example.data.TranslatedBrickOverlay
+import com.example.data.TranslatedDeckOverlay
+import com.example.data.UploadMaterialKind
+import com.example.data.UserProfileConfig
+import com.example.data.UserRole
 import com.example.data.extractStudentBrickStates
 import com.example.data.resolveStudentBrickState
 import com.example.data.sanitizeCloudKey
 import com.example.ui.components.shuffled
+import com.example.util.LocaleHelper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -200,6 +214,250 @@ class LernsteinLogicUnitTest {
             fallbackDisplayName = null
         )
         assertTrue(lernsteinClientClaims.hasAdminRole)
+    }
+
+    @Test
+    fun deckTranslationCache_signatureAndNeedsTranslationTrackContentAndSourceLanguage() {
+        val brick1 = LearningBrickEntity(
+            id = 101L,
+            deckId = 10L,
+            title = "Glykolyse",
+            learningGoal = "Ich kann die Glykolyse erklären.",
+            difficulty = 1,
+            orderIndex = 1
+        )
+        val brick2 = LearningBrickEntity(
+            id = 102L,
+            deckId = 10L,
+            title = "Citratzyklus",
+            learningGoal = "Ich kann den Citratzyklus beschreiben.",
+            difficulty = 2,
+            orderIndex = 2,
+            taskContext = "Aufgabe 2a"
+        )
+        val deck = StudyDeckEntity(
+            id = 10L,
+            title = "Zellatmung",
+            subject = "Biologie",
+            sourceLanguage = "de",
+            translationsJson = ""
+        )
+        val base = DeckWithBricks(deck = deck, bricks = listOf(brick1, brick2))
+        val reordered = DeckWithBricks(deck = deck, bricks = listOf(brick2, brick1))
+
+        assertEquals(
+            DeckTranslationCache.computeSignature(base),
+            DeckTranslationCache.computeSignature(reordered)
+        )
+        assertNotEquals(
+            DeckTranslationCache.computeSignature(base),
+            DeckTranslationCache.computeSignature(
+                base.copy(deck = deck.copy(title = "Zellatmung & Gärung"))
+            )
+        )
+
+        assertFalse(DeckTranslationCache.needsTranslation(base, "de"))
+        assertTrue(DeckTranslationCache.needsTranslation(base, "en"))
+        assertTrue(DeckTranslationCache.needsTranslation(base, "fr"))
+
+        val legacyUntagged = base.copy(deck = deck.copy(sourceLanguage = ""))
+        assertTrue(DeckTranslationCache.needsTranslation(legacyUntagged, "de"))
+        assertTrue(DeckTranslationCache.needsTranslation(legacyUntagged, "en"))
+    }
+
+    @Test
+    fun deckTranslationCache_projectForLanguageNormalizesGenericSubjects() {
+        val deck = StudyDeckEntity(
+            id = 11L,
+            title = "Topic",
+            subject = "Allgemein",
+            sourceLanguage = "de",
+            translationsJson = ""
+        )
+        val base = DeckWithBricks(deck = deck, bricks = emptyList())
+
+        val projectedEn = DeckTranslationCache.projectForLanguage(
+            deckWithBricks = base,
+            targetLang = "en",
+            localizedGeneralSubject = "General"
+        )
+        assertEquals("General", projectedEn.deck.subject)
+
+        val projectedFr = DeckTranslationCache.projectForLanguage(
+            deckWithBricks = base.copy(deck = deck.copy(subject = "General", sourceLanguage = "en")),
+            targetLang = "fr",
+            localizedGeneralSubject = "Général"
+        )
+        assertEquals("Général", projectedFr.deck.subject)
+    }
+
+    @Test
+    fun localeHelper_normalizesLanguagesAndGenericSubjects() {
+        assertEquals("de", LocaleHelper.normalizeLanguage("invalid"))
+        assertEquals("en", LocaleHelper.normalizeLanguage("en-US"))
+        assertEquals("fr", LocaleHelper.normalizeLanguage("FR"))
+        assertEquals("es", LocaleHelper.normalizeLanguage("es"))
+        assertEquals("General", LocaleHelper.displaySubject("Allgemein", "General"))
+        assertEquals("General", LocaleHelper.displaySubject("  ", "General"))
+        assertEquals("Mathematics", LocaleHelper.displaySubject("Mathematics", "General"))
+    }
+
+    @Test
+    fun buildSheetAndAppendPrompts_strictlyFollowRequestedLanguage() {
+        val enPrompt = LernsteinAiService.buildSheetAnalysisPrompt(
+            pageCount = 2,
+            existingSubjects = emptyList(),
+            subjectOverride = null,
+            materialKind = UploadMaterialKind.WORKSHEET,
+            profile = UserProfileConfig(appLanguage = "en")
+        )
+        assertTrue(enPrompt.contains("English"))
+        assertTrue(enPrompt.contains("I can"))
+        assertFalse(enPrompt.contains("Ich kann"))
+        assertFalse(enPrompt.contains("Lern-Bausteine"))
+
+        val frAppendPrompt = LernsteinAiService.buildAppendWorksheetPrompt(
+            pageCount = 1,
+            deckTitle = "Photosynthèse",
+            subject = "Biologie",
+            existingBrickTitles = listOf("Phase claire"),
+            materialKind = UploadMaterialKind.MIXED,
+            profile = UserProfileConfig(appLanguage = "fr")
+        )
+        assertTrue(frAppendPrompt.contains("French"))
+        assertTrue(frAppendPrompt.contains("Je peux"))
+        assertFalse(frAppendPrompt.contains("Ich kann"))
+    }
+
+    @Test
+    fun languageCoursePrompt_andTargetLocale_behaveCorrectly() {
+        assertEquals("es", LocaleHelper.normalizeTargetLanguage("ES-MX"))
+        assertEquals("", LocaleHelper.normalizeTargetLanguage("xx"))
+        assertEquals(java.util.Locale.JAPANESE, LocaleHelper.ttsLocaleFor("ja"))
+        assertEquals(java.util.Locale.ITALIAN, LocaleHelper.ttsLocaleFor("it"))
+
+        val coursePrompt = LernsteinAiService.buildLanguageCoursePrompt(
+            targetLanguageCode = "es",
+            cefrLevel = "A2",
+            topicOrFocus = "Im Café bestellen",
+            profile = UserProfileConfig(appLanguage = "de")
+        )
+        assertTrue(coursePrompt.contains("Spanish"))
+        assertTrue(coursePrompt.contains("A2"))
+        assertTrue(coursePrompt.contains("Im Café bestellen"))
+        assertTrue(coursePrompt.contains("targetPhrase"))
+
+        val bilingualSheetPrompt = LernsteinAiService.buildSheetAnalysisPrompt(
+            pageCount = 1,
+            existingSubjects = emptyList(),
+            subjectOverride = null,
+            materialKind = UploadMaterialKind.THEORY_SHEET,
+            profile = UserProfileConfig(appLanguage = "de"),
+            targetLanguageCode = "fr"
+        )
+        assertTrue(bilingualSheetPrompt.contains("French"))
+        assertTrue(bilingualSheetPrompt.contains("targetPhrase"))
+    }
+
+    @Test
+    fun languageBrick_entityFlagsAndOverlayPreservation() {
+        val standardBrick = LearningBrickEntity(
+            id = 1L,
+            deckId = 1L,
+            title = "Satz des Pythagoras",
+            learningGoal = "Ich kann a^2 + b^2 = c^2 anwenden.",
+            difficulty = 1,
+            orderIndex = 1
+        )
+        assertFalse(standardBrick.isLanguageBrick)
+
+        val langBrick = LearningBrickEntity(
+            id = 2L,
+            deckId = 2L,
+            title = "Buenos días",
+            learningGoal = "Ich kann jemanden höflich am Morgen begrüßen.",
+            difficulty = 1,
+            orderIndex = 1,
+            targetPhrase = "Buenos días",
+            nativeTranslation = "Guten Morgen",
+            pronunciation = "BWEH-nos DEE-ahs",
+            exampleSentence = "Buenos días, ¿cómo está?",
+            exampleTranslation = "Guten Morgen, wie geht es Ihnen?"
+        )
+        assertTrue(langBrick.isLanguageBrick)
+
+        val langDeck = DeckWithBricks(
+            deck = StudyDeckEntity(
+                id = 2L,
+                title = "Spanisch A1: Begrüßung",
+                subject = "Spanisch",
+                sourceLanguage = "de",
+                deckKind = "LANGUAGE",
+                targetLanguage = "es",
+                languageLevel = "A1"
+            ),
+            bricks = listOf(langBrick)
+        )
+        assertTrue(langDeck.deck.isLanguageDeck)
+
+        val projectedSame = DeckTranslationCache.projectForLanguage(
+            deckWithBricks = langDeck,
+            targetLang = "de",
+            localizedGeneralSubject = "Allgemein"
+        )
+        assertEquals("Buenos días", projectedSame.bricks.first().targetPhrase)
+        assertEquals("Guten Morgen", projectedSame.bricks.first().nativeTranslation)
+    }
+
+    @Test
+    fun keycloakClaimsExtractor_extractsLanguageRoleSeparatelyFromStudentAndTeacher() {
+        val languageClaims = KeycloakClaimsExtractor.extract(
+            profileMap = mapOf(
+                "name" to "Lina Sprach",
+                "groups" to listOf("/language"),
+                "realm_access" to mapOf("roles" to listOf("sprachlerner"))
+            ),
+            idTokenJwt = null,
+            fallbackDisplayName = null
+        )
+
+        assertEquals("Lina Sprach", languageClaims.profileName)
+        assertTrue(languageClaims.hasLanguageRole)
+        assertFalse(languageClaims.hasTeacherRole)
+        assertFalse(languageClaims.hasAdminRole)
+        assertNull(languageClaims.gradeLevel)
+
+        val nestedUntrusted = KeycloakClaimsExtractor.extract(
+            profileMap = mapOf(
+                "name" to "Other User",
+                "groups" to listOf("/projects/language")
+            ),
+            idTokenJwt = null,
+            fallbackDisplayName = null
+        )
+        assertFalse(nestedUntrusted.hasLanguageRole)
+    }
+
+    @Test
+    fun languageCoursePrompt_a0BeginnerGenerates14BrickPathAndLanguageRoleEnumExists() {
+        val a0Prompt = LernsteinAiService.buildLanguageCoursePrompt(
+            targetLanguageCode = "ja",
+            cefrLevel = "A0",
+            topicOrFocus = "",
+            profile = UserProfileConfig(
+                role = UserRole.LANGUAGE_LEARNER,
+                appLanguage = "de"
+            )
+        )
+
+        assertTrue(a0Prompt.contains("Japanese"))
+        assertTrue(a0Prompt.contains("A0"))
+        assertTrue(a0Prompt.contains("14"))
+        assertTrue(a0Prompt.contains("ZERO PRIOR KNOWLEDGE"))
+        assertTrue(a0Prompt.contains("step-by-step"))
+        assertTrue(UserRole.entries.contains(UserRole.LANGUAGE_LEARNER))
+        assertTrue(MainNavTab.entries.contains(MainNavTab.LANGUAGES))
+        assertNotEquals(MainNavTab.CLASSES, MainNavTab.LANGUAGES)
     }
 }
 

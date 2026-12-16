@@ -6,11 +6,15 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.annotation.StringRes
+import com.example.R
 import com.example.ai.BrickHelpContent
 import com.example.ai.BrickQuizInput
 import com.example.ai.BrickQuizSet
+import com.example.ai.BrickTranslationInput
 import com.example.ai.LernsteinAiService
 import com.example.ai.MultimodalInput
+import com.example.util.LocaleHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -43,6 +47,15 @@ class StudyRepository(
     private val studyDao: StudyDao,
     private val aiService: LernsteinAiService
 ) {
+    @Volatile
+    var currentAppLanguage: String = "de"
+
+    private fun str(
+        @StringRes resId: Int,
+        vararg args: Any,
+        langOverride: String? = null
+    ): String = LocaleHelper.getString(context, langOverride ?: currentAppLanguage, resId, *args)
+
     val decksWithBricks: Flow<List<DeckWithBricks>> = studyDao.observeDecksWithBricks().map { list ->
         list.map { deckWithBricks ->
             deckWithBricks.copy(
@@ -53,7 +66,7 @@ class StudyRepository(
 
     val classRoomsWithDetails: Flow<List<ClassRoomWithDetails>> = studyDao.observeClassRoomsWithDetails()
 
-    fun describeUri(uri: Uri, fallbackIndex: Int): StagedUploadItem {
+    fun describeUri(uri: Uri, fallbackIndex: Int, langOverride: String? = null): StagedUploadItem {
         val resolver = context.contentResolver
         val displayName = queryDisplayName(uri)
         val rawMime = resolver.getType(uri).orEmpty()
@@ -61,8 +74,8 @@ class StudyRepository(
             displayName?.endsWith(".pdf", ignoreCase = true) == true
         val label = when {
             !displayName.isNullOrBlank() -> displayName
-            isPdf -> "Dokument $fallbackIndex.pdf"
-            else -> "Seite $fallbackIndex"
+            isPdf -> str(R.string.upload_document_label, fallbackIndex, langOverride = langOverride)
+            else -> str(R.string.upload_page_label, fallbackIndex, langOverride = langOverride)
         }
         return StagedUploadItem(uri = uri, label = label, isPdf = isPdf)
     }
@@ -73,17 +86,57 @@ class StudyRepository(
         subjectOverride: String?,
         materialKind: UploadMaterialKind,
         profile: UserProfileConfig = UserProfileConfig(),
-        classRoomId: Long? = null
+        classRoomId: Long? = null,
+        targetLanguageCode: String? = null
     ): SavedDeckInfo {
-        val inputs = loadInputsWithBudget(uris)
+        val lang = LocaleHelper.normalizeLanguage(profile.appLanguage)
+        val inputs = loadInputsWithBudget(uris, langOverride = lang)
 
         val parsedDeck = aiService.analyzeStudyMaterials(
             inputs = inputs,
             existingSubjects = existingSubjects,
             subjectOverride = subjectOverride,
             materialKind = materialKind,
+            profile = profile,
+            targetLanguageCode = targetLanguageCode
+        )
+        return persistParsedDeck(
+            parsedDeck = parsedDeck,
+            existingSubjects = existingSubjects,
+            lang = lang,
+            classRoomId = classRoomId
+        )
+    }
+
+    suspend fun generateAndSaveLanguageCourse(
+        targetLanguageCode: String,
+        cefrLevel: String,
+        topic: String,
+        existingSubjects: List<String>,
+        profile: UserProfileConfig = UserProfileConfig(),
+        classRoomId: Long? = null
+    ): SavedDeckInfo {
+        val lang = LocaleHelper.normalizeLanguage(profile.appLanguage)
+        val parsedDeck = aiService.generateLanguageCourse(
+            targetLanguageCode = targetLanguageCode,
+            cefrLevel = cefrLevel,
+            topicOrFocus = topic,
             profile = profile
         )
+        return persistParsedDeck(
+            parsedDeck = parsedDeck,
+            existingSubjects = existingSubjects,
+            lang = lang,
+            classRoomId = classRoomId
+        )
+    }
+
+    private suspend fun persistParsedDeck(
+        parsedDeck: com.example.ai.ParsedStudyDeck,
+        existingSubjects: List<String>,
+        lang: String,
+        classRoomId: Long?
+    ): SavedDeckInfo {
         val matchedSubject = existingSubjects.firstOrNull {
             it.equals(parsedDeck.subject, ignoreCase = true)
         } ?: parsedDeck.subject
@@ -95,7 +148,11 @@ class StudyRepository(
                 title = parsedDeck.deckTitle,
                 subject = matchedSubject,
                 classRoomId = classRoomId,
-                cloudId = deckCloudId
+                cloudId = deckCloudId,
+                sourceLanguage = lang,
+                deckKind = parsedDeck.deckKind,
+                targetLanguage = parsedDeck.targetLanguage,
+                languageLevel = parsedDeck.languageLevel
             ),
             bricksFactory = { createdDeckId ->
                 parsedDeck.bricks.mapIndexed { idx, brick ->
@@ -108,7 +165,12 @@ class StudyRepository(
                         status = BrickStatus.NOT_LEARNED,
                         brickType = brick.brickType,
                         taskContext = brick.taskContext,
-                        cloudKey = "b_${now}_${idx + 1}"
+                        cloudKey = "b_${now}_${idx + 1}",
+                        targetPhrase = brick.targetPhrase,
+                        nativeTranslation = brick.nativeTranslation,
+                        pronunciation = brick.pronunciation,
+                        exampleSentence = brick.exampleSentence,
+                        exampleTranslation = brick.exampleTranslation
                     )
                 }
             }
@@ -125,7 +187,8 @@ class StudyRepository(
         materialKind: UploadMaterialKind,
         profile: UserProfileConfig = UserProfileConfig()
     ): Int {
-        val inputs = loadInputsWithBudget(uris)
+        val lang = LocaleHelper.normalizeLanguage(profile.appLanguage)
+        val inputs = loadInputsWithBudget(uris, langOverride = lang)
         val newParsedBricks = aiService.analyzeMaterialsForExistingDeck(
             inputs = inputs,
             deckTitle = deckTitle,
@@ -151,20 +214,24 @@ class StudyRepository(
         }
         if (entities.isNotEmpty()) {
             studyDao.insertBricks(entities)
+            studyDao.updateDeckTranslations(deckId, "")
         }
         return entities.size
     }
 
-    private suspend fun loadInputsWithBudget(uris: List<Uri>): List<MultimodalInput> {
+    private suspend fun loadInputsWithBudget(
+        uris: List<Uri>,
+        langOverride: String? = null
+    ): List<MultimodalInput> {
         val maxDimension = if (uris.size > 3) MAX_IMAGE_DIMENSION_MULTI else MAX_IMAGE_DIMENSION_SINGLE
         return withContext(Dispatchers.IO) {
             var runningBytes = 0
             uris.map { uri ->
-                val (input, approxBytes) = loadMultimodalInput(uri, maxDimension)
+                val (input, approxBytes) = loadMultimodalInput(uri, maxDimension, langOverride)
                 runningBytes += approxBytes
                 if (runningBytes > MAX_INLINE_BYTES) {
                     throw IllegalArgumentException(
-                        "Die Dateien sind zusammen größer als 18 MB. Bitte wähle weniger oder kleinere Dateien."
+                        str(R.string.error_files_too_large, langOverride = langOverride)
                     )
                 }
                 input
@@ -173,9 +240,58 @@ class StudyRepository(
     }
 
     suspend fun updateDeckMetadata(deckId: Long, subject: String, title: String) {
-        val cleanSubject = subject.trim().ifBlank { "Allgemein" }
-        val cleanTitle = title.trim().ifBlank { "Lernzettel" }
+        val cleanSubject = subject.trim().ifBlank { str(R.string.default_subject_general) }
+        val cleanTitle = title.trim().ifBlank { str(R.string.default_deck_title) }
         studyDao.updateDeckMetadata(deckId = deckId, subject = cleanSubject, title = cleanTitle)
+        studyDao.updateDeckTranslations(deckId = deckId, translationsJson = "")
+    }
+
+    suspend fun translateAndCacheDeck(deckId: Long, targetLang: String): Boolean {
+        val normTarget = LocaleHelper.normalizeLanguage(targetLang)
+        val latest = getDeckWithBricksById(deckId) ?: return false
+        if (!DeckTranslationCache.needsTranslation(latest, normTarget)) {
+            return false
+        }
+        val signature = DeckTranslationCache.computeSignature(latest)
+        val translated = aiService.translateStudyDeck(
+            deckTitle = latest.deck.title,
+            subject = latest.deck.subject,
+            bricks = latest.bricks.map { brick ->
+                BrickTranslationInput(
+                    brickId = brick.id,
+                    title = brick.title,
+                    learningGoal = brick.learningGoal,
+                    taskContext = brick.taskContext,
+                    targetPhrase = brick.targetPhrase,
+                    nativeTranslation = brick.nativeTranslation,
+                    exampleTranslation = brick.exampleTranslation
+                )
+            },
+            targetLang = normTarget,
+            courseTargetLanguage = latest.deck.targetLanguage
+        )
+        val brickOverlays = translated.bricks.associate { item ->
+            item.brickId to TranslatedBrickOverlay(
+                title = item.title,
+                learningGoal = item.learningGoal,
+                taskContext = item.taskContext,
+                nativeTranslation = item.nativeTranslation,
+                exampleTranslation = item.exampleTranslation
+            )
+        }
+        val overlay = TranslatedDeckOverlay(
+            signature = signature,
+            title = translated.deckTitle,
+            subject = translated.subject,
+            bricks = brickOverlays
+        )
+        val updatedJson = DeckTranslationCache.mergeOverlay(
+            existingRawJson = latest.deck.translationsJson,
+            targetLang = normTarget,
+            overlay = overlay
+        )
+        studyDao.updateDeckTranslations(deckId = deckId, translationsJson = updatedJson)
+        return true
     }
 
     suspend fun updateBrickStatus(brickId: Long, status: BrickStatus) {
@@ -261,8 +377,8 @@ class StudyRepository(
         val nextOrder = studyDao.getMaxOrderIndex(deckId) + 1
         val entity = LearningBrickEntity(
             deckId = deckId,
-            title = title.trim().ifBlank { "Neuer Baustein" },
-            learningGoal = learningGoal.trim().ifBlank { "Ich kann diesen Inhalt anwenden." },
+            title = title.trim().ifBlank { str(R.string.default_new_brick_title) },
+            learningGoal = learningGoal.trim().ifBlank { str(R.string.default_new_brick_goal) },
             difficulty = difficulty.coerceIn(1, 3),
             orderIndex = nextOrder,
             status = BrickStatus.NOT_LEARNED,
@@ -271,6 +387,7 @@ class StudyRepository(
             cloudKey = "b_${System.currentTimeMillis()}_${nextOrder}"
         )
         studyDao.insertBricks(listOf(entity))
+        studyDao.updateDeckTranslations(deckId, "")
     }
 
     suspend fun updateBrickDetails(
@@ -283,8 +400,8 @@ class StudyRepository(
     ) {
         studyDao.updateBrickDetails(
             brickId = brickId,
-            title = title.trim().ifBlank { "Baustein" },
-            learningGoal = learningGoal.trim().ifBlank { "Ich kann diesen Inhalt anwenden." },
+            title = title.trim().ifBlank { str(R.string.default_new_brick_title) },
+            learningGoal = learningGoal.trim().ifBlank { str(R.string.default_new_brick_goal) },
             difficulty = difficulty.coerceIn(1, 3),
             brickType = brickType,
             taskContext = taskContext?.trim()?.takeIf { it.isNotBlank() }
@@ -298,8 +415,8 @@ class StudyRepository(
         cloudId: String = "",
         teacherId: String = ""
     ): Long {
-        val cleanName = name.trim().ifBlank { "Neue Klasse" }
-        val cleanSubject = subject.trim().ifBlank { "Allgemein" }
+        val cleanName = name.trim().ifBlank { str(R.string.default_new_class_name) }
+        val cleanSubject = subject.trim().ifBlank { str(R.string.default_subject_general) }
         val codePrefix = cleanSubject
             .uppercase()
             .filter { it.isLetterOrDigit() }
@@ -440,8 +557,8 @@ class StudyRepository(
         studentUid: String = ""
     ): String {
         val cleanCode = joinCode.trim().uppercase()
-        val cleanName = name.trim().ifBlank { "Klasse" }
-        val cleanSubject = subject.trim().ifBlank { "Allgemein" }
+        val cleanName = name.trim().ifBlank { str(R.string.default_class_subject) }
+        val cleanSubject = subject.trim().ifBlank { str(R.string.default_subject_general) }
         val existing = (if (cloudId.isNotBlank()) studyDao.getClassRoomByCloudId(cloudId) else null)
             ?: studyDao.getClassRoomByJoinCode(cleanCode)
 
@@ -473,7 +590,7 @@ class StudyRepository(
             existing.id
         }
 
-        val cleanStudent = studentName.trim().ifBlank { "Schüler" }
+        val cleanStudent = studentName.trim().ifBlank { str(R.string.role_student_fallback) }
         val existingStudents = studyDao.getStudentsForClassRoom(classRoomId)
         val matchingStudent = (if (studentUid.isNotBlank()) {
             existingStudents.firstOrNull { it.studentUid == studentUid }
@@ -543,10 +660,13 @@ class StudyRepository(
             if (existingDeck == null) {
                 studyDao.insertDeckWithBricks(
                     deck = StudyDeckEntity(
-                        title = remoteDeck.title.ifBlank { "Checkliste" },
-                        subject = remoteDeck.subject.ifBlank { "Allgemein" },
+                        title = remoteDeck.title.ifBlank { str(R.string.default_deck_title) },
+                        subject = remoteDeck.subject.ifBlank { str(R.string.default_subject_general) },
                         classRoomId = localClassId,
-                        cloudId = remoteDeckId
+                        cloudId = remoteDeckId,
+                        deckKind = remoteDeck.deckKind.ifBlank { "STANDARD" },
+                        targetLanguage = remoteDeck.targetLanguage,
+                        languageLevel = remoteDeck.languageLevel
                     ),
                     bricksFactory = { createdDeckId ->
                         remoteDeck.bricks.mapIndexed { idx, rBrick ->
@@ -557,7 +677,7 @@ class StudyRepository(
                             }.getOrDefault(BrickType.THEORY)
                             LearningBrickEntity(
                                 deckId = createdDeckId,
-                                title = rBrick.title.ifBlank { "Baustein ${idx + 1}" },
+                                title = rBrick.title.ifBlank { str(R.string.default_brick_title, idx + 1) },
                                 learningGoal = rBrick.learningGoal,
                                 difficulty = rBrick.difficulty.coerceIn(1, 3),
                                 orderIndex = rBrick.orderIndex,
@@ -567,7 +687,12 @@ class StudyRepository(
                                 cloudKey = bKey,
                                 teacherReview = bState?.teacherReview ?: TeacherBrickReview.NONE,
                                 teacherFeedback = bState?.teacherFeedback,
-                                updatedAt = bState?.updatedAt ?: System.currentTimeMillis()
+                                updatedAt = bState?.updatedAt ?: System.currentTimeMillis(),
+                                targetPhrase = rBrick.targetPhrase,
+                                nativeTranslation = rBrick.nativeTranslation,
+                                pronunciation = rBrick.pronunciation,
+                                exampleSentence = rBrick.exampleSentence,
+                                exampleTranslation = rBrick.exampleTranslation
                             )
                         }
                     }
@@ -582,6 +707,18 @@ class StudyRepository(
                         deckId = deckEntity.id,
                         subject = remoteDeck.subject.ifBlank { deckEntity.subject },
                         title = remoteDeck.title.ifBlank { deckEntity.title }
+                    )
+                }
+                val remoteKind = remoteDeck.deckKind.ifBlank { "STANDARD" }
+                if (deckEntity.deckKind != remoteKind ||
+                    deckEntity.targetLanguage != remoteDeck.targetLanguage ||
+                    deckEntity.languageLevel != remoteDeck.languageLevel
+                ) {
+                    studyDao.updateDeckLanguageMetadata(
+                        deckId = deckEntity.id,
+                        deckKind = remoteKind,
+                        targetLanguage = remoteDeck.targetLanguage,
+                        languageLevel = remoteDeck.languageLevel
                     )
                 }
 
@@ -601,7 +738,7 @@ class StudyRepository(
                         newEntities.add(
                             LearningBrickEntity(
                                 deckId = deckEntity.id,
-                                title = rBrick.title.ifBlank { "Baustein ${idx + 1}" },
+                                title = rBrick.title.ifBlank { str(R.string.default_brick_title, idx + 1) },
                                 learningGoal = rBrick.learningGoal,
                                 difficulty = rBrick.difficulty.coerceIn(1, 3),
                                 orderIndex = rBrick.orderIndex,
@@ -611,7 +748,12 @@ class StudyRepository(
                                 cloudKey = bKey,
                                 teacherReview = bState?.teacherReview ?: TeacherBrickReview.NONE,
                                 teacherFeedback = bState?.teacherFeedback,
-                                updatedAt = bState?.updatedAt ?: System.currentTimeMillis()
+                                updatedAt = bState?.updatedAt ?: System.currentTimeMillis(),
+                                targetPhrase = rBrick.targetPhrase,
+                                nativeTranslation = rBrick.nativeTranslation,
+                                pronunciation = rBrick.pronunciation,
+                                exampleSentence = rBrick.exampleSentence,
+                                exampleTranslation = rBrick.exampleTranslation
                             )
                         )
                     } else {
@@ -623,15 +765,22 @@ class StudyRepository(
                                 localBrick.learningGoal != rBrick.learningGoal ||
                                 localBrick.difficulty != rBrick.difficulty.coerceIn(1, 3) ||
                                 localBrick.brickType != parsedType ||
-                                localBrick.taskContext != rBrick.taskContext)
+                                localBrick.taskContext != rBrick.taskContext ||
+                                localBrick.targetPhrase != rBrick.targetPhrase ||
+                                localBrick.nativeTranslation != rBrick.nativeTranslation)
                         ) {
-                            studyDao.updateBrickDetails(
+                            studyDao.updateLanguageBrickDetails(
                                 brickId = localBrick.id,
                                 title = rBrick.title.ifBlank { localBrick.title },
                                 learningGoal = rBrick.learningGoal.ifBlank { localBrick.learningGoal },
                                 difficulty = rBrick.difficulty.coerceIn(1, 3),
                                 brickType = parsedType,
                                 taskContext = rBrick.taskContext,
+                                targetPhrase = rBrick.targetPhrase,
+                                nativeTranslation = rBrick.nativeTranslation,
+                                pronunciation = rBrick.pronunciation,
+                                exampleSentence = rBrick.exampleSentence,
+                                exampleTranslation = rBrick.exampleTranslation,
                                 updatedAt = localBrick.updatedAt
                             )
                         }
@@ -682,8 +831,8 @@ class StudyRepository(
             val localClassId = if (existing == null) {
                 studyDao.insertClassRoom(
                     ClassRoomEntity(
-                        name = remoteClass.name.ifBlank { "Klasse" },
-                        subject = remoteClass.subject.ifBlank { "Allgemein" },
+                        name = remoteClass.name.ifBlank { str(R.string.default_class_subject) },
+                        subject = remoteClass.subject.ifBlank { str(R.string.default_subject_general) },
                         joinCode = cleanCode,
                         notes = remoteClass.notes,
                         cloudId = remoteClassId,
@@ -728,7 +877,7 @@ class StudyRepository(
 
             for (remoteStudent in remoteStudents) {
                 val sUid = remoteStudent.studentUid.ifBlank { remoteStudent.id }
-                val sName = remoteStudent.studentName.ifBlank { "Schüler" }
+                val sName = remoteStudent.studentName.ifBlank { str(R.string.role_student_fallback) }
                 val brickStatesEncoded = encodeStudentBrickStates(extractStudentBrickStates(remoteStudent))
                 val match = existingStudents.firstOrNull {
                     (sUid.isNotBlank() && it.studentUid == sUid) ||
@@ -799,8 +948,8 @@ class StudyRepository(
             val localClassId = if (existing == null) {
                 studyDao.insertClassRoom(
                     ClassRoomEntity(
-                        name = remoteClass.name.ifBlank { "Klasse" },
-                        subject = remoteClass.subject.ifBlank { "Allgemein" },
+                        name = remoteClass.name.ifBlank { str(R.string.default_class_subject) },
+                        subject = remoteClass.subject.ifBlank { str(R.string.default_subject_general) },
                         joinCode = cleanCode,
                         notes = remoteClass.notes,
                         cloudId = remoteClassId,
@@ -841,7 +990,9 @@ class StudyRepository(
 
             if (myProgress != null) {
                 val existingStudents = studyDao.getStudentsForClassRoom(localClassId)
-                val sName = myProgress.studentName.ifBlank { fallbackStudentName.ifBlank { "Schüler" } }
+                val sName = myProgress.studentName.ifBlank {
+                    fallbackStudentName.ifBlank { str(R.string.role_student_fallback) }
+                }
                 val brickStatesEncoded = encodeStudentBrickStates(parsedBrickStates)
                 val match = existingStudents.firstOrNull {
                     it.studentUid == currentUid || (it.studentUid.isBlank() && it.name.equals(sName, ignoreCase = true))
@@ -910,7 +1061,11 @@ class StudyRepository(
             learningGoal = brick.learningGoal,
             brickType = brick.brickType,
             taskContext = brick.taskContext,
-            profile = profile
+            profile = profile,
+            targetLanguageCode = deck.targetLanguage,
+            targetPhrase = brick.targetPhrase,
+            nativeTranslation = brick.nativeTranslation,
+            exampleSentence = brick.exampleSentence
         )
         studyDao.updateBrickHelp(brickId = brick.id, helpJson = help.toJsonString())
         return help
@@ -947,7 +1102,11 @@ class StudyRepository(
             learningGoal = brick.learningGoal,
             brickType = brick.brickType,
             taskContext = brick.taskContext,
-            profile = profile
+            profile = profile,
+            targetLanguageCode = deck.targetLanguage,
+            targetPhrase = brick.targetPhrase,
+            nativeTranslation = brick.nativeTranslation,
+            exampleSentence = brick.exampleSentence
         )
         studyDao.updateBrickQuiz(brickId = brick.id, quizJson = quiz.toJsonString())
         return quiz
@@ -960,7 +1119,15 @@ class StudyRepository(
         profile: UserProfileConfig = UserProfileConfig()
     ) {
         val targetLang = profile.appLanguage.lowercase().ifBlank { "de" }
-        val bricks = studyDao.getBricksForDeck(deckId)
+        val deckWithBricks = getDeckWithBricksById(deckId) ?: return
+        val localizedDeck = DeckTranslationCache.projectForLanguage(
+            deckWithBricks = deckWithBricks,
+            targetLang = targetLang,
+            localizedGeneralSubject = str(R.string.default_subject_general, langOverride = targetLang)
+        )
+        val effectiveTitle = deckTitle.ifBlank { localizedDeck.deck.title }
+        val effectiveSubject = subject.ifBlank { localizedDeck.deck.subject }
+        val bricks = localizedDeck.bricks
         val missing = bricks.filter { brick ->
             val cachedQuiz = brick.cachedQuizJson?.let { raw ->
                 runCatching { BrickQuizSet.fromJsonString(raw) }.getOrNull()
@@ -982,15 +1149,19 @@ class StudyRepository(
                     title = brick.title,
                     learningGoal = brick.learningGoal,
                     brickType = brick.brickType,
-                    taskContext = brick.taskContext
+                    taskContext = brick.taskContext,
+                    targetPhrase = brick.targetPhrase,
+                    nativeTranslation = brick.nativeTranslation,
+                    exampleSentence = brick.exampleSentence
                 )
             }
             val generatedMap = runCatching {
                 aiService.generateBatchDeckQuizzes(
-                    deckTitle = deckTitle,
-                    subject = subject,
+                    deckTitle = effectiveTitle,
+                    subject = effectiveSubject,
                     bricks = inputs,
-                    profile = profile
+                    profile = profile,
+                    targetLanguageCode = localizedDeck.deck.targetLanguage
                 )
             }.getOrNull() ?: emptyMap()
 
@@ -1011,6 +1182,18 @@ class StudyRepository(
                     put("title", deckWithBricks.deck.title)
                     put("subject", deckWithBricks.deck.subject)
                     put("createdAt", deckWithBricks.deck.createdAt)
+                    if (deckWithBricks.deck.sourceLanguage.isNotBlank()) {
+                        put("sourceLanguage", deckWithBricks.deck.sourceLanguage)
+                    }
+                    if (deckWithBricks.deck.deckKind != "STANDARD") {
+                        put("deckKind", deckWithBricks.deck.deckKind)
+                    }
+                    if (deckWithBricks.deck.targetLanguage.isNotBlank()) {
+                        put("targetLanguage", deckWithBricks.deck.targetLanguage)
+                    }
+                    if (deckWithBricks.deck.languageLevel.isNotBlank()) {
+                        put("languageLevel", deckWithBricks.deck.languageLevel)
+                    }
                     val bricksArray = JSONArray()
                     deckWithBricks.bricks.sortedBy { it.orderIndex }.forEach { brick ->
                         bricksArray.put(
@@ -1023,6 +1206,21 @@ class StudyRepository(
                                 put("brickType", brick.brickType.name)
                                 if (!brick.taskContext.isNullOrBlank()) {
                                     put("taskContext", brick.taskContext)
+                                }
+                                if (!brick.targetPhrase.isNullOrBlank()) {
+                                    put("targetPhrase", brick.targetPhrase)
+                                }
+                                if (!brick.nativeTranslation.isNullOrBlank()) {
+                                    put("nativeTranslation", brick.nativeTranslation)
+                                }
+                                if (!brick.pronunciation.isNullOrBlank()) {
+                                    put("pronunciation", brick.pronunciation)
+                                }
+                                if (!brick.exampleSentence.isNullOrBlank()) {
+                                    put("exampleSentence", brick.exampleSentence)
+                                }
+                                if (!brick.exampleTranslation.isNullOrBlank()) {
+                                    put("exampleTranslation", brick.exampleTranslation)
                                 }
                                 if (!brick.cachedHelpJson.isNullOrBlank()) {
                                     put("cachedHelpJson", brick.cachedHelpJson)
@@ -1045,7 +1243,7 @@ class StudyRepository(
             context.contentResolver.openOutputStream(uri)?.use { out ->
                 out.write(root.toString(2).toByteArray(Charsets.UTF_8))
                 out.flush()
-            } ?: throw IllegalStateException("Die Backup-Datei konnte nicht geschrieben werden.")
+            } ?: throw IllegalStateException(str(R.string.error_backup_write_failed))
         }
         return decks.size
     }
@@ -1062,23 +1260,21 @@ class StudyRepository(
                     if (read <= 0) break
                     total += read
                     if (total > MAX_BACKUP_BYTES) {
-                        throw IllegalArgumentException(
-                            "Die Backup-Datei ist größer als 5 MB und kann nicht importiert werden."
-                        )
+                        throw IllegalArgumentException(str(R.string.error_backup_too_large))
                     }
                     buffer.write(chunk, 0, read)
                 }
                 buffer.toByteArray()
-            } ?: throw IllegalStateException("Die Backup-Datei konnte nicht gelesen werden.")
+            } ?: throw IllegalStateException(str(R.string.error_backup_read_failed))
         }
         val rawJson = rawBytes.toString(Charsets.UTF_8)
         if (rawJson.isBlank()) {
-            throw IllegalStateException("Die ausgewählte Backup-Datei ist leer.")
+            throw IllegalStateException(str(R.string.error_backup_empty))
         }
 
         val root = JSONObject(rawJson)
         val decksArray = root.optJSONArray("decks")
-            ?: throw IllegalStateException("Ungültiges Lernstein-Backup-Format.")
+            ?: throw IllegalStateException(str(R.string.error_backup_invalid))
 
         val existingKeys = studyDao.getAllDecksWithBricksSnapshot()
             .map { Triple(it.deck.title.trim().lowercase(), it.deck.subject.trim().lowercase(), it.deck.createdAt) }
@@ -1088,9 +1284,13 @@ class StudyRepository(
         val deckLimit = minOf(decksArray.length(), MAX_BACKUP_DECKS)
         for (i in 0 until deckLimit) {
             val deckObj = decksArray.getJSONObject(i)
-            val title = deckObj.optString("title", "").trim().ifBlank { "Lernzettel" }.take(120)
-            val subject = deckObj.optString("subject", "").trim().ifBlank { "Allgemein" }.take(60)
+            val title = deckObj.optString("title", "").trim().ifBlank { str(R.string.default_deck_title) }.take(120)
+            val subject = deckObj.optString("subject", "").trim().ifBlank { str(R.string.default_subject_general) }.take(60)
             val createdAt = deckObj.optLong("createdAt", System.currentTimeMillis())
+            val sourceLang = deckObj.optString("sourceLanguage", "").trim().take(8)
+            val deckKind = deckObj.optString("deckKind", "STANDARD").trim().ifBlank { "STANDARD" }.take(24)
+            val targetLanguage = deckObj.optString("targetLanguage", "").trim().take(8)
+            val languageLevel = deckObj.optString("languageLevel", "").trim().take(8)
             val key = Triple(title.lowercase(), subject.lowercase(), createdAt)
             if (key in existingKeys) {
                 continue
@@ -1103,7 +1303,11 @@ class StudyRepository(
                 deck = StudyDeckEntity(
                     title = title,
                     subject = subject,
-                    createdAt = createdAt
+                    createdAt = createdAt,
+                    sourceLanguage = sourceLang,
+                    deckKind = deckKind,
+                    targetLanguage = targetLanguage,
+                    languageLevel = languageLevel
                 ),
                 bricksFactory = { createdDeckId ->
                     (0 until brickLimit).map { bIdx ->
@@ -1117,6 +1321,21 @@ class StudyRepository(
                         val taskContext = bObj.optString("taskContext", "").trim().takeIf {
                             it.isNotBlank() && it != "null"
                         }?.take(1000)
+                        val targetPhrase = bObj.optString("targetPhrase", "").trim().takeIf {
+                            it.isNotBlank() && it != "null"
+                        }?.take(300)
+                        val nativeTranslation = bObj.optString("nativeTranslation", "").trim().takeIf {
+                            it.isNotBlank() && it != "null"
+                        }?.take(300)
+                        val pronunciation = bObj.optString("pronunciation", "").trim().takeIf {
+                            it.isNotBlank() && it != "null"
+                        }?.take(200)
+                        val exampleSentence = bObj.optString("exampleSentence", "").trim().takeIf {
+                            it.isNotBlank() && it != "null"
+                        }?.take(500)
+                        val exampleTranslation = bObj.optString("exampleTranslation", "").trim().takeIf {
+                            it.isNotBlank() && it != "null"
+                        }?.take(500)
                         val cachedHelp = bObj.optString("cachedHelpJson", "").trim().takeIf {
                             it.isNotBlank() && it != "null"
                         }?.take(32_000)
@@ -1125,7 +1344,7 @@ class StudyRepository(
                         }?.take(32_000)
                         LearningBrickEntity(
                             deckId = createdDeckId,
-                            title = bObj.optString("title", "Baustein ${bIdx + 1}").trim().take(150),
+                            title = bObj.optString("title", str(R.string.default_brick_title, bIdx + 1)).trim().take(150),
                             learningGoal = bObj.optString("learningGoal", "").trim().take(1000),
                             difficulty = bObj.optInt("difficulty", 1).coerceIn(1, 3),
                             orderIndex = bObj.optInt("orderIndex", bIdx + 1),
@@ -1133,7 +1352,12 @@ class StudyRepository(
                             brickType = brickType,
                             taskContext = taskContext,
                             cachedHelpJson = cachedHelp,
-                            cachedQuizJson = cachedQuiz
+                            cachedQuizJson = cachedQuiz,
+                            targetPhrase = targetPhrase,
+                            nativeTranslation = nativeTranslation,
+                            pronunciation = pronunciation,
+                            exampleSentence = exampleSentence,
+                            exampleTranslation = exampleTranslation
                         )
                     }
                 }
@@ -1143,22 +1367,26 @@ class StudyRepository(
         return importedCount
     }
 
-    private fun requireSafeReadableUri(uri: Uri) {
+    private fun requireSafeReadableUri(uri: Uri, langOverride: String? = null) {
         val scheme = uri.scheme?.lowercase().orEmpty()
         if (scheme != "content" && scheme != "android.resource") {
-            throw IllegalArgumentException("Nicht unterstützte Dateiquelle.")
+            throw IllegalArgumentException(str(R.string.error_file_unsupported_source, langOverride = langOverride))
         }
     }
 
-    private fun requireSafeContentUri(uri: Uri) {
+    private fun requireSafeContentUri(uri: Uri, langOverride: String? = null) {
         val scheme = uri.scheme?.lowercase().orEmpty()
         if (scheme != "content") {
-            throw IllegalArgumentException("Nicht unterstütztes Speicherziel.")
+            throw IllegalArgumentException(str(R.string.error_file_unsupported_target, langOverride = langOverride))
         }
     }
 
-    private fun loadMultimodalInput(uri: Uri, maxDimension: Int): Pair<MultimodalInput, Int> {
-        requireSafeReadableUri(uri)
+    private fun loadMultimodalInput(
+        uri: Uri,
+        maxDimension: Int,
+        langOverride: String? = null
+    ): Pair<MultimodalInput, Int> {
+        requireSafeReadableUri(uri, langOverride)
         val resolver = context.contentResolver
         val rawMime = resolver.getType(uri)
         val mimeType = when {
@@ -1169,7 +1397,7 @@ class StudyRepository(
 
         if (mimeType.startsWith("image/")) {
             val bitmap = decodeScaledBitmap(uri, maxDimension)
-                ?: throw IllegalStateException("Das Bild konnte nicht geladen werden.")
+                ?: throw IllegalStateException(str(R.string.error_image_load_failed, langOverride = langOverride))
             val compressedSize = ByteArrayOutputStream().use { baos ->
                 bitmap.compress(Bitmap.CompressFormat.JPEG, 85, baos)
                 baos.size()
@@ -1187,16 +1415,16 @@ class StudyRepository(
                 total += read
                 if (total > MAX_INLINE_BYTES) {
                     throw IllegalArgumentException(
-                        "Die Datei ist größer als 18 MB. Bitte wähle eine kleinere Datei."
+                        str(R.string.error_file_too_large_single, langOverride = langOverride)
                     )
                 }
                 buffer.write(chunk, 0, read)
             }
             buffer.toByteArray()
-        } ?: throw IllegalStateException("Die ausgewählte Datei konnte nicht gelesen werden.")
+        } ?: throw IllegalStateException(str(R.string.error_file_read_failed, langOverride = langOverride))
 
         if (bytes.isEmpty()) {
-            throw IllegalStateException("Die ausgewählte Datei ist leer.")
+            throw IllegalStateException(str(R.string.error_file_empty, langOverride = langOverride))
         }
         return MultimodalInput.DocumentBytes(bytes = bytes, mimeType = mimeType) to bytes.size
     }

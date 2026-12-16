@@ -24,6 +24,7 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.example.BuildConfig
+import com.example.R
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
@@ -126,6 +127,7 @@ fun attemptAutoSignIn(
                     Firebase.auth.currentUser?.uid?.let { prefs.ensureSessionForUser(it) }
                     prefs.setKeycloakTeacherHint(false)
                     prefs.setKeycloakAdminHint(false)
+                    prefs.setKeycloakLanguageHint(false)
                     prefs.setKeycloakProfileName(null)
                     prefs.setKeycloakGradeLevel(null)
                 }
@@ -151,11 +153,11 @@ fun onGoogleSignInClicked(
     onAuthCancelledReason: ((String) -> Unit)? = null
 ) {
     val activity = context.findActivity() ?: run {
-        onAuthError("Anmeldung konnte nicht gestartet werden (kein Activity-Kontext).")
+        onAuthError(context.getString(R.string.auth_err_no_activity))
         return
     }
     val clientId = resolveWebClientId(context) ?: run {
-        onAuthError("Google Sign-In Konfiguration fehlt (google-services.json / default_web_client_id).")
+        onAuthError(context.getString(R.string.auth_err_google_config))
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -174,25 +176,24 @@ fun onGoogleSignInClicked(
                     Firebase.auth.currentUser?.uid?.let { prefs.ensureSessionForUser(it) }
                     prefs.setKeycloakTeacherHint(false)
                     prefs.setKeycloakAdminHint(false)
+                    prefs.setKeycloakLanguageHint(false)
                     prefs.setKeycloakProfileName(null)
                     prefs.setKeycloakGradeLevel(null)
                 }
                 onAuthSuccess()
             } else {
-                onAuthError("Unerwarteter Anmelde-Typ empfangen.")
+                onAuthError(context.getString(R.string.auth_err_unexpected_credential))
             }
         } catch (e: GetCredentialCancellationException) {
-            val sha1 = getAppSigningSha1(context) ?: "unbekannt"
-            Log.w(TAG, "Google Sign-In abgebrochen oder geschlossen (SHA-1=$sha1): ${e.message}", e)
+            val sha1 = getAppSigningSha1(context) ?: "unknown"
+            Log.w(TAG, "Google Sign-In cancelled/closed (SHA-1=$sha1): ${e.message}", e)
             onAuthCancelled()
-            onAuthCancelledReason?.invoke(
-                "Anmeldung abgebrochen. Falls ein Konto ausgewählt wurde, melde dich erneut an oder kontaktiere deine Schule."
-            )
+            onAuthCancelledReason?.invoke(context.getString(R.string.auth_err_cancelled))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Google Sign-In fehlgeschlagen", e)
-            onAuthError(e.localizedMessage ?: "Anmeldung fehlgeschlagen")
+            Log.e(TAG, "Google Sign-In failed", e)
+            onAuthError(e.localizedMessage ?: context.getString(R.string.auth_err_failed))
         }
     }
 }
@@ -355,6 +356,10 @@ private val TEACHER_ROLE_NAMES = setOf(
     "teacher", "lehrer", "lehrkraft", "faculty", "dozent"
 )
 
+private val LANGUAGE_ROLE_NAMES = setOf(
+    "language", "language_learner", "language-learner", "sprachlerner", "sprachen", "languages"
+)
+
 suspend fun hasFirebaseAdminClaim(user: FirebaseUser?, forceRefresh: Boolean = false): Boolean {
     if (user == null) return false
     return try {
@@ -395,6 +400,26 @@ suspend fun hasFirebaseTeacherClaim(user: FirebaseUser?, forceRefresh: Boolean =
     }
 }
 
+suspend fun hasFirebaseLanguageClaim(user: FirebaseUser?, forceRefresh: Boolean = false): Boolean {
+    if (user == null) return false
+    return try {
+        val claims = user.getIdToken(forceRefresh).await()?.claims ?: return false
+        val singleRole = (claims["role"] as? String)?.trim()?.lowercase()
+        if (singleRole in LANGUAGE_ROLE_NAMES) {
+            return true
+        }
+        val rolesList = (claims["roles"] as? List<*>)
+            ?.mapNotNull { (it as? String)?.trim()?.lowercase() }
+            ?: emptyList()
+        rolesList.any { it in LANGUAGE_ROLE_NAMES }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Konnte Firebase Sprachlerner-Claims nicht lesen: ${e.message}")
+        false
+    }
+}
+
 private fun isAdminRoleName(rawRole: String): Boolean {
     val clean = rawRole.trim().lowercase().substringAfterLast("/").removePrefix("role_")
     return clean in ADMIN_ROLE_NAMES
@@ -405,9 +430,15 @@ private fun isTeacherRoleName(rawRole: String): Boolean {
     return clean in TEACHER_ROLE_NAMES
 }
 
+private fun isLanguageRoleName(rawRole: String): Boolean {
+    val clean = rawRole.trim().lowercase().substringAfterLast("/").removePrefix("role_")
+    return clean in LANGUAGE_ROLE_NAMES
+}
+
 data class KeycloakOidcClaims(
     val hasTeacherRole: Boolean = false,
     val hasAdminRole: Boolean = false,
+    val hasLanguageRole: Boolean = false,
     val profileName: String? = null,
     val gradeLevel: String? = null
 )
@@ -432,6 +463,7 @@ object KeycloakClaimsExtractor {
     private val ignoredGroupNames = setOf(
         "teacher", "lehrer", "lehrkraft", "faculty", "dozent",
         "admin", "lernstein-admin", "lernstein_admin", "app-admin", "realm-admin",
+        "language", "language_learner", "language-learner", "sprachlerner", "sprachen", "languages",
         "student", "schueler", "schüler", "users", "user",
         "offline_access", "uma_authorization"
     )
@@ -445,11 +477,13 @@ object KeycloakClaimsExtractor {
         val collectedRoles = collectRoleAndGroupStrings(profileMap, jwtJson)
         val hasAdmin = collectedRoles.any(::isAdminRoleName)
         val hasTeacher = collectedRoles.any(::isTeacherRoleName)
+        val hasLanguage = collectedRoles.any(::isLanguageRoleName)
         val profileName = extractProfileName(profileMap, jwtJson, fallbackDisplayName)
         val gradeLevel = extractGradeLevel(profileMap, jwtJson)
         return KeycloakOidcClaims(
             hasTeacherRole = hasTeacher,
             hasAdminRole = hasAdmin,
+            hasLanguageRole = hasLanguage,
             profileName = profileName,
             gradeLevel = gradeLevel
         )
@@ -605,6 +639,7 @@ private suspend fun persistKeycloakClaims(context: Context?, result: AuthResult)
     result.user?.uid?.let { prefs.ensureSessionForUser(it) }
     prefs.setKeycloakTeacherHint(claims.hasTeacherRole)
     prefs.setKeycloakAdminHint(claims.hasAdminRole)
+    prefs.setKeycloakLanguageHint(claims.hasLanguageRole)
     prefs.setKeycloakProfileName(claims.profileName)
     prefs.setKeycloakGradeLevel(claims.gradeLevel)
 }
@@ -639,7 +674,7 @@ fun onKeycloakOidcSignInClicked(
     onAuthCancelled: () -> Unit = {}
 ) {
     val activity = context.findActivity() ?: run {
-        onAuthError("Anmeldung konnte nicht gestartet werden (kein Activity-Kontext).")
+        onAuthError(context.getString(R.string.auth_err_no_activity))
         return
     }
     val normalizedId = normalizeOidcProviderId(providerId)
@@ -664,7 +699,7 @@ fun onKeycloakOidcSignInClicked(
             if (e.errorCode == "ERROR_WEB_CONTEXT_CANCELED") {
                 onAuthCancelled()
             } else {
-                Log.e(TAG, "Keycloak OIDC Login fehlgeschlagen (${e.errorCode})", e)
+                Log.e(TAG, "Keycloak OIDC login failed (${e.errorCode})", e)
                 onAuthError(formatOidcError(context, e, normalizedId))
             }
         } catch (e: Exception) {
@@ -672,7 +707,7 @@ fun onKeycloakOidcSignInClicked(
             if (msg.contains("canceled", ignoreCase = true) || msg.contains("cancelled", ignoreCase = true)) {
                 onAuthCancelled()
             } else {
-                Log.e(TAG, "Keycloak OIDC Login fehlgeschlagen", e)
+                Log.e(TAG, "Keycloak OIDC login failed", e)
                 onAuthError(formatOidcError(context, e, normalizedId))
             }
         }
@@ -680,32 +715,37 @@ fun onKeycloakOidcSignInClicked(
 }
 
 private fun formatOidcError(context: Context?, e: Exception, providerId: String): String {
-    val raw = e.localizedMessage ?: e.message ?: "Unbekannter Fehler"
+    val raw = e.localizedMessage ?: e.message ?: "Unknown error"
     val errorCode = (e as? FirebaseAuthException)?.errorCode.orEmpty()
-    val sha1 = context?.let(::getAppSigningSha1) ?: "unbekannt"
-    val sha256 = context?.let(::getAppSigningSha256) ?: "unbekannt"
-    Log.e(TAG, "OIDC-Fehler (provider=$providerId, code=$errorCode, sha1=$sha1, sha256=$sha256): $raw", e)
+    val sha1 = context?.let(::getAppSigningSha1) ?: "unknown"
+    val sha256 = context?.let(::getAppSigningSha256) ?: "unknown"
+    Log.e(TAG, "OIDC error (provider=$providerId, code=$errorCode, sha1=$sha1, sha256=$sha256): $raw", e)
     return when {
         errorCode == "ERROR_INVALID_CERT_HASH" ||
             raw.contains("INVALID_CERT_HASH", ignoreCase = true) ||
             raw.contains("certificate hash", ignoreCase = true) -> {
-            "Schulanmeldung derzeit nicht verfügbar (App-Signaturprüfung fehlgeschlagen). Bitte kontaktiere die Administration."
+            context?.getString(R.string.auth_err_oidc_cert)
+                ?: "School sign-in is currently unavailable (app signature check failed)."
         }
         raw.contains("OPERATION_NOT_ALLOWED", ignoreCase = true) ||
             raw.contains("CONFIGURATION_NOT_FOUND", ignoreCase = true) ||
             raw.contains("not enabled", ignoreCase = true) ||
             raw.contains("does not exist", ignoreCase = true) -> {
-            "Schulanmeldung ist für diese App-Konfiguration noch nicht freigeschaltet."
+            context?.getString(R.string.auth_err_oidc_disabled)
+                ?: "School sign-in is not enabled for this app configuration yet."
         }
         raw.contains("redirect_uri", ignoreCase = true) -> {
-            "Schulanmeldung fehlgeschlagen (ungültige Weiterleitung). Bitte Administration informieren."
+            context?.getString(R.string.auth_err_oidc_redirect)
+                ?: "School sign-in failed (invalid redirect)."
         }
         raw.contains("Unable to resolve host", ignoreCase = true) ||
             raw.contains("timeout", ignoreCase = true) ||
             raw.contains("network", ignoreCase = true) -> {
-            "Anmeldeserver ist momentan nicht erreichbar. Bitte prüfe deine Internetverbindung oder versuche es später erneut."
+            context?.getString(R.string.auth_err_oidc_network)
+                ?: "Sign-in server is currently unreachable."
         }
-        else -> "Schulanmeldung fehlgeschlagen. Bitte versuche es erneut."
+        else -> context?.getString(R.string.auth_err_oidc_generic)
+            ?: "School sign-in failed. Please try again."
     }
 }
 

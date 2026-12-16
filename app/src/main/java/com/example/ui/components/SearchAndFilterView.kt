@@ -70,7 +70,7 @@ fun BrickSearchLauncherBar(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)),
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
@@ -124,6 +124,7 @@ fun SearchAndFilterView(
     onBrickClick: (LearningBrickEntity) -> Unit,
     onStatusCycle: (LearningBrickEntity) -> Unit,
     onHelpClick: (LearningBrickEntity) -> Unit,
+    onSpeakClick: ((LearningBrickEntity) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val normalizedQuery = filter.query.trim().lowercase()
@@ -162,6 +163,10 @@ fun SearchAndFilterView(
                     brick.title.lowercase().contains(normalizedQuery) ||
                     brick.learningGoal.lowercase().contains(normalizedQuery) ||
                     (brick.taskContext?.lowercase()?.contains(normalizedQuery) == true) ||
+                    (brick.targetPhrase?.lowercase()?.contains(normalizedQuery) == true) ||
+                    (brick.nativeTranslation?.lowercase()?.contains(normalizedQuery) == true) ||
+                    (brick.exampleSentence?.lowercase()?.contains(normalizedQuery) == true) ||
+                    (brick.exampleTranslation?.lowercase()?.contains(normalizedQuery) == true) ||
                     deckItem.deck.title.lowercase().contains(normalizedQuery) ||
                     deckItem.deck.subject.lowercase().contains(normalizedQuery)
                 matchesStatus && matchesType && matchesText
@@ -419,7 +424,7 @@ fun SearchAndFilterView(
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)),
                     modifier = Modifier.testTag("search_empty_card")
                 ) {
                     Column(
@@ -556,7 +561,8 @@ fun SearchAndFilterView(
                             compact = false,
                             onClick = { onBrickClick(result.brick) },
                             onStatusCycle = { onStatusCycle(result.brick) },
-                            onHelpClick = { onHelpClick(result.brick) }
+                            onHelpClick = { onHelpClick(result.brick) },
+                            onSpeakClick = onSpeakClick?.let { cb -> { cb(result.brick) } }
                         )
                     }
                 }

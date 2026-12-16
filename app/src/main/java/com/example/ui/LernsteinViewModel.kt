@@ -40,10 +40,13 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+import androidx.annotation.StringRes
 import com.example.auth.detectSchoolDomain
 import com.example.auth.hasFirebaseAdminClaim
+import com.example.auth.hasFirebaseLanguageClaim
 import com.example.auth.hasFirebaseTeacherClaim
 import com.example.auth.isKeycloakOidcUser
+import com.example.data.DeckTranslationCache
 import com.example.data.FirestoreRepository
 import com.example.data.UpdateSettingsConfig
 import com.example.data.resolveStudentBrickState
@@ -51,9 +54,11 @@ import com.example.data.sanitizeCloudKey
 import com.example.update.AppUpdateInfo
 import com.example.update.GitHubUpdateChecker
 import com.example.update.UpdateCheckResult
+import com.example.util.LocaleHelper
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.flow.firstOrNull
+import java.util.Collections
 
 private const val TAG = "LernsteinViewModel"
 
@@ -127,7 +132,10 @@ data class LernsteinUiState(
     val stagedMaterialKind: UploadMaterialKind = UploadMaterialKind.THEORY_SHEET,
     val stagedTargetDeckId: Long? = null,
     val stagedTargetClassRoomId: Long? = null,
+    val stagedTargetLanguage: String? = null,
     val isUploadSheetOpen: Boolean = false,
+    val isLanguageCourseSheetOpen: Boolean = false,
+    val preselectedCourseLanguage: String? = null,
     val isAnalyzingSheet: Boolean = false,
     val analysisError: String? = null,
     val selectedBrickId: Long? = null,
@@ -167,7 +175,53 @@ class LernsteinViewModel @JvmOverloads constructor(
     private val firestoreRepository = FirestoreRepository.create(application)
     private var hasSyncedLegacyTeacherRooms = false
 
+    @Volatile
+    private var currentLanguage: String = "de"
+    private val inFlightTranslations = Collections.synchronizedSet(mutableSetOf<String>())
+    private val failedTranslations = Collections.synchronizedSet(mutableSetOf<String>())
+
+    private fun str(@StringRes resId: Int, vararg args: Any): String =
+        LocaleHelper.getString(getApplication(), currentLanguage, resId, *args)
+
     init {
+        // Keep repository language synced & translate any decks whose language differs from appLanguage
+        viewModelScope.launch {
+            combine(
+                repository.decksWithBricks,
+                preferences.userProfile,
+                preferences.selectedDeckId
+            ) { decks, profile, selectedDeckId ->
+                Triple(decks, profile, selectedDeckId)
+            }.collect { (decks, profile, selectedDeckId) ->
+                val lang = LocaleHelper.normalizeLanguage(profile.appLanguage)
+                currentLanguage = lang
+                repository.currentAppLanguage = lang
+
+                val needsWork = decks
+                    .sortedByDescending { it.deck.id == selectedDeckId }
+                    .filter { DeckTranslationCache.needsTranslation(it, lang) }
+
+                needsWork.forEach { deck ->
+                    val sig = DeckTranslationCache.computeSignature(deck)
+                    val taskKey = "${deck.deck.id}:$lang:$sig"
+                    if (taskKey !in failedTranslations && inFlightTranslations.add(taskKey)) {
+                        viewModelScope.launch {
+                            try {
+                                repository.translateAndCacheDeck(deck.deck.id, lang)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Log.w(TAG, "Deck translation skipped for $taskKey: ${e.message}")
+                                failedTranslations.add(taskKey)
+                            } finally {
+                                inFlightTranslations.remove(taskKey)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Real-time user profile + Firebase custom claim role enforcement
         viewModelScope.launch {
             var appliedInitialTab = false
@@ -178,17 +232,21 @@ class LernsteinViewModel @JvmOverloads constructor(
             }
             val hasAdminClaim = hasFirebaseAdminClaim(user)
             val hasTeacherClaim = hasFirebaseTeacherClaim(user)
+            val hasLanguageClaim = hasFirebaseLanguageClaim(user)
 
             firestoreRepository.observeUserProfile().collect { cloudProfile ->
                 val activeUser = Firebase.auth.currentUser
                 if (activeUser == null) return@collect
 
                 val isOidc = isKeycloakOidcUser(activeUser)
+                val hasKeycloakLanguageHint = isOidc && preferences.keycloakLanguageHint.firstOrNull() == true
+                val hasLanguageRole = hasLanguageClaim || hasKeycloakLanguageHint
 
                 if (cloudProfile != null) {
                     val resolvedRole = when {
                         hasAdminClaim || cloudProfile.role == "admin" -> UserRole.ADMIN
                         hasTeacherClaim || cloudProfile.role == "teacher" -> UserRole.TEACHER
+                        hasLanguageRole || cloudProfile.role == "language" -> UserRole.LANGUAGE_LEARNER
                         else -> UserRole.STUDENT
                     }
                     preferences.setUserRole(resolvedRole)
@@ -216,6 +274,18 @@ class LernsteinViewModel @JvmOverloads constructor(
                                     allowTeacherRoleWrite = true,
                                     forcedRole = UserRole.TEACHER
                                 )
+                            }
+                        }
+                        UserRole.LANGUAGE_LEARNER -> {
+                            _isShowingClassManagement.value = false
+                            if (!appliedInitialTab) {
+                                if (_mainNavTab.value == MainNavTab.CLASSES) {
+                                    _mainNavTab.value = MainNavTab.LANGUAGES
+                                }
+                                appliedInitialTab = true
+                            }
+                            if (hasLanguageRole && cloudProfile.role != "language") {
+                                syncProfileToCloud(forcedRole = UserRole.LANGUAGE_LEARNER)
                             }
                         }
                         UserRole.STUDENT -> {
@@ -268,12 +338,14 @@ class LernsteinViewModel @JvmOverloads constructor(
                     val resolvedRole = when {
                         hasAdminClaim -> UserRole.ADMIN
                         hasTeacherClaim -> UserRole.TEACHER
+                        hasLanguageRole -> UserRole.LANGUAGE_LEARNER
                         else -> UserRole.STUDENT
                     }
                     preferences.setUserRole(resolvedRole)
                     when (resolvedRole) {
                         UserRole.ADMIN -> _mainNavTab.value = MainNavTab.PROFILE
                         UserRole.TEACHER -> _mainNavTab.value = MainNavTab.CLASSES
+                        UserRole.LANGUAGE_LEARNER -> _mainNavTab.value = MainNavTab.LEARN
                         UserRole.STUDENT -> Unit
                     }
                     appliedInitialTab = true
@@ -312,7 +384,7 @@ class LernsteinViewModel @JvmOverloads constructor(
                 val uid = currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
                 if (uid.isNotBlank()) {
                     val fallbackName = uiState.value.userProfile.profileName.ifBlank {
-                        Firebase.auth.currentUser?.displayName ?: "Schüler"
+                        Firebase.auth.currentUser?.displayName ?: str(R.string.role_student_fallback)
                     }
                     repository.syncStudentCloudClassroomsToLocal(remoteList, uid, fallbackName)
                 }
@@ -332,7 +404,7 @@ class LernsteinViewModel @JvmOverloads constructor(
         val currentProfile = preferences.userProfile.firstOrNull() ?: return
         if (currentProfile.role != UserRole.TEACHER) return
         val teacherName = currentProfile.profileName.ifBlank {
-            Firebase.auth.currentUser?.displayName ?: "Lehrkraft"
+            Firebase.auth.currentUser?.displayName ?: str(R.string.role_teacher_fallback)
         }
         val legacyRooms = repository.getClassRoomsSnapshot()
             .map { it.classRoom }
@@ -366,7 +438,10 @@ class LernsteinViewModel @JvmOverloads constructor(
                         deckCloudId = ensured.deck.cloudId,
                         title = ensured.deck.title,
                         subject = ensured.deck.subject,
-                        bricks = ensured.bricks
+                        bricks = ensured.bricks,
+                        deckKind = ensured.deck.deckKind,
+                        targetLanguage = ensured.deck.targetLanguage,
+                        languageLevel = ensured.deck.languageLevel
                     )
                 }
             }
@@ -388,6 +463,7 @@ class LernsteinViewModel @JvmOverloads constructor(
             val roleValue = when (effectiveRole) {
                 UserRole.ADMIN -> if (canWriteAdmin) "admin" else "student"
                 UserRole.TEACHER -> if (canWriteTeacher) "teacher" else "student"
+                UserRole.LANGUAGE_LEARNER -> "language"
                 UserRole.STUDENT -> "student"
             }
             firestoreRepository.saveUserProfile(
@@ -421,7 +497,10 @@ class LernsteinViewModel @JvmOverloads constructor(
                         deckCloudId = deck.deck.cloudId,
                         title = deck.deck.title,
                         subject = deck.deck.subject,
-                        bricks = deck.bricks
+                        bricks = deck.bricks,
+                        deckKind = deck.deck.deckKind,
+                        targetLanguage = deck.deck.targetLanguage,
+                        languageLevel = deck.deck.languageLevel
                     )
                 }
             }
@@ -446,7 +525,7 @@ class LernsteinViewModel @JvmOverloads constructor(
             ((allBricks.count { it.status == BrickStatus.MASTERED } * 100f) / allBricks.size).toInt().coerceIn(0, 100)
         }
         val studentName = uiState.value.userProfile.profileName.ifBlank {
-            Firebase.auth.currentUser?.displayName ?: "Schüler"
+            Firebase.auth.currentUser?.displayName ?: str(R.string.role_student_fallback)
         }
 
         val targetBricks = deck.bricks.filter { it.id in changedBrickIds }
@@ -476,7 +555,10 @@ class LernsteinViewModel @JvmOverloads constructor(
     private val _stagedMaterialKind = MutableStateFlow(UploadMaterialKind.THEORY_SHEET)
     private val _stagedTargetDeckId = MutableStateFlow<Long?>(null)
     private val _stagedTargetClassRoomId = MutableStateFlow<Long?>(null)
+    private val _stagedTargetLanguage = MutableStateFlow<String?>(null)
     private val _isUploadSheetOpen = MutableStateFlow(false)
+    private val _isLanguageCourseSheetOpen = MutableStateFlow(false)
+    private val _preselectedCourseLanguage = MutableStateFlow<String?>(null)
     private val _isShowingSubjectsOverview = MutableStateFlow(false)
     private val _isShowingStatistics = MutableStateFlow(false)
     private val _isShowingSearch = MutableStateFlow(false)
@@ -507,7 +589,10 @@ class LernsteinViewModel @JvmOverloads constructor(
         val materialKind: UploadMaterialKind,
         val targetDeckId: Long?,
         val targetClassRoomId: Long?,
-        val isOpen: Boolean
+        val targetLanguage: String?,
+        val isOpen: Boolean,
+        val isLanguageCourseOpen: Boolean,
+        val preselectedCourseLanguage: String?
     )
 
     private data class RoleState(
@@ -546,7 +631,10 @@ class LernsteinViewModel @JvmOverloads constructor(
         _stagedMaterialKind,
         _stagedTargetDeckId,
         _stagedTargetClassRoomId,
-        _isUploadSheetOpen
+        _stagedTargetLanguage,
+        _isUploadSheetOpen,
+        _isLanguageCourseSheetOpen,
+        _preselectedCourseLanguage
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         StagingState(
@@ -555,7 +643,10 @@ class LernsteinViewModel @JvmOverloads constructor(
             materialKind = values[2] as UploadMaterialKind,
             targetDeckId = values[3] as Long?,
             targetClassRoomId = values[4] as Long?,
-            isOpen = values[5] as Boolean
+            targetLanguage = values[5] as String?,
+            isOpen = values[6] as Boolean,
+            isLanguageCourseOpen = values[7] as Boolean,
+            preselectedCourseLanguage = values[8] as String?
         )
     }
 
@@ -603,7 +694,7 @@ class LernsteinViewModel @JvmOverloads constructor(
         updateFlow
     ) { values ->
         @Suppress("UNCHECKED_CAST")
-        val decks = values[0] as List<DeckWithBricks>
+        val rawDecks = values[0] as List<DeckWithBricks>
         val preferredDeckId = values[1] as Long?
         val preferredSubject = values[2] as String?
         val layoutMode = values[3] as BrickLayoutMode
@@ -615,22 +706,43 @@ class LernsteinViewModel @JvmOverloads constructor(
         val mainNavTab = values[8] as MainNavTab
         val updateState = values[9] as UpdateUiState
 
+        val activeLang = LocaleHelper.normalizeLanguage(roleState.profile.appLanguage)
+        val localizedGeneral = LocaleHelper.getString(
+            getApplication(),
+            activeLang,
+            R.string.default_subject_general
+        )
+        val decks = rawDecks.map { deckWithBricks ->
+            DeckTranslationCache.projectForLanguage(
+                deckWithBricks = deckWithBricks,
+                targetLang = activeLang,
+                localizedGeneralSubject = localizedGeneral
+            )
+        }
+
         val activeUid = currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
-        val scopedClassRooms = if (roleState.profile.role == UserRole.TEACHER) {
-            roleState.classRooms.filter { room ->
+        val scopedClassRooms = when (roleState.profile.role) {
+            UserRole.TEACHER -> roleState.classRooms.filter { room ->
                 val tId = room.classRoom.teacherId
                 (activeUid.isNotBlank() && tId == activeUid) ||
                     (tId.isBlank() && !room.classRoom.isJoinedAsStudent)
             }
-        } else {
-            roleState.classRooms.filter { room ->
+            UserRole.LANGUAGE_LEARNER -> emptyList()
+            else -> roleState.classRooms.filter { room ->
                 room.classRoom.isJoinedAsStudent ||
                     (activeUid.isNotBlank() && room.students.any { it.studentUid == activeUid })
             }
         }
+        val effectiveMainNavTab = when {
+            roleState.profile.role == UserRole.LANGUAGE_LEARNER && mainNavTab == MainNavTab.CLASSES ->
+                MainNavTab.LANGUAGES
+            roleState.profile.role != UserRole.LANGUAGE_LEARNER && mainNavTab == MainNavTab.LANGUAGES ->
+                MainNavTab.CLASSES
+            else -> mainNavTab
+        }
 
         val subjects = decks
-            .groupBy { it.deck.subject.trim().ifBlank { "Allgemein" } }
+            .groupBy { it.deck.subject.trim().ifBlank { localizedGeneral } }
             .entries
             .sortedBy { it.key.lowercase() }
             .map { (subjectName, subjectDecks) ->
@@ -654,6 +766,7 @@ class LernsteinViewModel @JvmOverloads constructor(
         }
 
         val activeDeck = visibleDecks.firstOrNull { it.deck.id == preferredDeckId }
+            ?: decks.firstOrNull { it.deck.id == preferredDeckId }
             ?: visibleDecks.firstOrNull()
             ?: decks.firstOrNull()
 
@@ -677,14 +790,17 @@ class LernsteinViewModel @JvmOverloads constructor(
             stagedMaterialKind = staging.materialKind,
             stagedTargetDeckId = staging.targetDeckId,
             stagedTargetClassRoomId = staging.targetClassRoomId,
+            stagedTargetLanguage = staging.targetLanguage,
             isUploadSheetOpen = staging.isOpen,
+            isLanguageCourseSheetOpen = staging.isLanguageCourseOpen,
+            preselectedCourseLanguage = staging.preselectedCourseLanguage,
             isAnalyzingSheet = transient.isAnalyzing,
             analysisError = transient.analysisError,
             selectedBrickId = transient.selectedBrickId,
             helpState = transient.helpState,
             quizState = transient.quizState,
             topicQuizState = transient.topicQuizState,
-            mainNavTab = mainNavTab,
+            mainNavTab = effectiveMainNavTab,
             updateSettings = updateState.settings,
             isCheckingUpdates = updateState.isChecking,
             updateCheckResult = updateState.checkResult,
@@ -767,12 +883,94 @@ class LernsteinViewModel @JvmOverloads constructor(
         _stagedTargetClassRoomId.value = classRoomId
     }
 
+    fun setStagedTargetLanguage(lang: String?) {
+        _stagedTargetLanguage.value = lang?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+    }
+
+    fun openLanguageCourseSheet(initialTargetLanguage: String? = null) {
+        _isUploadSheetOpen.value = false
+        _preselectedCourseLanguage.value = initialTargetLanguage
+            ?.trim()
+            ?.lowercase()
+            ?.takeIf { it.isNotBlank() }
+        _isLanguageCourseSheetOpen.value = true
+    }
+
+    fun closeLanguageCourseSheet() {
+        _isLanguageCourseSheetOpen.value = false
+        _preselectedCourseLanguage.value = null
+    }
+
+    fun generateLanguageCourse(
+        targetLanguageCode: String,
+        cefrLevel: String,
+        topic: String
+    ) {
+        if (_isAnalyzingSheet.value) return
+        val existingSubjects = uiState.value.subjects.map { it.name }
+        val targetClassRoomId = _stagedTargetClassRoomId.value
+        _isLanguageCourseSheetOpen.value = false
+
+        viewModelScope.launch {
+            _isAnalyzingSheet.value = true
+            _analysisError.value = null
+            try {
+                val activeProfile = uiState.value.userProfile
+                val saved = repository.generateAndSaveLanguageCourse(
+                    targetLanguageCode = targetLanguageCode,
+                    cefrLevel = cefrLevel,
+                    topic = topic,
+                    existingSubjects = existingSubjects,
+                    profile = activeProfile,
+                    classRoomId = targetClassRoomId
+                )
+                preferences.setSelectedSubject(saved.subject)
+                preferences.setSelectedDeckId(saved.deckId)
+                _isShowingSubjectsOverview.value = false
+                _isShowingStatistics.value = false
+                _isShowingSearch.value = false
+                _isShowingClassManagement.value = false
+                if (targetClassRoomId == null) {
+                    _mainNavTab.value = MainNavTab.LEARN
+                }
+                _stagedTargetClassRoomId.value = null
+                _selectedBrickId.value = null
+                _helpState.value = HelpUiState.Idle
+                _quizState.value = QuizUiState.Idle
+                _topicQuizState.value = TopicQuizUiState.Closed
+
+                syncDeckIdToCloud(saved.deckId)
+                val deckInfo = uiState.value.allDecks.firstOrNull { it.deck.id == saved.deckId }?.deck
+                viewModelScope.launch {
+                    repository.prefetchMissingQuizzesForDeck(
+                        deckId = saved.deckId,
+                        deckTitle = deckInfo?.title ?: topic,
+                        subject = deckInfo?.subject ?: saved.subject,
+                        profile = activeProfile
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Language course generation timed out", e)
+                _analysisError.value = str(R.string.error_analysis_timeout)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Language course generation failed", e)
+                _analysisError.value = e.localizedMessage
+                    ?: str(R.string.error_analysis_failed)
+            } finally {
+                _isAnalyzingSheet.value = false
+            }
+        }
+    }
+
     fun analyzeStagedUploads() {
         val items = _stagedUploads.value
         if (items.isEmpty() || _isAnalyzingSheet.value) return
         val existingSubjects = uiState.value.subjects.map { it.name }
         val subjectOverride = _stagedSubjectOverride.value
         val materialKind = _stagedMaterialKind.value
+        val targetLanguage = _stagedTargetLanguage.value
         val targetDeck = _stagedTargetDeckId.value?.let { targetId ->
             uiState.value.allDecks.firstOrNull { it.deck.id == targetId }
         }
@@ -807,7 +1005,8 @@ class LernsteinViewModel @JvmOverloads constructor(
                         subjectOverride = subjectOverride,
                         materialKind = materialKind,
                         profile = activeProfile,
-                        classRoomId = targetClassRoomId
+                        classRoomId = targetClassRoomId,
+                        targetLanguageCode = targetLanguage
                     )
                     savedDeckId = saved.deckId
                     savedSubject = saved.subject
@@ -827,6 +1026,7 @@ class LernsteinViewModel @JvmOverloads constructor(
                 _stagedSubjectOverride.value = null
                 _stagedTargetDeckId.value = null
                 _stagedTargetClassRoomId.value = null
+                _stagedTargetLanguage.value = null
                 _stagedMaterialKind.value = UploadMaterialKind.THEORY_SHEET
                 _selectedBrickId.value = null
                 _helpState.value = HelpUiState.Idle
@@ -835,9 +1035,7 @@ class LernsteinViewModel @JvmOverloads constructor(
 
                 syncDeckIdToCloud(savedDeckId)
                 if (targetClassRoomId != null) {
-                    _backupEvents.send(
-                        getApplication<Application>().getString(R.string.teacher_checklist_distributed)
-                    )
+                    _backupEvents.send(str(R.string.teacher_checklist_distributed))
                 }
 
                 // Pre-generate quiz questions in the background so they are ready when bricks are opened
@@ -852,13 +1050,13 @@ class LernsteinViewModel @JvmOverloads constructor(
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Sheet analysis timed out", e)
-                _analysisError.value = "Die Analyse hat zu lange gedauert. Bitte versuche es erneut."
+                _analysisError.value = str(R.string.error_analysis_timeout)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Sheet analysis failed", e)
                 _analysisError.value = e.localizedMessage
-                    ?: "Das Material konnte nicht analysiert werden."
+                    ?: str(R.string.error_analysis_failed)
             } finally {
                 _isAnalyzingSheet.value = false
             }
@@ -976,14 +1174,18 @@ class LernsteinViewModel @JvmOverloads constructor(
 
     fun updateAppLanguage(lang: String) {
         viewModelScope.launch {
-            val normalized = lang.lowercase().ifBlank { "de" }
+            val normalized = LocaleHelper.normalizeLanguage(lang)
+            currentLanguage = normalized
+            repository.currentAppLanguage = normalized
+            failedTranslations.clear()
             preferences.setAppLanguage(normalized)
             syncProfileToCloud()
             val openBrickId = _selectedBrickId.value
             if (openBrickId != null) {
-                val brick = uiState.value.allDecks.asSequence()
-                    .flatMap { it.bricks.asSequence() }
-                    .firstOrNull { it.id == openBrickId }
+                val deckWithBricks = uiState.value.allDecks.firstOrNull { deck ->
+                    deck.bricks.any { it.id == openBrickId }
+                }
+                val brick = deckWithBricks?.bricks?.firstOrNull { it.id == openBrickId }
                 if (brick != null) {
                     val updatedProfile = uiState.value.userProfile.copy(appLanguage = normalized)
                     val cachedHelp = brick.cachedHelpJson?.let { raw ->
@@ -1012,7 +1214,7 @@ class LernsteinViewModel @JvmOverloads constructor(
     fun setGitHubRepo(repo: String) {
         viewModelScope.launch {
             if (uiState.value.userProfile.role != UserRole.ADMIN) {
-                _backupEvents.send("Nur Administratoren können das Update-Repository ändern.")
+                _backupEvents.send(str(R.string.error_only_admin_repo))
                 return@launch
             }
             val trimmed = repo.trim()
@@ -1022,7 +1224,7 @@ class LernsteinViewModel @JvmOverloads constructor(
             }
             val normalized = GitHubUpdateChecker.normalizeRepoSlug(trimmed)
             if (normalized.isBlank()) {
-                _backupEvents.send("Ungültiges GitHub-Repository-Format (erwartet: owner/repo).")
+                _backupEvents.send(str(R.string.error_invalid_github_repo))
                 return@launch
             }
             preferences.setGitHubRepo(normalized)
@@ -1042,7 +1244,11 @@ class LernsteinViewModel @JvmOverloads constructor(
                 val configuredRepo = allowedOverride
                     ?: preferences.updateSettings.firstOrNull()?.githubRepo
                     ?: uiState.value.updateSettings.githubRepo
-                val result = GitHubUpdateChecker.checkLatestRelease(configuredRepo)
+                val result = GitHubUpdateChecker.checkLatestRelease(
+                    repoSlug = configuredRepo,
+                    context = getApplication(),
+                    appLanguage = currentLanguage
+                )
                 _updateCheckResult.value = result
                 if (result is UpdateCheckResult.UpdateAvailable) {
                     _availableAppUpdate.value = result.info
@@ -1076,7 +1282,7 @@ class LernsteinViewModel @JvmOverloads constructor(
     fun createClassRoom(name: String, subject: String, notes: String) {
         viewModelScope.launch {
             if (uiState.value.userProfile.role != UserRole.TEACHER) {
-                _backupEvents.send("Nur Lehrkräfte können Klassen erstellen.")
+                _backupEvents.send(str(R.string.error_only_teacher_create_class))
                 return@launch
             }
             val uid = currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
@@ -1092,7 +1298,7 @@ class LernsteinViewModel @JvmOverloads constructor(
             if (uid.isBlank() || cloudId.isBlank()) return@launch
 
             val teacherName = uiState.value.userProfile.profileName.ifBlank {
-                Firebase.auth.currentUser?.displayName ?: "Lehrkraft"
+                Firebase.auth.currentUser?.displayName ?: str(R.string.role_teacher_fallback)
             }
             val result = firestoreRepository.createClassroom(
                 classId = cloudId,
@@ -1103,7 +1309,8 @@ class LernsteinViewModel @JvmOverloads constructor(
                 notes = room.notes
             )
             if (result.isFailure) {
-                _backupEvents.send("Klasse lokal gespeichert, Cloud-Sync fehlgeschlagen.")
+                val errDetail = result.exceptionOrNull()?.localizedMessage ?: str(R.string.error_unknown)
+                _backupEvents.send(str(R.string.error_class_cloud_sync_failed, errDetail))
             }
         }
     }
@@ -1111,7 +1318,7 @@ class LernsteinViewModel @JvmOverloads constructor(
     fun deleteClassRoom(classRoomId: Long) {
         viewModelScope.launch {
             if (uiState.value.userProfile.role != UserRole.TEACHER) {
-                _backupEvents.send("Nur Lehrkräfte können Klassen löschen.")
+                _backupEvents.send(str(R.string.error_only_teacher_delete_class))
                 return@launch
             }
             val room = repository.getClassRoomById(classRoomId)
@@ -1126,7 +1333,7 @@ class LernsteinViewModel @JvmOverloads constructor(
     fun assignDeckToClassRoom(deckId: Long, classRoomId: Long?) {
         viewModelScope.launch {
             if (uiState.value.userProfile.role != UserRole.TEACHER) {
-                _backupEvents.send("Nur Lehrkräfte können Klassen-Checklisten zuweisen.")
+                _backupEvents.send(str(R.string.error_only_teacher_assign_deck))
                 return@launch
             }
             val uid = currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
@@ -1149,7 +1356,10 @@ class LernsteinViewModel @JvmOverloads constructor(
                         deckCloudId = updatedDeck.deck.cloudId,
                         title = updatedDeck.deck.title,
                         subject = updatedDeck.deck.subject,
-                        bricks = updatedDeck.bricks
+                        bricks = updatedDeck.bricks,
+                        deckKind = updatedDeck.deck.deckKind,
+                        targetLanguage = updatedDeck.deck.targetLanguage,
+                        languageLevel = updatedDeck.deck.languageLevel
                     )
                 }
             }
@@ -1166,7 +1376,7 @@ class LernsteinViewModel @JvmOverloads constructor(
     ) {
         viewModelScope.launch {
             if (uiState.value.userProfile.role != UserRole.TEACHER) {
-                _backupEvents.send("Nur Lehrkräfte können Schüler-Bausteine bewerten.")
+                _backupEvents.send(str(R.string.error_only_teacher_review_brick))
                 return@launch
             }
             val uid = currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
@@ -1216,7 +1426,7 @@ class LernsteinViewModel @JvmOverloads constructor(
             var room = repository.getClassRoomById(classRoomId)
             if (room != null && room.cloudId.isBlank() && uid.isNotBlank() && !room.isJoinedAsStudent) {
                 val teacherName = uiState.value.userProfile.profileName.ifBlank {
-                    Firebase.auth.currentUser?.displayName ?: "Lehrkraft"
+                    Firebase.auth.currentUser?.displayName ?: str(R.string.role_teacher_fallback)
                 }
                 val generatedCloudId = "class_${uid.take(8)}_${room.id}_${System.currentTimeMillis()}"
                 val createRes = firestoreRepository.createClassroom(
@@ -1252,14 +1462,15 @@ class LernsteinViewModel @JvmOverloads constructor(
                     deckCloudId = deckCloudId,
                     title = ensuredDeck.deck.title,
                     subject = ensuredDeck.deck.subject,
-                    bricks = ensuredDeck.bricks
+                    bricks = ensuredDeck.bricks,
+                    deckKind = ensuredDeck.deck.deckKind,
+                    targetLanguage = ensuredDeck.deck.targetLanguage,
+                    languageLevel = ensuredDeck.deck.languageLevel
                 )
             }
 
             if (student.studentUid.isBlank()) {
-                _backupEvents.send(
-                    getApplication<Application>().getString(R.string.teacher_review_local_only_unlinked)
-                )
+                _backupEvents.send(str(R.string.teacher_review_local_only_unlinked))
             } else if (room != null && room.cloudId.isNotBlank()) {
                 val syncResult = firestoreRepository.updateStudentBrickState(
                     classId = room.cloudId,
@@ -1276,7 +1487,7 @@ class LernsteinViewModel @JvmOverloads constructor(
                 syncResult.fold(
                     onSuccess = {
                         _backupEvents.send(
-                            getApplication<Application>().getString(
+                            str(
                                 if (approve) R.string.teacher_review_saved_confirmed else R.string.teacher_review_saved_revoked,
                                 student.name
                             )
@@ -1284,9 +1495,9 @@ class LernsteinViewModel @JvmOverloads constructor(
                     },
                     onFailure = { err ->
                         _backupEvents.send(
-                            getApplication<Application>().getString(
+                            str(
                                 R.string.teacher_review_cloud_error,
-                                err.localizedMessage ?: "Unbekannt"
+                                err.localizedMessage ?: str(R.string.error_unknown)
                             )
                         )
                     }
@@ -1300,6 +1511,13 @@ class LernsteinViewModel @JvmOverloads constructor(
             if (uiState.value.userProfile.role != UserRole.TEACHER) return@launch
             repository.addStudentToClass(classRoomId = classRoomId, name = name, note = note)
         }
+    }
+
+    private fun isOutsideAppNote(note: String): Boolean {
+        return note.contains("Außerhalb der App", ignoreCase = true) ||
+            note.contains("outside the app", ignoreCase = true) ||
+            note.contains("hors appli", ignoreCase = true) ||
+            note.contains("fuera de la app", ignoreCase = true)
     }
 
     fun updateStudentProgress(studentId: Long, progressPercent: Int) {
@@ -1316,7 +1534,7 @@ class LernsteinViewModel @JvmOverloads constructor(
                     studentUid = student.studentUid,
                     studentName = student.name,
                     progressPercent = cleanProgress,
-                    completedOutsideApp = student.note.contains("Außerhalb der App", ignoreCase = true) || cleanProgress == 100,
+                    completedOutsideApp = isOutsideAppNote(student.note) || cleanProgress == 100,
                     teacherNote = student.note
                 )
             }
@@ -1343,9 +1561,9 @@ class LernsteinViewModel @JvmOverloads constructor(
                 firestoreRepository.updateStudentProgress(
                     classId = targetCloudId,
                     studentUid = resolvedStudentUid,
-                    studentName = student?.name ?: "Schüler",
+                    studentName = student?.name ?: str(R.string.role_student_fallback),
                     progressPercent = cleanProgress,
-                    completedOutsideApp = note.contains("Außerhalb der App", ignoreCase = true) || cleanProgress == 100,
+                    completedOutsideApp = isOutsideAppNote(note) || cleanProgress == 100,
                     teacherNote = note
                 )
             }
@@ -1370,7 +1588,7 @@ class LernsteinViewModel @JvmOverloads constructor(
             val uid = currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
             val effectiveName = studentName.trim().ifBlank {
                 uiState.value.userProfile.profileName.ifBlank {
-                    Firebase.auth.currentUser?.displayName ?: "Schüler"
+                    Firebase.auth.currentUser?.displayName ?: str(R.string.role_student_fallback)
                 }
             }
             val cloudClass = firestoreRepository.joinClassroomByCode(joinCode, effectiveName).getOrNull()
@@ -1390,14 +1608,10 @@ class LernsteinViewModel @JvmOverloads constructor(
             }
 
             if (resolvedClassName != null) {
-                _backupEvents.send(
-                    getApplication<Application>().getString(R.string.teacher_join_class_success, resolvedClassName)
-                )
+                _backupEvents.send(str(R.string.teacher_join_class_success, resolvedClassName))
                 _isRoleSheetOpen.value = false
             } else {
-                _backupEvents.send(
-                    getApplication<Application>().getString(R.string.teacher_join_class_not_found)
-                )
+                _backupEvents.send(str(R.string.teacher_join_class_not_found))
             }
         }
     }
@@ -1498,7 +1712,7 @@ class LernsteinViewModel @JvmOverloads constructor(
     fun updateActiveDeckMetadata(subject: String, title: String) {
         val deckId = uiState.value.activeDeck?.deck?.id ?: return
         viewModelScope.launch {
-            val cleanSubject = subject.trim().ifBlank { "Allgemein" }
+            val cleanSubject = subject.trim().ifBlank { str(R.string.default_subject_general) }
             repository.updateDeckMetadata(deckId = deckId, subject = cleanSubject, title = title)
             if (uiState.value.selectedSubject != null) {
                 preferences.setSelectedSubject(cleanSubject)
@@ -1591,7 +1805,7 @@ class LernsteinViewModel @JvmOverloads constructor(
     ) {
         val isTeacher = uiState.value.userProfile.role == UserRole.TEACHER
         if (status == BrickStatus.MASTERED && !isTeacher && !verifiedByQuiz) {
-            notifyMessage(getApplication<Application>().getString(R.string.student_mastery_requires_quiz))
+            notifyMessage(str(R.string.student_mastery_requires_quiz))
             return
         }
         viewModelScope.launch {
@@ -1637,9 +1851,7 @@ class LernsteinViewModel @JvmOverloads constructor(
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Brick help generation timed out", e)
                 if (_selectedBrickId.value == brick.id) {
-                    _helpState.value = HelpUiState.Error(
-                        "Zeitüberschreitung bei der KI-Erklärung. Bitte erneut versuchen."
-                    )
+                    _helpState.value = HelpUiState.Error(str(R.string.error_help_timeout))
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1647,7 +1859,7 @@ class LernsteinViewModel @JvmOverloads constructor(
                 Log.e(TAG, "Brick help generation failed", e)
                 if (_selectedBrickId.value == brick.id) {
                     _helpState.value = HelpUiState.Error(
-                        e.localizedMessage ?: "Die Lernhilfe konnte nicht erstellt werden."
+                        e.localizedMessage ?: str(R.string.error_help_failed)
                     )
                 }
             }
@@ -1678,9 +1890,7 @@ class LernsteinViewModel @JvmOverloads constructor(
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Brick quiz generation timed out", e)
                 if (_selectedBrickId.value == brick.id) {
-                    _quizState.value = QuizUiState.Error(
-                        "Zeitüberschreitung beim Laden der Quizfragen. Bitte erneut versuchen."
-                    )
+                    _quizState.value = QuizUiState.Error(str(R.string.error_quiz_timeout))
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1688,7 +1898,7 @@ class LernsteinViewModel @JvmOverloads constructor(
                 Log.e(TAG, "Brick quiz generation failed", e)
                 if (_selectedBrickId.value == brick.id) {
                     _quizState.value = QuizUiState.Error(
-                        e.localizedMessage ?: "Die Quizfragen konnten nicht geladen werden."
+                        e.localizedMessage ?: str(R.string.error_quiz_failed)
                     )
                 }
             }
@@ -1701,6 +1911,7 @@ class LernsteinViewModel @JvmOverloads constructor(
         val requestedDeckId = activeDeck.deck.id
         val activeProfile = uiState.value.userProfile
         val targetLang = activeProfile.appLanguage.lowercase().ifBlank { "de" }
+        val localizedGeneral = str(R.string.default_subject_general)
 
         viewModelScope.launch {
             _topicQuizState.value = TopicQuizUiState.Loading
@@ -1711,7 +1922,12 @@ class LernsteinViewModel @JvmOverloads constructor(
                     subject = activeDeck.deck.subject,
                     profile = activeProfile
                 )
-                var latestBricks = repository.getBricksForDeckSnapshot(requestedDeckId)
+                val latestDeckRaw = repository.getDeckWithBricksById(requestedDeckId)
+                var latestBricks = if (latestDeckRaw != null) {
+                    DeckTranslationCache.projectForLanguage(latestDeckRaw, targetLang, localizedGeneral).bricks
+                } else {
+                    activeDeck.bricks
+                }
 
                 fun extractQuiz(brick: LearningBrickEntity): BrickQuizSet? {
                     return brick.cachedQuizJson?.let { raw ->
@@ -1739,7 +1955,12 @@ class LernsteinViewModel @JvmOverloads constructor(
                             profile = activeProfile
                         )
                     }
-                    latestBricks = repository.getBricksForDeckSnapshot(requestedDeckId)
+                    val refreshedDeckRaw = repository.getDeckWithBricksById(requestedDeckId)
+                    latestBricks = if (refreshedDeckRaw != null) {
+                        DeckTranslationCache.projectForLanguage(refreshedDeckRaw, targetLang, localizedGeneral).bricks
+                    } else {
+                        repository.getBricksForDeckSnapshot(requestedDeckId)
+                    }
                     pairs = latestBricks.mapNotNull { brick ->
                         extractQuiz(brick)?.takeIf { it.questions.isNotEmpty() }?.let { brick to it }
                     }
@@ -1747,9 +1968,7 @@ class LernsteinViewModel @JvmOverloads constructor(
 
                 if (pairs.isEmpty()) {
                     if (uiState.value.activeDeck?.deck?.id == requestedDeckId) {
-                        _topicQuizState.value = TopicQuizUiState.Error(
-                            "Für dieses Thema konnten noch keine Quizfragen erstellt werden."
-                        )
+                        _topicQuizState.value = TopicQuizUiState.Error(str(R.string.error_topic_quiz_failed))
                     }
                     return@launch
                 }
@@ -1783,7 +2002,7 @@ class LernsteinViewModel @JvmOverloads constructor(
 
                 if (uiState.value.activeDeck?.deck?.id == requestedDeckId) {
                     _topicQuizState.value = if (roundItems.isEmpty()) {
-                        TopicQuizUiState.Error("Keine passenden Quizfragen gefunden.")
+                        TopicQuizUiState.Error(str(R.string.error_no_quiz_found))
                     } else {
                         TopicQuizUiState.Ready(roundItems)
                     }
@@ -1791,9 +2010,7 @@ class LernsteinViewModel @JvmOverloads constructor(
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Topic quiz generation timed out", e)
                 if (uiState.value.activeDeck?.deck?.id == requestedDeckId) {
-                    _topicQuizState.value = TopicQuizUiState.Error(
-                        "Zeitüberschreitung beim Vorbereiten des Themen-Quiz. Bitte erneut versuchen."
-                    )
+                    _topicQuizState.value = TopicQuizUiState.Error(str(R.string.error_topic_quiz_timeout))
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1801,7 +2018,7 @@ class LernsteinViewModel @JvmOverloads constructor(
                 Log.e(TAG, "Topic quiz generation failed", e)
                 if (uiState.value.activeDeck?.deck?.id == requestedDeckId) {
                     _topicQuizState.value = TopicQuizUiState.Error(
-                        e.localizedMessage ?: "Das Themen-Quiz konnte nicht erstellt werden."
+                        e.localizedMessage ?: str(R.string.error_topic_quiz_failed)
                     )
                 }
             }
@@ -1843,16 +2060,17 @@ class LernsteinViewModel @JvmOverloads constructor(
             try {
                 val deckCount = repository.exportBackupToUri(uri)
                 val msg = if (deckCount == 1) {
-                    "Backup gespeichert (1 Thema)"
+                    str(R.string.backup_export_success_one)
                 } else {
-                    "Backup gespeichert ($deckCount Themen)"
+                    str(R.string.backup_export_success_many, deckCount)
                 }
                 _backupEvents.send(msg)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Backup export failed", e)
-                _backupEvents.send(e.localizedMessage ?: "Backup konnte nicht gespeichert werden.")
+                val detail = e.localizedMessage ?: str(R.string.error_unknown)
+                _backupEvents.send(str(R.string.backup_export_failed, detail))
             }
         }
     }
@@ -1862,16 +2080,17 @@ class LernsteinViewModel @JvmOverloads constructor(
             try {
                 val importedCount = repository.importBackupFromUri(uri)
                 val msg = when (importedCount) {
-                    0 -> "Alle Themen aus dem Backup sind bereits vorhanden."
-                    1 -> "Backup importiert (1 Thema wiederhergestellt)"
-                    else -> "Backup importiert ($importedCount Themen wiederhergestellt)"
+                    0 -> str(R.string.backup_import_none_new)
+                    1 -> str(R.string.backup_import_success_one)
+                    else -> str(R.string.backup_import_success_many, importedCount)
                 }
                 _backupEvents.send(msg)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Backup import failed", e)
-                _backupEvents.send(e.localizedMessage ?: "Backup konnte nicht importiert werden.")
+                val detail = e.localizedMessage ?: str(R.string.error_unknown)
+                _backupEvents.send(str(R.string.backup_import_failed, detail))
             }
         }
     }

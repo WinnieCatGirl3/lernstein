@@ -14,8 +14,16 @@ data class StudyDeckEntity(
     val subject: String,
     val createdAt: Long = System.currentTimeMillis(),
     val classRoomId: Long? = null,
-    val cloudId: String = ""
-)
+    val cloudId: String = "",
+    val sourceLanguage: String = "",
+    val translationsJson: String = "",
+    val deckKind: String = "STANDARD",
+    val targetLanguage: String = "",
+    val languageLevel: String = ""
+) {
+    val isLanguageDeck: Boolean
+        get() = deckKind == "LANGUAGE" && targetLanguage.isNotBlank()
+}
 
 @Entity(
     tableName = "learning_bricks",
@@ -44,8 +52,16 @@ data class LearningBrickEntity(
     val taskContext: String? = null,
     val cloudKey: String = "",
     val teacherReview: TeacherBrickReview = TeacherBrickReview.NONE,
-    val teacherFeedback: String? = null
-)
+    val teacherFeedback: String? = null,
+    val targetPhrase: String? = null,
+    val nativeTranslation: String? = null,
+    val pronunciation: String? = null,
+    val exampleSentence: String? = null,
+    val exampleTranslation: String? = null
+) {
+    val isLanguageBrick: Boolean
+        get() = !targetPhrase.isNullOrBlank()
+}
 
 data class DeckWithBricks(
     @Embedded val deck: StudyDeckEntity,

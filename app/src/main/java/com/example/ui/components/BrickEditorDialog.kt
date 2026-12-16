@@ -2,8 +2,11 @@ package com.example.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -24,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.BrickType
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BrickEditorDialog(
     isEdit: Boolean,
@@ -59,7 +63,10 @@ fun BrickEditorDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
@@ -82,9 +89,10 @@ fun BrickEditorDialog(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     listOf(
                         1 to stringResource(R.string.difficulty_foundation),
@@ -100,26 +108,24 @@ fun BrickEditorDialog(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                            },
-                            modifier = Modifier.weight(1f)
+                            }
                         )
                     }
                 }
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     FilterChip(
                         selected = brickType == BrickType.THEORY,
                         onClick = { brickType = BrickType.THEORY },
-                        label = { Text(stringResource(R.string.material_type_theory)) },
-                        modifier = Modifier.weight(1f)
+                        label = { Text(stringResource(R.string.material_type_theory)) }
                     )
                     FilterChip(
                         selected = brickType == BrickType.WORKSHEET,
                         onClick = { brickType = BrickType.WORKSHEET },
-                        label = { Text(stringResource(R.string.brick_badge_worksheet)) },
-                        modifier = Modifier.weight(1f)
+                        label = { Text(stringResource(R.string.brick_badge_worksheet)) }
                     )
                 }
                 if (brickType == BrickType.WORKSHEET || taskContext.isNotBlank()) {

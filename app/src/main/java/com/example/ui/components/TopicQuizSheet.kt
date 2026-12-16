@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -52,6 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.BrickType
@@ -73,7 +75,8 @@ fun TopicQuizSheetContent(
         modifier = modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .navigationBarsPadding(),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(
@@ -226,7 +229,7 @@ private fun TopicQuizRunner(
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
             ),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("topic_quiz_summary_card")
@@ -297,7 +300,11 @@ private fun TopicQuizRunner(
                             .weight(1f)
                             .minimumInteractiveComponentSize()
                     ) {
-                        Text(stringResource(R.string.topic_quiz_new_round))
+                        Text(
+                            text = stringResource(R.string.topic_quiz_new_round),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     OutlinedButton(
                         onClick = onClose,
@@ -305,7 +312,11 @@ private fun TopicQuizRunner(
                             .weight(0.75f)
                             .minimumInteractiveComponentSize()
                     ) {
-                        Text(stringResource(R.string.action_close))
+                        Text(
+                            text = stringResource(R.string.action_close),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -381,7 +392,7 @@ private fun TopicQuizRunner(
         Card(
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -407,10 +418,10 @@ private fun TopicQuizRunner(
                         else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
                     }
                     val borderColor = when {
-                        !isAnswered -> MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                        !isAnswered -> MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
                         showAsCorrect -> brickColors.masteredBevel
                         showAsWrong -> brickColors.notLearnedAccent
-                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)
                     }
 
                     Surface(

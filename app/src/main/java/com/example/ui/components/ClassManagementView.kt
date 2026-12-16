@@ -8,6 +8,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -300,6 +302,7 @@ fun ClassManagementView(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ClassRoomCard(
     details: ClassRoomWithDetails,
@@ -441,15 +444,15 @@ private fun ClassRoomCard(
                 }
             }
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Button(
                     onClick = onUploadChecklist,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier
-                        .weight(1f)
                         .minimumInteractiveComponentSize()
                         .testTag("upload_checklist_button_${classRoom.id}")
                 ) {
@@ -462,28 +465,28 @@ private fun ClassRoomCard(
                     Text(
                         text = stringResource(R.string.teacher_upload_checklist),
                         style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 OutlinedButton(
                     onClick = onAssignTopics,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier
-                        .weight(1f)
                         .minimumInteractiveComponentSize()
                         .testTag("assign_topics_button_${classRoom.id}")
                 ) {
                     Text(
                         text = stringResource(R.string.teacher_assign_topics),
                         style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 FilledTonalButton(
                     onClick = onAddStudent,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier
-                        .weight(0.9f)
                         .minimumInteractiveComponentSize()
                         .testTag("add_student_button_${classRoom.id}")
                 ) {
@@ -496,7 +499,8 @@ private fun ClassRoomCard(
                     Text(
                         text = stringResource(R.string.teacher_add_student),
                         style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -772,6 +776,7 @@ private fun AssignTopicsToClassDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TeacherEvaluationDialog(
     student: com.example.data.ClassStudentEntity,
@@ -782,16 +787,28 @@ private fun TeacherEvaluationDialog(
     var progress by rememberSaveable { mutableStateOf(student.progressPercent) }
     var note by rememberSaveable { mutableStateOf(student.note) }
     var outsideAppChecked by rememberSaveable {
-        mutableStateOf(student.note.contains("Außerhalb der App", ignoreCase = true) || student.progressPercent == 100)
+        mutableStateOf(
+            student.note.contains("Außerhalb der App", ignoreCase = true) ||
+                student.note.contains("Outside the app", ignoreCase = true) ||
+                student.note.contains("En dehors de l'app", ignoreCase = true) ||
+                student.note.contains("Fuera de la app", ignoreCase = true) ||
+                student.progressPercent == 100
+        )
     }
 
-    val reportText = stringResource(
-        R.string.teacher_report_title,
-        student.name
-    ) + "\n" +
-        "Fortschritt: ${progress}%\n" +
-        (if (outsideAppChecked) "Status: Außerhalb der App erbracht / Mündlich bestanden\n" else "") +
-        (if (note.isNotBlank()) "Notiz: $note\n" else "")
+    val outsideAppTag = stringResource(R.string.teacher_eval_outside_app_tag)
+    val shareSubject = stringResource(R.string.teacher_eval_share_subject, student.name)
+    val shareChooserTitle = stringResource(R.string.teacher_eval_share_chooser)
+    val reportText = buildString {
+        appendLine(stringResource(R.string.teacher_report_title, student.name))
+        appendLine(stringResource(R.string.teacher_report_progress, progress))
+        if (outsideAppChecked) {
+            appendLine(stringResource(R.string.teacher_report_outside_app))
+        }
+        if (note.isNotBlank()) {
+            appendLine(stringResource(R.string.teacher_report_note, note))
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -827,8 +844,10 @@ private fun TeacherEvaluationDialog(
                         outsideAppChecked = !outsideAppChecked
                         if (outsideAppChecked) {
                             progress = 100
-                            if (!note.contains("Außerhalb der App")) {
-                                note = (note + " [Außerhalb der App erbracht]").trim()
+                            if (!note.contains(outsideAppTag, ignoreCase = true) &&
+                                !note.contains("Außerhalb der App", ignoreCase = true)
+                            ) {
+                                note = (note + " " + outsideAppTag).trim()
                             }
                         }
                     },
@@ -852,19 +871,19 @@ private fun TeacherEvaluationDialog(
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Lernstand: $progress%",
+                        text = stringResource(R.string.teacher_eval_progress_label, progress),
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                     )
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         listOf(0, 25, 50, 75, 100).forEach { p ->
                             FilterChip(
                                 selected = progress == p,
                                 onClick = { progress = p },
-                                label = { Text("$p%") },
-                                modifier = Modifier.weight(1f)
+                                label = { Text("$p%") }
                             )
                         }
                     }
@@ -884,10 +903,10 @@ private fun TeacherEvaluationDialog(
                     onClick = {
                         val shareIntent = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, "Lernstand · ${student.name}")
+                            putExtra(Intent.EXTRA_SUBJECT, shareSubject)
                             putExtra(Intent.EXTRA_TEXT, reportText)
                         }
-                        context.startActivity(Intent.createChooser(shareIntent, "Lernstandsbericht teilen"))
+                        context.startActivity(Intent.createChooser(shareIntent, shareChooserTitle))
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {

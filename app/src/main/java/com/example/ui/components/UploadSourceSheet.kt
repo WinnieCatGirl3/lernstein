@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -56,6 +58,7 @@ import com.example.R
 import com.example.data.DeckWithBricks
 import com.example.data.StagedUploadItem
 import com.example.data.UploadMaterialKind
+import com.example.util.LocaleHelper
 
 @Composable
 fun UploadSourceSheetContent(
@@ -70,6 +73,9 @@ fun UploadSourceSheetContent(
     onSelectTargetDeckId: (Long?) -> Unit,
     targetClassRoomName: String? = null,
     onClearTargetClassRoom: (() -> Unit)? = null,
+    selectedTargetLanguage: String? = null,
+    onSelectTargetLanguage: ((String?) -> Unit)? = null,
+    onOpenLanguageCourse: (() -> Unit)? = null,
     onCameraClick: () -> Unit,
     onGalleryClick: () -> Unit,
     onPdfClick: () -> Unit,
@@ -89,7 +95,8 @@ fun UploadSourceSheetContent(
         modifier = modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .navigationBarsPadding(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
@@ -103,6 +110,38 @@ fun UploadSourceSheetContent(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
+        if (selectedTargetDeckId == null && onOpenLanguageCourse != null) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
+                onClick = onOpenLanguageCourse,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("upload_open_language_course_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Translate,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.upload_language_course_shortcut),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
         if (!targetClassRoomName.isNullOrBlank()) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
@@ -112,7 +151,7 @@ fun UploadSourceSheetContent(
                     .testTag("upload_target_classroom_banner")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -123,10 +162,7 @@ fun UploadSourceSheetContent(
                         modifier = Modifier.weight(1f)
                     )
                     if (onClearTargetClassRoom != null) {
-                        IconButton(
-                            onClick = onClearTargetClassRoom,
-                            modifier = Modifier.size(28.dp)
-                        ) {
+                        IconButton(onClick = onClearTargetClassRoom) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = stringResource(R.string.action_close),
@@ -142,8 +178,8 @@ fun UploadSourceSheetContent(
         // Staged pages queue
         Surface(
             shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -375,6 +411,40 @@ fun UploadSourceSheetContent(
                     )
                 }
             }
+
+            if (onSelectTargetLanguage != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = stringResource(R.string.upload_target_language_label),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.testTag("upload_target_language_row")
+                    ) {
+                        item {
+                            FilterChip(
+                                selected = selectedTargetLanguage.isNullOrBlank(),
+                                onClick = { onSelectTargetLanguage(null) },
+                                label = { Text(stringResource(R.string.upload_target_language_none)) },
+                                modifier = Modifier.testTag("upload_target_lang_none")
+                            )
+                        }
+                        items(LocaleHelper.supportedTargetLanguages) { code ->
+                            FilterChip(
+                                selected = selectedTargetLanguage.equals(code, ignoreCase = true),
+                                onClick = {
+                                    val next = if (selectedTargetLanguage.equals(code, ignoreCase = true)) null else code
+                                    onSelectTargetLanguage(next)
+                                },
+                                label = { Text(targetLanguageLabel(code)) },
+                                modifier = Modifier.testTag("upload_target_lang_$code")
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         Button(
@@ -428,7 +498,7 @@ private fun StagedPageChip(
             )
             Column {
                 Text(
-                    text = "Seite $index",
+                    text = stringResource(R.string.upload_page_label, index),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -441,10 +511,7 @@ private fun StagedPageChip(
                     modifier = Modifier.width(104.dp)
                 )
             }
-            IconButton(
-                onClick = onRemove,
-                modifier = Modifier.size(32.dp)
-            ) {
+            IconButton(onClick = onRemove) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = stringResource(R.string.upload_remove_page),

@@ -44,7 +44,8 @@ enum class BrickLayoutMode {
 enum class UserRole {
     STUDENT,
     TEACHER,
-    ADMIN
+    ADMIN,
+    LANGUAGE_LEARNER
 }
 
 enum class LearningFocusMode {
@@ -55,6 +56,7 @@ enum class LearningFocusMode {
 
 enum class MainNavTab {
     CLASSES,
+    LANGUAGES,
     LEARN,
     PROFILE
 }

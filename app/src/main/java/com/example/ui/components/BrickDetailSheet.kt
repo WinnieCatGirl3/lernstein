@@ -8,10 +8,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,7 +38,10 @@ import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
@@ -83,7 +91,9 @@ import com.example.data.resolveStudentBrickState
 import com.example.ui.HelpUiState
 import com.example.ui.QuizUiState
 import com.example.ui.theme.LocalBrickColors
+import com.example.util.LocaleHelper
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BrickDetailContent(
     brick: LearningBrickEntity,
@@ -99,6 +109,8 @@ fun BrickDetailContent(
     deckCloudId: String = "",
     deckClassRoomId: Long? = null,
     appLanguage: String = "de",
+    targetLanguage: String = "",
+    languageLevel: String = "",
     onEditBrickClick: (() -> Unit)? = null,
     onMarkMasteredFromQuiz: () -> Unit = { onStatusSelected(BrickStatus.MASTERED) },
     modifier: Modifier = Modifier
@@ -108,20 +120,16 @@ fun BrickDetailContent(
     val context = LocalContext.current
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
     var isSpeaking by remember { mutableStateOf(false) }
-    val ttsLocale = remember(appLanguage) {
-        when (appLanguage.lowercase()) {
-            "en" -> Locale.ENGLISH
-            "fr" -> Locale.FRENCH
-            "es" -> Locale("es", "ES")
-            else -> Locale.GERMAN
-        }
+    val appTtsLocale = remember(appLanguage) { LocaleHelper.ttsLocaleFor(appLanguage) }
+    val targetTtsLocale = remember(targetLanguage, appTtsLocale) {
+        if (targetLanguage.isNotBlank()) LocaleHelper.ttsLocaleFor(targetLanguage) else appTtsLocale
     }
 
     DisposableEffect(context) {
         var localTts: TextToSpeech? = null
         localTts = TextToSpeech(context) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                localTts?.language = ttsLocale
+                localTts?.language = appTtsLocale
                 tts = localTts
             }
         }
@@ -131,16 +139,21 @@ fun BrickDetailContent(
         }
     }
 
-    fun toggleSpeak(textToRead: String) {
+    fun speakText(textToRead: String, locale: Locale) {
+        val engine = tts ?: return
+        engine.stop()
+        engine.language = locale
+        engine.speak(textToRead, TextToSpeech.QUEUE_FLUSH, null, "brick_tts_${brick.id}")
+        isSpeaking = true
+    }
+
+    fun toggleSpeak(textToRead: String, locale: Locale = appTtsLocale) {
         val engine = tts ?: return
         if (isSpeaking) {
             engine.stop()
             isSpeaking = false
         } else {
-            engine.stop()
-            engine.language = ttsLocale
-            engine.speak(textToRead, TextToSpeech.QUEUE_FLUSH, null, "brick_tts_${brick.id}")
-            isSpeaking = true
+            speakText(textToRead, locale)
         }
     }
 
@@ -148,7 +161,8 @@ fun BrickDetailContent(
         modifier = modifier
             .fillMaxWidth()
             .verticalScroll(scrollState)
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .navigationBarsPadding(),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Header row
@@ -161,9 +175,9 @@ fun BrickDetailContent(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
@@ -235,11 +249,11 @@ fun BrickDetailContent(
                     Card(
                         shape = RoundedCornerShape(14.dp),
                         colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f)
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.4f)
                         ),
                         border = BorderStroke(
                             1.dp,
-                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)
+                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.24f)
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -268,16 +282,24 @@ fun BrickDetailContent(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
                     onClick = {
-                        val toSpeak = buildString {
-                            append(brick.title)
-                            append(". ")
-                            append(brick.learningGoal)
-                            if (!brick.taskContext.isNullOrBlank()) {
+                        if (brick.isLanguageBrick) {
+                            val phraseSpeech = listOfNotNull(
+                                brick.targetPhrase?.takeIf { it.isNotBlank() },
+                                brick.exampleSentence?.takeIf { it.isNotBlank() }
+                            ).joinToString(". ")
+                            toggleSpeak(phraseSpeech, targetTtsLocale)
+                        } else {
+                            val toSpeak = buildString {
+                                append(brick.title)
                                 append(". ")
-                                append(brick.taskContext)
+                                append(brick.learningGoal)
+                                if (!brick.taskContext.isNullOrBlank()) {
+                                    append(". ")
+                                    append(brick.taskContext)
+                                }
                             }
+                            toggleSpeak(toSpeak, appTtsLocale)
                         }
-                        toggleSpeak(toSpeak)
                     },
                     modifier = Modifier.testTag("speak_brick_button")
                 ) {
@@ -313,6 +335,15 @@ fun BrickDetailContent(
                     }
                 }
             }
+        }
+
+        if (brick.isLanguageBrick) {
+            LanguageFocusCard(
+                brick = brick,
+                targetLanguage = targetLanguage,
+                languageLevel = languageLevel,
+                onSpeakTarget = { phrase -> speakText(phrase, targetTtsLocale) }
+            )
         }
 
         if (brick.teacherReview != TeacherBrickReview.NONE) {
@@ -372,7 +403,9 @@ fun BrickDetailContent(
             // 3-Way Mastery Status Selector (Students cannot manually select MASTERED without passing the quiz)
             val isManualMasteryLocked = !isTeacherMode && brick.status != BrickStatus.MASTERED
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 StatusChoiceChip(
@@ -384,6 +417,7 @@ fun BrickDetailContent(
                     onClick = { onStatusSelected(BrickStatus.NOT_LEARNED) },
                     modifier = Modifier
                         .weight(1f)
+                        .fillMaxHeight()
                         .testTag("status_chip_not_learned")
                 )
                 StatusChoiceChip(
@@ -395,6 +429,7 @@ fun BrickDetailContent(
                     onClick = { onStatusSelected(BrickStatus.IN_PROGRESS) },
                     modifier = Modifier
                         .weight(1f)
+                        .fillMaxHeight()
                         .testTag("status_chip_in_progress")
                 )
                 StatusChoiceChip(
@@ -411,6 +446,7 @@ fun BrickDetailContent(
                     },
                     modifier = Modifier
                         .weight(1f)
+                        .fillMaxHeight()
                         .testTag("status_chip_mastered")
                 )
             }
@@ -644,7 +680,7 @@ private fun StatusChoiceChip(
         color = if (selected) containerColor else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
         border = BorderStroke(
             width = if (selected) 2.dp else 1.dp,
-            color = if (selected) accentColor else MaterialTheme.colorScheme.outline.copy(alpha = if (locked) 0.28f else 0.5f)
+            color = if (selected) accentColor else MaterialTheme.colorScheme.outline.copy(alpha = if (locked) 0.16f else 0.25f)
         ),
         modifier = modifier
             .minimumInteractiveComponentSize()
@@ -655,7 +691,7 @@ private fun StatusChoiceChip(
         Column(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
         ) {
             Icon(
                 imageVector = icon,
@@ -686,7 +722,7 @@ private fun BrickHelpSection(
         Card(
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -897,7 +933,7 @@ private fun QuizQuestionCard(
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -919,16 +955,16 @@ private fun QuizQuestionCard(
                 val showAsWrong = isAnswered && !isSolvedCorrectly && isChosen
 
                 val bgColor = when {
-                    !isAnswered -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                    !isAnswered -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
                     showAsCorrect -> brickColors.masteredFill
                     showAsWrong -> MaterialTheme.colorScheme.errorContainer
-                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
                 }
                 val borderColor = when {
-                    !isAnswered -> MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                    !isAnswered -> MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
                     showAsCorrect -> brickColors.masteredBevel
                     showAsWrong -> brickColors.notLearnedAccent
-                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)
                 }
 
                 Surface(
@@ -992,6 +1028,181 @@ private fun QuizQuestionCard(
                             text = question.feedback,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LanguageFocusCard(
+    brick: LearningBrickEntity,
+    targetLanguage: String,
+    languageLevel: String,
+    onSpeakTarget: (String) -> Unit
+) {
+    val phrase = brick.targetPhrase?.takeIf { it.isNotBlank() } ?: return
+    val isAbsoluteBeginner = languageLevel.equals("A0", ignoreCase = true)
+    var showTranslation by remember(brick.id, isAbsoluteBeginner) { mutableStateOf(isAbsoluteBeginner) }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("language_focus_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Translate,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        val badgeLabel = buildString {
+                            if (targetLanguage.isNotBlank()) append(targetLanguage.uppercase())
+                            if (languageLevel.isNotBlank()) {
+                                if (isNotEmpty()) append(" · ")
+                                append(languageLevel.uppercase())
+                            }
+                        }.ifBlank { stringResource(R.string.language_course_chip) }
+                        Text(
+                            text = badgeLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Text(
+                        text = phrase,
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    val pronunciation = brick.pronunciation?.takeIf { it.isNotBlank() }
+                    if (pronunciation != null) {
+                        Text(
+                            text = stringResource(R.string.language_pronunciation_value, pronunciation),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = { onSpeakTarget(phrase) },
+                    modifier = Modifier.testTag("speak_target_phrase_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VolumeUp,
+                        contentDescription = stringResource(R.string.language_speak_phrase),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            val nativeTranslation = brick.nativeTranslation?.takeIf { it.isNotBlank() }
+            if (nativeTranslation != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.18f)),
+                    onClick = { showTranslation = !showTranslation },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("reveal_translation_toggle")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (showTranslation) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = if (showTranslation) {
+                                nativeTranslation
+                            } else {
+                                stringResource(R.string.language_reveal_translation)
+                            },
+                            style = if (showTranslation) {
+                                MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+                            } else {
+                                MaterialTheme.typography.labelMedium
+                            },
+                            color = if (showTranslation) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            val example = brick.exampleSentence?.takeIf { it.isNotBlank() }
+            if (example != null) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.language_example_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = example,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        val exTranslation = brick.exampleTranslation?.takeIf { it.isNotBlank() }
+                        if (showTranslation && exTranslation != null) {
+                            Text(
+                                text = exTranslation,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { onSpeakTarget(example) },
+                        modifier = Modifier.testTag("speak_example_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VolumeUp,
+                            contentDescription = stringResource(R.string.language_speak_example),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }

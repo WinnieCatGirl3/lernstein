@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Translate
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -158,6 +160,7 @@ fun RoleProfileSheetContent(
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 18.dp, vertical = 12.dp)
+            .navigationBarsPadding()
             .testTag("role_profile_sheet_content"),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -258,7 +261,9 @@ fun RoleProfileSheetContent(
                             verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Text(
-                                text = profile.profileName.ifBlank { currentUser?.displayName ?: "Lernstein Nutzer" },
+                                text = profile.profileName.ifBlank {
+                                    currentUser?.displayName ?: stringResource(R.string.profile_default_user_name)
+                                },
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
@@ -278,21 +283,25 @@ fun RoleProfileSheetContent(
                     val roleLabel = when (profile.role) {
                         UserRole.ADMIN -> stringResource(R.string.role_admin)
                         UserRole.TEACHER -> stringResource(R.string.role_teacher)
+                        UserRole.LANGUAGE_LEARNER -> stringResource(R.string.role_language_learner)
                         UserRole.STUDENT -> stringResource(R.string.role_student)
                     }
                     val roleBadgeContainer = when (profile.role) {
                         UserRole.ADMIN -> MaterialTheme.colorScheme.tertiaryContainer
                         UserRole.TEACHER -> MaterialTheme.colorScheme.primaryContainer
+                        UserRole.LANGUAGE_LEARNER -> MaterialTheme.colorScheme.primaryContainer
                         UserRole.STUDENT -> MaterialTheme.colorScheme.secondaryContainer
                     }
                     val roleBadgeContent = when (profile.role) {
                         UserRole.ADMIN -> MaterialTheme.colorScheme.onTertiaryContainer
                         UserRole.TEACHER -> MaterialTheme.colorScheme.onPrimaryContainer
+                        UserRole.LANGUAGE_LEARNER -> MaterialTheme.colorScheme.onPrimaryContainer
                         UserRole.STUDENT -> MaterialTheme.colorScheme.onSecondaryContainer
                     }
                     val roleBadgeIcon = when (profile.role) {
                         UserRole.ADMIN -> Icons.Rounded.AdminPanelSettings
                         UserRole.TEACHER -> Icons.Rounded.Groups
+                        UserRole.LANGUAGE_LEARNER -> Icons.Rounded.Translate
                         UserRole.STUDENT -> Icons.Rounded.School
                     }
 
@@ -466,7 +475,7 @@ fun RoleProfileSheetContent(
             }
 
             // 3. Role-specific Actions & Settings
-            if (profile.role == UserRole.STUDENT) {
+            if (profile.role == UserRole.STUDENT || profile.role == UserRole.LANGUAGE_LEARNER) {
                 Card(
                     shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -613,22 +622,24 @@ fun RoleProfileSheetContent(
                             }
                         }
 
-                        Button(
-                            onClick = { showJoinDialog = true },
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .minimumInteractiveComponentSize()
-                                .testTag("student_join_class_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PersonAdd,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(stringResource(R.string.teacher_join_class))
+                        if (profile.role == UserRole.STUDENT) {
+                            Button(
+                                onClick = { showJoinDialog = true },
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("student_join_class_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PersonAdd,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(stringResource(R.string.teacher_join_class))
+                            }
                         }
                     }
                 }
@@ -1407,6 +1418,7 @@ private fun SettingsTabContent(
             }
             val tokenCopiedToast = stringResource(R.string.settings_appcheck_token_copied)
             val tokenValidMessage = stringResource(R.string.settings_appcheck_test_ok)
+            val appCheckFailedMessage = stringResource(R.string.settings_appcheck_failed)
 
             Card(
                 shape = RoundedCornerShape(22.dp),
@@ -1465,7 +1477,7 @@ private fun SettingsTabContent(
                     if (!diagnostics.isDebugBuild) {
                         diagnostics.recaptchaKeyPrefix?.let { prefix ->
                             Text(
-                                text = "reCAPTCHA Key: $prefix",
+                                text = stringResource(R.string.settings_appcheck_recaptcha_key, prefix),
                                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1591,7 +1603,7 @@ private fun SettingsTabContent(
                                 appCheckTestStatus = res.fold(
                                     onSuccess = { true to tokenValidMessage },
                                     onFailure = { err ->
-                                        false to (err.localizedMessage ?: "App Check fehlgeschlagen")
+                                        false to (err.localizedMessage ?: appCheckFailedMessage)
                                     }
                                 )
                                 isTestingAppCheck = false

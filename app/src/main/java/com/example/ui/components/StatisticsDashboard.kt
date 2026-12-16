@@ -117,9 +117,10 @@ fun StatisticsDashboard(
     val theoryBricks = allBricks.filter { it.brickType == BrickType.THEORY }
     val worksheetBricks = allBricks.filter { it.brickType == BrickType.WORKSHEET }
 
-    val subjectEntries = remember(allDecks) {
+    val defaultGeneralSubject = stringResource(R.string.default_subject_general)
+    val subjectEntries = remember(allDecks, defaultGeneralSubject) {
         allDecks
-            .groupBy { it.deck.subject.trim().ifBlank { "Allgemein" } }
+            .groupBy { it.deck.subject.trim().ifBlank { defaultGeneralSubject } }
             .entries
             .map { (subject, decks) ->
                 val bricks = decks.flatMap { it.bricks }
@@ -257,7 +258,7 @@ private fun OverallDonutStatsCard(
     Card(
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("stats_donut_card")
@@ -495,7 +496,7 @@ private fun SubjectStackedBarChartCard(
     Card(
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("stats_subject_chart_card")
@@ -704,7 +705,7 @@ private fun DifficultyColumnChartCard(
     Card(
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("stats_difficulty_chart_card")
@@ -903,7 +904,7 @@ private fun TopicStatRow(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
@@ -968,7 +969,7 @@ private fun StatisticsEmptyState(modifier: Modifier = Modifier) {
         Card(
             shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
         ) {
             Column(
                 modifier = Modifier.padding(24.dp),

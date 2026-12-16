@@ -132,7 +132,12 @@ data class FirestoreSharedBrick(
     val difficulty: Int = 1,
     val orderIndex: Int = 1,
     val brickType: String = "THEORY",
-    val taskContext: String? = null
+    val taskContext: String? = null,
+    val targetPhrase: String? = null,
+    val nativeTranslation: String? = null,
+    val pronunciation: String? = null,
+    val exampleSentence: String? = null,
+    val exampleTranslation: String? = null
 )
 
 @Keep
@@ -144,6 +149,9 @@ data class FirestoreSharedDeck(
     val teacherId: String = "",
     val title: String = "",
     val subject: String = "",
+    val deckKind: String = "STANDARD",
+    val targetLanguage: String = "",
+    val languageLevel: String = "",
     val bricks: List<FirestoreSharedBrick> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -480,10 +488,13 @@ class FirestoreRepository(
             val cleanRole = when {
                 allowAdminRoleWrite && role == "admin" -> "admin"
                 allowTeacherRoleWrite && role == "teacher" -> "teacher"
+                role == "language" -> "language"
                 else -> "student"
             }
+            val existingRole = snapshot.getString("role")
             val allowRoleChange = (allowAdminRoleWrite && cleanRole == "admin") ||
-                (allowTeacherRoleWrite && cleanRole == "teacher")
+                (allowTeacherRoleWrite && cleanRole == "teacher") ||
+                (cleanRole == "language" && existingRole !in listOf("teacher", "admin"))
             val cleanFocus = if (learningFocus in listOf("balanced", "exam", "step_by_step")) learningFocus else "balanced"
 
             if (!snapshot.exists()) {
@@ -711,7 +722,10 @@ class FirestoreRepository(
         deckCloudId: String,
         title: String,
         subject: String,
-        bricks: List<LearningBrickEntity>
+        bricks: List<LearningBrickEntity>,
+        deckKind: String = "STANDARD",
+        targetLanguage: String = "",
+        languageLevel: String = ""
     ): Result<Unit> {
         val cleanClassId = sanitizeId(classId)
         val cleanDeckId = sanitizeId(deckCloudId)
@@ -736,6 +750,21 @@ class FirestoreRepository(
                 if (!brick.taskContext.isNullOrBlank()) {
                     map["taskContext"] = brick.taskContext.trim().take(1000)
                 }
+                if (!brick.targetPhrase.isNullOrBlank()) {
+                    map["targetPhrase"] = brick.targetPhrase.trim().take(300)
+                }
+                if (!brick.nativeTranslation.isNullOrBlank()) {
+                    map["nativeTranslation"] = brick.nativeTranslation.trim().take(300)
+                }
+                if (!brick.pronunciation.isNullOrBlank()) {
+                    map["pronunciation"] = brick.pronunciation.trim().take(200)
+                }
+                if (!brick.exampleSentence.isNullOrBlank()) {
+                    map["exampleSentence"] = brick.exampleSentence.trim().take(500)
+                }
+                if (!brick.exampleTranslation.isNullOrBlank()) {
+                    map["exampleTranslation"] = brick.exampleTranslation.trim().take(500)
+                }
                 map
             }
 
@@ -747,6 +776,9 @@ class FirestoreRepository(
                     "teacherId" to uid,
                     "title" to title.trim().ifBlank { "Checkliste" }.take(120),
                     "subject" to subject.trim().ifBlank { "Allgemein" }.take(60),
+                    "deckKind" to deckKind,
+                    "targetLanguage" to targetLanguage,
+                    "languageLevel" to languageLevel,
                     "bricks" to brickMaps,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -756,6 +788,9 @@ class FirestoreRepository(
                 val updatePayload = mapOf(
                     "title" to title.trim().ifBlank { "Checkliste" }.take(120),
                     "subject" to subject.trim().ifBlank { "Allgemein" }.take(60),
+                    "deckKind" to deckKind,
+                    "targetLanguage" to targetLanguage,
+                    "languageLevel" to languageLevel,
                     "bricks" to brickMaps,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )

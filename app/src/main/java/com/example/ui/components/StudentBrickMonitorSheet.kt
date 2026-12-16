@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -136,6 +137,7 @@ fun StudentBrickMonitorSheet(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp)
+                .navigationBarsPadding()
                 .testTag("student_brick_monitor_sheet"),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -216,7 +218,7 @@ fun StudentBrickMonitorSheet(
                             FilterChip(
                                 selected = selectedDeckId == null,
                                 onClick = { selectedDeckId = null },
-                                label = { Text("Alle (${allBricks.size})") }
+                                label = { Text(stringResource(R.string.student_monitor_filter_all, allBricks.size)) }
                             )
                         }
                         items(classDecks, key = { it.deck.id }) { deckItem ->
@@ -375,6 +377,7 @@ private fun MonitorStudentBrickCard(
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(bottom = 4.dp)
             .testTag("monitor_brick_card_${brick.id}")
             .drawBehind {
                 drawRoundRect(
@@ -528,7 +531,8 @@ private fun MonitorStudentBrickCard(
                     Text(
                         text = stringResource(R.string.brick_review_confirm_btn),
                         style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -553,7 +557,8 @@ private fun MonitorStudentBrickCard(
                     Text(
                         text = stringResource(R.string.brick_review_revoke_btn),
                         style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 

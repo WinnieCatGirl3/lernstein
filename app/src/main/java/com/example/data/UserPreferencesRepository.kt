@@ -42,6 +42,7 @@ class UserPreferencesRepository(private val context: Context) {
         val OIDC_PROVIDER_ID = stringPreferencesKey("oidc_provider_id")
         val KEYCLOAK_TEACHER_HINT = booleanPreferencesKey("keycloak_teacher_hint")
         val KEYCLOAK_ADMIN_HINT = booleanPreferencesKey("keycloak_admin_hint")
+        val KEYCLOAK_LANGUAGE_HINT = booleanPreferencesKey("keycloak_language_hint")
         val KEYCLOAK_PROFILE_NAME = stringPreferencesKey("keycloak_profile_name")
         val KEYCLOAK_GRADE_LEVEL = stringPreferencesKey("keycloak_grade_level")
         val LAST_USER_ID = stringPreferencesKey("last_user_id")
@@ -100,6 +101,10 @@ class UserPreferencesRepository(private val context: Context) {
 
     val keycloakAdminHint: Flow<Boolean> = context.lernsteinDataStore.data.map { prefs ->
         prefs[Keys.KEYCLOAK_ADMIN_HINT] ?: false
+    }
+
+    val keycloakLanguageHint: Flow<Boolean> = context.lernsteinDataStore.data.map { prefs ->
+        prefs[Keys.KEYCLOAK_LANGUAGE_HINT] ?: false
     }
 
     val keycloakProfileName: Flow<String> = context.lernsteinDataStore.data.map { prefs ->
@@ -207,6 +212,12 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setKeycloakLanguageHint(isLanguageLearner: Boolean) {
+        context.lernsteinDataStore.edit { prefs ->
+            prefs[Keys.KEYCLOAK_LANGUAGE_HINT] = isLanguageLearner
+        }
+    }
+
     suspend fun setKeycloakProfileName(name: String?) {
         context.lernsteinDataStore.edit { prefs ->
             val trimmed = name?.trim().orEmpty()
@@ -259,6 +270,7 @@ class UserPreferencesRepository(private val context: Context) {
         prefs.remove(Keys.LEARNING_FOCUS)
         prefs.remove(Keys.KEYCLOAK_TEACHER_HINT)
         prefs.remove(Keys.KEYCLOAK_ADMIN_HINT)
+        prefs.remove(Keys.KEYCLOAK_LANGUAGE_HINT)
         prefs.remove(Keys.KEYCLOAK_PROFILE_NAME)
         prefs.remove(Keys.KEYCLOAK_GRADE_LEVEL)
     }

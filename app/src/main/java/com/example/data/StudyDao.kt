@@ -43,6 +43,12 @@ interface StudyDao {
         title: String
     )
 
+    @Query("UPDATE study_decks SET translationsJson = :translationsJson WHERE id = :deckId")
+    suspend fun updateDeckTranslations(
+        deckId: Long,
+        translationsJson: String
+    )
+
     @Query("UPDATE learning_bricks SET status = :status, updatedAt = :updatedAt WHERE id = :brickId")
     suspend fun updateBrickStatus(
         brickId: Long,
@@ -110,6 +116,36 @@ interface StudyDao {
         brickType: BrickType,
         taskContext: String?,
         updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query(
+        "UPDATE learning_bricks SET title = :title, learningGoal = :learningGoal, " +
+            "difficulty = :difficulty, brickType = :brickType, taskContext = :taskContext, " +
+            "targetPhrase = :targetPhrase, nativeTranslation = :nativeTranslation, " +
+            "pronunciation = :pronunciation, exampleSentence = :exampleSentence, " +
+            "exampleTranslation = :exampleTranslation, updatedAt = :updatedAt WHERE id = :brickId"
+    )
+    suspend fun updateLanguageBrickDetails(
+        brickId: Long,
+        title: String,
+        learningGoal: String,
+        difficulty: Int,
+        brickType: BrickType,
+        taskContext: String?,
+        targetPhrase: String?,
+        nativeTranslation: String?,
+        pronunciation: String?,
+        exampleSentence: String?,
+        exampleTranslation: String?,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query("UPDATE study_decks SET deckKind = :deckKind, targetLanguage = :targetLanguage, languageLevel = :languageLevel WHERE id = :deckId")
+    suspend fun updateDeckLanguageMetadata(
+        deckId: Long,
+        deckKind: String,
+        targetLanguage: String,
+        languageLevel: String
     )
 
     @Query("DELETE FROM study_decks WHERE id = :deckId")
