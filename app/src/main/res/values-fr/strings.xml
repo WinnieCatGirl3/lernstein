@@ -510,6 +510,8 @@
     <string name="level_up_failed_title">Échec de la montée vers %1$s</string>
     <string name="level_up_failed_body">Le cours de %1$s n\'a pas pu être créé. Veuillez réessayer.</string>
     <string name="level_up_dismiss">Masquer</string>
+    <string name="update_notify_title">Mise à jour disponible</string>
+    <string name="update_notify_text">La version %1$s est publiée – touchez pour plus d\'infos.</string>
     <string name="course_step_label">Étape %1$d</string>
     <string name="course_step_label_named">Étape %1$d · %2$s</string>
     <string name="course_step_1_name">Premiers pas</string>

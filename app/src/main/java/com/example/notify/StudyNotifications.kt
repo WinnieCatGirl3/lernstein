@@ -25,6 +25,7 @@ object StudyNotifications {
     const val CHANNEL_ID = "study_reminders"
     const val REMINDER_NOTIFICATION_ID = 4711
     const val GOAL_NOTIFICATION_ID = 4712
+    const val UPDATE_NOTIFICATION_ID = 4713
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -84,16 +85,36 @@ object StudyNotifications {
     }
 
     /**
-     * Tapping the notification opens (or brings to the front) the app and
-     * navigates to the statistics view. CLEAR_TOP + SINGLE_TOP reuses an
-     * already running instance instead of stacking a second MainActivity.
+     * Announces a newer release found by the background update check.
+     * Returns true when the notification was actually posted - callers use this
+     * to remember the announced version and avoid duplicate announcements.
+     * Tapping opens the app (which then shows the in-app update dialog).
      */
-    private fun appPendingIntent(context: Context, requestCode: Int): PendingIntent {
+    fun showUpdateAvailable(context: Context, appLanguage: String, version: String): Boolean =
+        notify(
+            context = context,
+            id = UPDATE_NOTIFICATION_ID,
+            icon = android.R.drawable.stat_sys_download,
+            title = LocaleHelper.getString(context, appLanguage, R.string.update_notify_title),
+            text = LocaleHelper.getString(context, appLanguage, R.string.update_notify_text, version),
+            navTarget = null
+        )
+
+    /**
+     * Tapping the notification opens (or brings to the front) the app and,
+     * when [navTarget] is set, navigates accordingly. CLEAR_TOP + SINGLE_TOP
+     * reuses an already running instance instead of stacking a second MainActivity.
+     */
+    private fun appPendingIntent(
+        context: Context,
+        requestCode: Int,
+        navTarget: AppNavRequest.Target? = AppNavRequest.Target.STATISTICS
+    ): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra(AppNavRequest.EXTRA_TARGET, AppNavRequest.Target.STATISTICS.name)
+            navTarget?.let { putExtra(AppNavRequest.EXTRA_TARGET, it.name) }
         }
         return PendingIntent.getActivity(
             context,
@@ -103,26 +124,29 @@ object StudyNotifications {
         )
     }
 
+    /** Posts the notification; returns true when it was actually shown. */
     private fun notify(
         context: Context,
         id: Int,
         icon: Int,
         title: String,
-        text: String
-    ) {
-        if (!canPost(context)) return
+        text: String,
+        navTarget: AppNavRequest.Target? = AppNavRequest.Target.STATISTICS
+    ): Boolean {
+        if (!canPost(context)) return false
         ensureChannel(context)
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(icon)
             .setContentTitle(title)
             .setContentText(text)
-            .setContentIntent(appPendingIntent(context, id))
+            .setContentIntent(appPendingIntent(context, id, navTarget))
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
             .build()
-        runCatching {
+        return runCatching {
             NotificationManagerCompat.from(context).notify(id, notification)
-        }
+            true
+        }.getOrDefault(false)
     }
 }

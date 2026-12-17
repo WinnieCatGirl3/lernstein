@@ -62,6 +62,7 @@ import com.example.data.resolveStudentBrickState
 import com.example.data.sanitizeCloudKey
 import com.example.notify.NotificationScheduler
 import com.example.notify.StudyNotifications
+import com.example.notify.UpdateCheckScheduler
 import com.example.update.AppUpdateInfo
 import com.example.update.GitHubUpdateChecker
 import com.example.update.UpdateCheckResult
@@ -306,8 +307,20 @@ class LernsteinViewModel @JvmOverloads constructor(
                         openStatistics()
                         AppNavRequest.consume()
                     }
+                    AppNavRequest.Target.UPDATE -> {
+                        checkForUpdates(isManual = false)
+                        AppNavRequest.consume()
+                    }
                     null -> Unit
                 }
+            }
+        }
+
+        // Keep the periodic background update check in sync with the settings.
+        viewModelScope.launch {
+            preferences.updateSettings.collect { updateCfg ->
+                runCatching { UpdateCheckScheduler.sync(getApplication(), updateCfg) }
+                    .onFailure { Log.w(TAG, "Update check scheduling failed: ${it.message}") }
             }
         }
 

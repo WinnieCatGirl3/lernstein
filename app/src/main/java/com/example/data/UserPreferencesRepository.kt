@@ -74,6 +74,7 @@ class UserPreferencesRepository(private val context: Context) {
         val KEYCLOAK_PROFILE_NAME = stringPreferencesKey("keycloak_profile_name")
         val KEYCLOAK_GRADE_LEVEL = stringPreferencesKey("keycloak_grade_level")
         val LAST_USER_ID = stringPreferencesKey("last_user_id")
+        val UPDATE_NOTIFIED_TAG = stringPreferencesKey("update_notified_tag")
         val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
         val DAILY_GOAL_MINUTES = intPreferencesKey("daily_goal_minutes")
         val QUOTA_ALERT_ENABLED = booleanPreferencesKey("quota_alert_enabled")
@@ -182,6 +183,17 @@ class UserPreferencesRepository(private val context: Context) {
                 .toMutableSet()
             current.add(deckId)
             prefs[Keys.LEVEL_UP_DISMISSED] = current.joinToString(",")
+        }
+    }
+
+    /** Release tag for which an update notification was already shown. */
+    val updateNotifiedTag: Flow<String> = context.lernsteinDataStore.data.map { prefs ->
+        prefs[Keys.UPDATE_NOTIFIED_TAG].orEmpty()
+    }
+
+    suspend fun setUpdateNotifiedTag(tag: String) {
+        context.lernsteinDataStore.edit { prefs ->
+            prefs[Keys.UPDATE_NOTIFIED_TAG] = tag
         }
     }
 

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -338,15 +339,20 @@ fun QuizChallengeCard(
                                 .testTag("${testTagPrefix}_sentence_typing_input")
                         )
                         if (!isAnswered) {
-                            Button(
-                                onClick = submitSentenceTyped,
-                                enabled = typedInput.isNotBlank(),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("${testTagPrefix}_submit_sentence_typing_button")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
                             ) {
-                                Text(stringResource(R.string.quiz_check_answer))
+                                Button(
+                                    onClick = submitSentenceTyped,
+                                    enabled = typedInput.isNotBlank(),
+                                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .height(40.dp)
+                                        .testTag("${testTagPrefix}_submit_sentence_typing_button")
+                                ) {
+                                    Text(stringResource(R.string.quiz_check_answer))
+                                }
                             }
                         }
                     } else {
@@ -587,7 +593,8 @@ fun QuizChallengeCard(
                                         onClick = {
                                             selectedTileIds = selectedTileIds.dropLast(1)
                                         },
-                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier.height(36.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Undo,
@@ -599,7 +606,8 @@ fun QuizChallengeCard(
                                     }
                                     OutlinedButton(
                                         onClick = { selectedTileIds = emptyList() },
-                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier.height(36.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Refresh,
@@ -610,15 +618,16 @@ fun QuizChallengeCard(
                                         Text(stringResource(R.string.quiz_order_clear))
                                     }
                                 }
+                                Spacer(modifier = Modifier.weight(1f))
                                 Button(
                                     onClick = {
                                         val assembled = selectedTiles.map { it.text }
                                         onSubmitOutcome(assembled == question.orderedTokens)
                                     },
                                     enabled = selectedTileIds.size == totalSlots,
+                                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 4.dp),
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .minimumInteractiveComponentSize()
+                                        .height(40.dp)
                                         .testTag("${testTagPrefix}_submit_order_button")
                                 ) {
                                     Text(stringResource(R.string.quiz_check_answer))

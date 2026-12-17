@@ -510,6 +510,8 @@
     <string name="level_up_failed_title">Aufstieg auf %1$s fehlgeschlagen</string>
     <string name="level_up_failed_body">Der Kurs für %1$s konnte nicht erstellt werden. Bitte versuche es erneut.</string>
     <string name="level_up_dismiss">Ausblenden</string>
+    <string name="update_notify_title">Update verfügbar</string>
+    <string name="update_notify_text">Neue Version %1$s wurde veröffentlicht – tippe für Details.</string>
     <string name="course_step_label">Schritt %1$d</string>
     <string name="course_step_label_named">Schritt %1$d · %2$s</string>
     <string name="course_step_1_name">Erste Schritte</string>

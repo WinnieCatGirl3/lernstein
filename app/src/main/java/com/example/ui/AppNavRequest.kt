@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 object AppNavRequest {
     const val EXTRA_TARGET = "com.example.nav.TARGET"
 
-    enum class Target { STATISTICS }
+    enum class Target { STATISTICS, UPDATE }
 
     private val _pending = MutableStateFlow<Target?>(null)
     val pending: StateFlow<Target?> = _pending

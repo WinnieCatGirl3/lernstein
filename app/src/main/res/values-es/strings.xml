@@ -510,6 +510,8 @@
     <string name="level_up_failed_title">Error al subir a %1$s</string>
     <string name="level_up_failed_body">No se pudo crear el curso de %1$s. Inténtalo de nuevo.</string>
     <string name="level_up_dismiss">Ocultar</string>
+    <string name="update_notify_title">Actualización disponible</string>
+    <string name="update_notify_text">La versión %1$s ya está publicada – toca para ver los detalles.</string>
     <string name="course_step_label">Paso %1$d</string>
     <string name="course_step_label_named">Paso %1$d · %2$s</string>
     <string name="course_step_1_name">Primeros pasos</string>

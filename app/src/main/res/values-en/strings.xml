@@ -510,6 +510,8 @@
     <string name="level_up_failed_title">Upgrade to %1$s failed</string>
     <string name="level_up_failed_body">The %1$s course could not be created. Please try again.</string>
     <string name="level_up_dismiss">Dismiss</string>
+    <string name="update_notify_title">Update available</string>
+    <string name="update_notify_text">Version %1$s has been released – tap for details.</string>
     <string name="course_step_label">Step %1$d</string>
     <string name="course_step_label_named">Step %1$d · %2$s</string>
     <string name="course_step_1_name">First steps</string>
