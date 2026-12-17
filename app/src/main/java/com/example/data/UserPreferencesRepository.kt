@@ -79,6 +79,7 @@ class UserPreferencesRepository(private val context: Context) {
         val QUOTA_ALERT_ENABLED = booleanPreferencesKey("quota_alert_enabled")
         val REMINDER_HOUR = intPreferencesKey("reminder_hour")
         val REMINDER_MINUTE = intPreferencesKey("reminder_minute")
+        val LEVEL_UP_DISMISSED = stringPreferencesKey("level_up_dismissed_decks")
     }
 
     val selectedDeckId: Flow<Long?> = context.lernsteinDataStore.data.map { prefs ->
@@ -161,6 +162,27 @@ class UserPreferencesRepository(private val context: Context) {
 
     val keycloakGradeLevel: Flow<String> = context.lernsteinDataStore.data.map { prefs ->
         prefs[Keys.KEYCLOAK_GRADE_LEVEL].orEmpty()
+    }
+
+    /** Comma-separated deck ids whose level-up celebration banner was dismissed. */
+    val levelUpDismissedDeckIds: Flow<Set<Long>> = context.lernsteinDataStore.data.map { prefs ->
+        prefs[Keys.LEVEL_UP_DISMISSED]
+            .orEmpty()
+            .split(',')
+            .mapNotNull { it.trim().toLongOrNull() }
+            .toSet()
+    }
+
+    suspend fun dismissLevelUp(deckId: Long) {
+        context.lernsteinDataStore.edit { prefs ->
+            val current = prefs[Keys.LEVEL_UP_DISMISSED]
+                .orEmpty()
+                .split(',')
+                .mapNotNull { it.trim().toLongOrNull() }
+                .toMutableSet()
+            current.add(deckId)
+            prefs[Keys.LEVEL_UP_DISMISSED] = current.joinToString(",")
+        }
     }
 
     suspend fun setSelectedDeckId(deckId: Long?) {

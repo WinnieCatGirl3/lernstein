@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.ContextWrapper
+import android.content.Intent
 import android.content.res.AssetManager
 import android.content.res.Configuration
 import android.content.res.Resources
@@ -24,6 +25,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ai.configureAppCheck
 import com.example.data.UserPreferencesRepository
 import com.example.data.UserProfileConfig
+import com.example.ui.AppNavRequest
 import com.example.ui.LernsteinHomeScreen
 import com.example.ui.auth.AuthScreen
 import com.example.ui.theme.LernsteinTheme
@@ -38,6 +40,7 @@ class MainActivity : ComponentActivity() {
 
         // Configure Firebase App Check with launch intent before any UI or Firebase calls
         configureAppCheck(this, intent)
+        consumeNavTarget(intent)
 
         enableEdgeToEdge()
         setContent {
@@ -74,6 +77,24 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeNavTarget(intent)
+    }
+
+    /**
+     * Notification taps carry a one-shot navigation target. The extra is
+     * consumed immediately so configuration changes do not re-apply it.
+     */
+    private fun consumeNavTarget(intent: Intent?) {
+        val raw = intent?.getStringExtra(AppNavRequest.EXTRA_TARGET) ?: return
+        intent.removeExtra(AppNavRequest.EXTRA_TARGET)
+        runCatching { AppNavRequest.Target.valueOf(raw) }
+            .getOrNull()
+            ?.let(AppNavRequest::request)
     }
 }
 

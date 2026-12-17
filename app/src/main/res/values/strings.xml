@@ -500,4 +500,14 @@
     <string name="notification_reminder_text">Noch %1$d Minuten bis zu deinem Tagesziel – leg los!</string>
     <string name="notification_goal_reached_title">Tagesziel erreicht</string>
     <string name="notification_goal_reached_text">Du hast heute %1$d Minuten gelernt. Stark gemacht!</string>
+    <string name="stats_timer_auto_active">Automatisch aktiv · %1$s</string>
+    <string name="stats_timer_auto_idle">Automatisch (pausiert)</string>
+    <string name="level_up_generating_title">Aufstieg auf %1$s wird vorbereitet …</string>
+    <string name="level_up_generating_body">Der neue Kurs wird im Hintergrund erstellt – dein %1$s-Kurs bleibt erhalten.</string>
+    <string name="level_up_ready_title">%1$s geschafft!</string>
+    <string name="level_up_ready_body">Der Kurs für %1$s wurde automatisch erstellt – %2$s bleibt erhalten.</string>
+    <string name="level_up_new_deck">Neuen Kurs öffnen (%1$s)</string>
+    <string name="level_up_failed_title">Aufstieg auf %1$s fehlgeschlagen</string>
+    <string name="level_up_failed_body">Der Kurs für %1$s konnte nicht erstellt werden. Bitte versuche es erneut.</string>
+    <string name="level_up_dismiss">Ausblenden</string>
 </resources>

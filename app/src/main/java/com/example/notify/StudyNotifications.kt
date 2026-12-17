@@ -13,6 +13,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.ui.AppNavRequest
 import com.example.util.LocaleHelper
 
 /**
@@ -83,15 +84,16 @@ object StudyNotifications {
     }
 
     /**
-     * Tapping the notification opens (or brings to the front) the app.
-     * CLEAR_TOP + SINGLE_TOP reuses an already running instance instead of
-     * stacking a second MainActivity on top of it.
+     * Tapping the notification opens (or brings to the front) the app and
+     * navigates to the statistics view. CLEAR_TOP + SINGLE_TOP reuses an
+     * already running instance instead of stacking a second MainActivity.
      */
     private fun appPendingIntent(context: Context, requestCode: Int): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(AppNavRequest.EXTRA_TARGET, AppNavRequest.Target.STATISTICS.name)
         }
         return PendingIntent.getActivity(
             context,

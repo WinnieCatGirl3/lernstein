@@ -1,7 +1,9 @@
 package com.example.ui
 
+import android.app.Activity
 import android.app.Application
 import android.net.Uri
+import android.os.Bundle
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -24,6 +26,7 @@ import com.example.data.MainNavTab
 import com.example.data.NotificationSettingsConfig
 import com.example.data.StagedUploadItem
 import com.example.data.StudyDatabase
+import com.example.data.StudyDeckEntity
 import com.example.data.StudyRepository
 import com.example.data.StudyTimer
 import com.example.data.TeacherBrickReview
@@ -32,6 +35,7 @@ import com.example.data.UserPreferencesRepository
 import com.example.data.UserProfileConfig
 import com.example.data.UserRole
 import com.example.data.decodeStudentBrickStates
+import com.example.data.findLevelUpCandidate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
@@ -103,6 +107,23 @@ sealed interface TopicQuizUiState {
     data class Error(val message: String) : TopicQuizUiState
 }
 
+/**
+ * Automatic progression to the next CEFR level once a language course is fully
+ * mastered: the next level course is generated in the background and a
+ * celebration banner offers to open it. The finished level stays untouched.
+ */
+data class LevelUpUiState(
+    val phase: Phase,
+    val completedDeckId: Long,
+    val fromLevel: String,
+    val toLevel: String,
+    val targetLanguage: String = "",
+    val newDeckId: Long? = null,
+    val newSubject: String = ""
+) {
+    enum class Phase { GENERATING, READY, FAILED }
+}
+
 data class SubjectSummary(
     val name: String,
     val topicCount: Int,
@@ -158,6 +179,7 @@ data class LernsteinUiState(
     val helpState: HelpUiState = HelpUiState.Idle,
     val quizState: QuizUiState = QuizUiState.Idle,
     val topicQuizState: TopicQuizUiState = TopicQuizUiState.Closed,
+    val levelUpState: LevelUpUiState? = null,
     val mainNavTab: MainNavTab = MainNavTab.LEARN,
     val updateSettings: UpdateSettingsConfig = UpdateSettingsConfig(),
     val isCheckingUpdates: Boolean = false,
@@ -193,8 +215,33 @@ class LernsteinViewModel @JvmOverloads constructor(
 
     private val studyTimer = StudyTimer(database.studyDao())
 
+    private var startedActivityCount = 0
+    private val activityLifecycleCallbacks = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityStarted(activity: Activity) {
+            if (startedActivityCount == 0) studyTimer.onAppForeground()
+            startedActivityCount++
+        }
+
+        override fun onActivityStopped(activity: Activity) {
+            startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
+            if (startedActivityCount == 0) studyTimer.onAppBackground()
+        }
+
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+        override fun onActivityResumed(activity: Activity) = Unit
+        override fun onActivityPaused(activity: Activity) = Unit
+        override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+        override fun onActivityDestroyed(activity: Activity) = Unit
+    }
+
     private val _notificationSettings = MutableStateFlow(NotificationSettingsConfig())
     val notificationSettings: StateFlow<NotificationSettingsConfig> = _notificationSettings.asStateFlow()
+
+    private val _levelUpState = MutableStateFlow<LevelUpUiState?>(null)
+    val levelUpState: StateFlow<LevelUpUiState?> = _levelUpState
+    private val dismissedLevelUpDecks = mutableSetOf<Long>()
+    private var levelUpDismissalsLoaded = false
+    private var latestDecks: List<DeckWithBricks> = emptyList()
 
     val dailyStudyStats: StateFlow<List<DailyStudyStatEntity>> = database.studyDao()
         .observeRecentDailyStats(DAILY_STATS_HISTORY_DAYS)
@@ -249,6 +296,36 @@ class LernsteinViewModel @JvmOverloads constructor(
                     .onFailure { Log.w(TAG, "Notification scheduling failed: ${it.message}") }
             }
         }
+
+        // One-shot navigation requests from notification taps (open statistics).
+        viewModelScope.launch {
+            AppNavRequest.pending.collect { target ->
+                when (target) {
+                    AppNavRequest.Target.STATISTICS -> {
+                        setMainNavTab(MainNavTab.LEARN)
+                        openStatistics()
+                        AppNavRequest.consume()
+                    }
+                    null -> Unit
+                }
+            }
+        }
+
+        // Persisted level-up dismissals (kept across restarts).
+        viewModelScope.launch {
+            preferences.levelUpDismissedDeckIds.collect { ids ->
+                val firstLoad = !levelUpDismissalsLoaded
+                dismissedLevelUpDecks.addAll(ids)
+                levelUpDismissalsLoaded = true
+                if (firstLoad) {
+                    maybeTriggerLevelUp(latestDecks.ifEmpty { uiState.value.allDecks })
+                }
+            }
+        }
+
+        // Automatic study time tracking: count while the app is visible.
+        getApplication<Application>().registerActivityLifecycleCallbacks(activityLifecycleCallbacks)
+        studyTimer.onAppForeground()
     }
 
     init {
@@ -287,6 +364,10 @@ class LernsteinViewModel @JvmOverloads constructor(
                         }
                     }
                 }
+
+                // A fully mastered language course advances to the next CEFR level.
+                latestDecks = decks
+                maybeTriggerLevelUp(decks)
             }
         }
 
@@ -759,7 +840,8 @@ class LernsteinViewModel @JvmOverloads constructor(
         searchFlow,
         roleFlow,
         _mainNavTab,
-        updateFlow
+        updateFlow,
+        _levelUpState
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val rawDecks = values[0] as List<DeckWithBricks>
@@ -773,6 +855,7 @@ class LernsteinViewModel @JvmOverloads constructor(
         val roleState = values[7] as RoleState
         val mainNavTab = values[8] as MainNavTab
         val updateState = values[9] as UpdateUiState
+        val levelUpState = values[10] as LevelUpUiState?
 
         val activeLang = LocaleHelper.normalizeLanguage(roleState.profile.appLanguage)
         val localizedGeneral = LocaleHelper.getString(
@@ -868,6 +951,7 @@ class LernsteinViewModel @JvmOverloads constructor(
             helpState = transient.helpState,
             quizState = transient.quizState,
             topicQuizState = transient.topicQuizState,
+            levelUpState = levelUpState,
             mainNavTab = effectiveMainNavTab,
             updateSettings = updateState.settings,
             isCheckingUpdates = updateState.isChecking,
@@ -1303,8 +1387,141 @@ class LernsteinViewModel @JvmOverloads constructor(
         }
     }
 
-    fun toggleStudyTimer() {
-        studyTimer.toggle()
+    /** Any UI interaction keeps the automatic study time tracker alive. */
+    fun noteStudyInteraction() {
+        studyTimer.noteInteraction()
+    }
+
+    private fun maybeTriggerLevelUp(decks: List<DeckWithBricks>) {
+        if (!levelUpDismissalsLoaded) return
+        if (_levelUpState.value != null) return
+        val candidate = findLevelUpCandidate(decks, dismissedLevelUpDecks) ?: return
+        startLevelUpGeneration(candidate.first, candidate.second)
+    }
+
+    /**
+     * Generates the course for [nextLevel] in the background. The completed
+     * level deck is never modified - it stays fully intact next to the new one.
+     */
+    private fun startLevelUpGeneration(completedDeck: StudyDeckEntity, nextLevel: String) {
+        val fromLevel = completedDeck.languageLevel.trim().uppercase()
+        val targetLanguage = completedDeck.targetLanguage.trim().lowercase()
+
+        // Guard against a manually created course racing the automatic one.
+        val nextLevelExists = uiState.value.allDecks.any { other ->
+            other.deck.deckKind == "LANGUAGE" &&
+                other.deck.targetLanguage.equals(targetLanguage, ignoreCase = true) &&
+                other.deck.languageLevel.trim().equals(nextLevel, ignoreCase = true)
+        }
+        if (nextLevelExists) return
+
+        _levelUpState.value = LevelUpUiState(
+            phase = LevelUpUiState.Phase.GENERATING,
+            completedDeckId = completedDeck.id,
+            fromLevel = fromLevel,
+            toLevel = nextLevel,
+            targetLanguage = targetLanguage
+        )
+
+        viewModelScope.launch {
+            try {
+                val activeProfile = uiState.value.userProfile
+                val saved = repository.generateAndSaveLanguageCourse(
+                    targetLanguageCode = targetLanguage,
+                    cefrLevel = nextLevel,
+                    topic = "",
+                    existingSubjects = uiState.value.subjects.map { it.name },
+                    profile = activeProfile,
+                    classRoomId = null
+                )
+                syncDeckIdToCloud(saved.deckId)
+                _levelUpState.value = LevelUpUiState(
+                    phase = LevelUpUiState.Phase.READY,
+                    completedDeckId = completedDeck.id,
+                    fromLevel = fromLevel,
+                    toLevel = nextLevel,
+                    targetLanguage = targetLanguage,
+                    newDeckId = saved.deckId,
+                    newSubject = saved.subject
+                )
+                viewModelScope.launch {
+                    runCatching {
+                        repository.prefetchMissingQuizzesForDeck(
+                            deckId = saved.deckId,
+                            deckTitle = "",
+                            subject = "",
+                            profile = activeProfile
+                        )
+                    }.onFailure {
+                        Log.w(TAG, "Level-up quiz prefetch failed: ${it.message}")
+                    }
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Level-up course generation timed out", e)
+                _levelUpState.value = LevelUpUiState(
+                    phase = LevelUpUiState.Phase.FAILED,
+                    completedDeckId = completedDeck.id,
+                    fromLevel = fromLevel,
+                    toLevel = nextLevel,
+                    targetLanguage = targetLanguage
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Level-up course generation failed", e)
+                _levelUpState.value = LevelUpUiState(
+                    phase = LevelUpUiState.Phase.FAILED,
+                    completedDeckId = completedDeck.id,
+                    fromLevel = fromLevel,
+                    toLevel = nextLevel,
+                    targetLanguage = targetLanguage
+                )
+            }
+        }
+    }
+
+    fun retryLevelUp() {
+        val current = _levelUpState.value ?: return
+        if (current.phase != LevelUpUiState.Phase.FAILED) return
+        val completedDeck = uiState.value.allDecks
+            .firstOrNull { it.deck.id == current.completedDeckId }?.deck
+        _levelUpState.value = null
+        if (completedDeck != null) {
+            startLevelUpGeneration(completedDeck, current.toLevel)
+        } else {
+            maybeTriggerLevelUp(uiState.value.allDecks)
+        }
+    }
+
+    fun dismissLevelUp() {
+        val current = _levelUpState.value ?: return
+        dismissedLevelUpDecks.add(current.completedDeckId)
+        _levelUpState.value = null
+        viewModelScope.launch {
+            runCatching { preferences.dismissLevelUp(current.completedDeckId) }
+        }
+        maybeTriggerLevelUp(uiState.value.allDecks)
+    }
+
+    fun openLevelUpDeck() {
+        val current = _levelUpState.value ?: return
+        if (current.phase != LevelUpUiState.Phase.READY) return
+        val deckId = current.newDeckId ?: return
+        viewModelScope.launch {
+            preferences.setSelectedSubject(current.newSubject)
+            preferences.setSelectedDeckId(deckId)
+            _isShowingSubjectsOverview.value = false
+            _isShowingStatistics.value = false
+            _isShowingSearch.value = false
+            _isShowingClassManagement.value = false
+            _mainNavTab.value = MainNavTab.LEARN
+            _selectedBrickId.value = null
+            _helpState.value = HelpUiState.Idle
+            _quizState.value = QuizUiState.Idle
+            _topicQuizState.value = TopicQuizUiState.Closed
+            _levelUpState.value = null
+            maybeTriggerLevelUp(uiState.value.allDecks)
+        }
     }
 
     fun setGitHubRepo(repo: String) {

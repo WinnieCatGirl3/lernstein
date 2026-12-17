@@ -97,7 +97,6 @@ fun StatisticsDashboard(
     dailyStudyStats: List<DailyStudyStatEntity> = emptyList(),
     studyTimer: StudyTimerUiState = StudyTimerUiState(),
     dailyGoalSeconds: Long = NotificationSettingsConfig.DEFAULT_DAILY_GOAL_MINUTES * 60L,
-    onToggleStudyTimer: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val allBricks = remember(allDecks) { allDecks.flatMap { it.bricks } }
@@ -119,7 +118,6 @@ fun StatisticsDashboard(
                 goalSeconds = dailyGoalSeconds,
                 recentStats = dailyStudyStats,
                 timer = studyTimer,
-                onToggleTimer = onToggleStudyTimer,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 14.dp)
@@ -214,7 +212,6 @@ fun StatisticsDashboard(
                 goalSeconds = dailyGoalSeconds,
                 recentStats = dailyStudyStats,
                 timer = studyTimer,
-                onToggleTimer = onToggleStudyTimer,
                 modifier = Modifier.fillMaxWidth()
             )
         }

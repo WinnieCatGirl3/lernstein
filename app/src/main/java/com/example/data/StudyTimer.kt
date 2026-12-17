@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,14 +22,25 @@ private const val TAG = "StudyTimer"
 private const val FLUSH_EVERY_SECONDS = 30L
 
 /**
+ * Automatic tracking pauses after this long without any user interaction while
+ * the app stays in the foreground (leaving the app pauses immediately).
+ */
+private const val AUTO_IDLE_TIMEOUT_MS = 5 * 60_000L
+
+/**
  * Tracks active study time and persists it into [daily_study_stats].
  *
- * While running, one second is added to the session counter every second. Accumulated
- * seconds are flushed into Room every [FLUSH_EVERY_SECONDS] seconds (and on stop) so the
- * daily quota, statistics and history chart stay fresh without hammering the database.
+ * Tracking is fully automatic: time counts while the app is in the foreground
+ * and the user interacted within the last [AUTO_IDLE_TIMEOUT_MS] (any touch
+ * resets the idle window via [noteInteraction]). Leaving the app or going idle
+ * pauses tracking and flushes immediately - no manual start/stop needed.
  *
- * The timer also detects local midnight rollover and [onDailyGoalReached] fires exactly
- * once per day when the configured quota is first crossed.
+ * Accumulated seconds are flushed into Room every [FLUSH_EVERY_SECONDS] seconds
+ * (and on pause) so the daily quota, statistics and history chart stay fresh
+ * without hammering the database.
+ *
+ * The timer also detects local midnight rollover and [onDailyGoalReached] fires
+ * exactly once per day when the configured quota is first crossed.
  */
 class StudyTimer(
     private val dao: StudyDao,
@@ -57,6 +69,12 @@ class StudyTimer(
     private var currentDay: String = dayKey()
     private var goalReachedDay: String? = null
 
+    @Volatile
+    private var appForeground = false
+
+    @Volatile
+    private var lastInteractionAt = 0L
+
     init {
         refreshToday()
     }
@@ -79,6 +97,7 @@ class StudyTimer(
 
     fun start() {
         if (_isRunning.value) return
+        lastInteractionAt = SystemClock.elapsedRealtime()
         _isRunning.value = true
         if (tickerJob?.isActive == true) return
         tickerJob = scope.launch {
@@ -99,6 +118,24 @@ class StudyTimer(
 
     fun toggle() {
         if (_isRunning.value) stop() else start()
+    }
+
+    /** The app came to the foreground: resume automatic tracking. */
+    fun onAppForeground() {
+        appForeground = true
+        noteInteraction()
+    }
+
+    /** The app left the foreground: pause and persist immediately. */
+    fun onAppBackground() {
+        appForeground = false
+        stop()
+    }
+
+    /** Any user interaction keeps the automatic tracker alive (resets the idle window). */
+    fun noteInteraction() {
+        lastInteractionAt = SystemClock.elapsedRealtime()
+        if (appForeground) start()
     }
 
     /** Stops the timer and flushes pending seconds. Call when the owner is destroyed. */
@@ -122,6 +159,10 @@ class StudyTimer(
         _sessionSeconds.value += 1L
         if (pendingSeconds >= FLUSH_EVERY_SECONDS) {
             flush()
+        }
+        // Automatic mode: pause once the user stops interacting with the app.
+        if (SystemClock.elapsedRealtime() - lastInteractionAt > AUTO_IDLE_TIMEOUT_MS) {
+            stop()
         }
     }
 

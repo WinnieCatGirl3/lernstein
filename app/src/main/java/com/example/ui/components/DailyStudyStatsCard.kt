@@ -16,12 +16,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -73,7 +70,6 @@ fun DailyStudyStatsCard(
     goalSeconds: Long,
     recentStats: List<DailyStudyStatEntity>,
     timer: StudyTimerUiState,
-    onToggleTimer: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val goal = goalSeconds.coerceAtLeast(60L)
@@ -135,25 +131,22 @@ fun DailyStudyStatsCard(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
-                FilledTonalButton(
-                    onClick = onToggleTimer,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.testTag("study_timer_toggle_button")
-                ) {
-                    Icon(
-                        imageVector = if (timer.isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(
-                            if (timer.isRunning) R.string.stats_study_time_pause
-                            else R.string.stats_study_time_start
-                        ),
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
+                Text(
+                    text = if (timer.isRunning) {
+                        stringResource(
+                            R.string.stats_timer_auto_active,
+                            formatClock(timer.sessionSeconds)
+                        )
+                    } else {
+                        stringResource(R.string.stats_timer_auto_idle)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (timer.isRunning) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

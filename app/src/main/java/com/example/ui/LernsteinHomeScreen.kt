@@ -46,6 +46,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -82,6 +83,7 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -128,6 +130,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -604,6 +607,14 @@ fun LernsteinHomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent()
+                            viewModel.noteStudyInteraction()
+                        }
+                    }
+                }
         ) {
             val isExpandedScreen = maxWidth >= 840.dp
             val activeDeck = uiState.activeDeck
@@ -656,6 +667,16 @@ fun LernsteinHomeScreen(
                     }
                 }
 
+                val levelUp = uiState.levelUpState
+                if (levelUp != null) {
+                    LevelUpBanner(
+                        state = levelUp,
+                        onOpenDeck = viewModel::openLevelUpDeck,
+                        onRetry = viewModel::retryLevelUp,
+                        onDismiss = viewModel::dismissLevelUp
+                    )
+                }
+
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     if (uiState.isShowingStatistics) {
                         Box(
@@ -669,7 +690,6 @@ fun LernsteinHomeScreen(
                                 dailyStudyStats = dailyStudyStats,
                                 studyTimer = studyTimerState,
                                 dailyGoalSeconds = notificationSettings.dailyGoalSeconds,
-                                onToggleStudyTimer = viewModel::toggleStudyTimer,
                                 onSelectSubject = { subject -> viewModel.selectSubject(subject) },
                                 onSelectDeck = { deck ->
                                     viewModel.selectDeck(deck.deck.id, deck.deck.subject)
@@ -1527,6 +1547,128 @@ private fun AssignDeckToClassDialog(
             }
         }
     )
+}
+
+/**
+ * Celebration banner shown once a language course is fully mastered: the next
+ * CEFR level is generated in the background while the finished level stays
+ * fully intact next to the new course.
+ */
+@Composable
+private fun LevelUpBanner(
+    state: LevelUpUiState,
+    onOpenDeck: () -> Unit,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .testTag("level_up_banner")
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.tertiary
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Celebration,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onTertiary,
+                        modifier = Modifier
+                            .padding(8.dp)
+                            .size(26.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = when (state.phase) {
+                            LevelUpUiState.Phase.GENERATING ->
+                                stringResource(R.string.level_up_generating_title, state.toLevel)
+                            LevelUpUiState.Phase.READY ->
+                                stringResource(R.string.level_up_ready_title, state.fromLevel)
+                            LevelUpUiState.Phase.FAILED ->
+                                stringResource(R.string.level_up_failed_title, state.toLevel)
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                    )
+                    Text(
+                        text = when (state.phase) {
+                            LevelUpUiState.Phase.GENERATING ->
+                                stringResource(R.string.level_up_generating_body, state.fromLevel)
+                            LevelUpUiState.Phase.READY ->
+                                stringResource(R.string.level_up_ready_body, state.toLevel, state.fromLevel)
+                            LevelUpUiState.Phase.FAILED ->
+                                stringResource(R.string.level_up_failed_body, state.toLevel)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("level_up_dismiss")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.level_up_dismiss),
+                        tint = MaterialTheme.colorScheme.onTertiaryContainer
+                    )
+                }
+            }
+
+            when (state.phase) {
+                LevelUpUiState.Phase.GENERATING -> LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("level_up_progress"),
+                    color = MaterialTheme.colorScheme.tertiary
+                )
+                LevelUpUiState.Phase.READY -> Button(
+                    onClick = onOpenDeck,
+                    modifier = Modifier.testTag("level_up_open"),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.tertiary,
+                        contentColor = MaterialTheme.colorScheme.onTertiary
+                    )
+                ) {
+                    Text(stringResource(R.string.level_up_new_deck, state.toLevel))
+                }
+                LevelUpUiState.Phase.FAILED -> Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onRetry,
+                        modifier = Modifier.testTag("level_up_retry"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.tertiary,
+                            contentColor = MaterialTheme.colorScheme.onTertiary
+                        )
+                    ) {
+                        Text(stringResource(R.string.action_retry))
+                    }
+                    TextButton(onClick = onDismiss) {
+                        Text(stringResource(R.string.level_up_dismiss))
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
