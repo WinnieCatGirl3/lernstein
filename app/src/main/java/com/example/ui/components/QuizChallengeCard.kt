@@ -115,7 +115,9 @@ fun QuizChallengeCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Header Row: Type badge + Mode Switcher / Hint Button
+            // Header Row: Type badge + Hint Button. The mode switcher sits on its
+            // own row below so the two chips can never squeeze the badge label
+            // into an ellipsis.
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -147,63 +149,65 @@ fun QuizChallengeCard(
                     }
                 }
 
+                if (question.hint.isNotBlank() && question.type != QuizQuestionType.MULTIPLE_CHOICE && !isAnswered) {
+                    TextButton(
+                        onClick = { showHint = !showHint },
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("${testTagPrefix}_hint_toggle")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lightbulb,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.quiz_show_hint),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+            }
+
+            // Mode switcher for ORDER_TILES: Box-assembly vs Direct Typing
+            if (question.type == QuizQuestionType.ORDER_TILES && !isAnswered) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    // Mode toggle for ORDER_TILES: Box-assembly vs Direct Typing
-                    if (question.type == QuizQuestionType.ORDER_TILES && !isAnswered) {
-                        FilterChip(
-                            selected = !orderModeIsTyping,
-                            onClick = { orderModeIsTyping = false },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.ViewModule,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            },
-                            label = { Text(stringResource(R.string.quiz_mode_boxes), style = MaterialTheme.typography.labelSmall) },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("${testTagPrefix}_mode_boxes")
-                        )
-                        FilterChip(
-                            selected = orderModeIsTyping,
-                            onClick = { orderModeIsTyping = true },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Keyboard,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            },
-                            label = { Text(stringResource(R.string.quiz_mode_typing), style = MaterialTheme.typography.labelSmall) },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("${testTagPrefix}_mode_typing")
-                        )
-                    }
-
-                    if (question.hint.isNotBlank() && question.type != QuizQuestionType.MULTIPLE_CHOICE && !isAnswered) {
-                        TextButton(
-                            onClick = { showHint = !showHint },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("${testTagPrefix}_hint_toggle")
-                        ) {
+                    FilterChip(
+                        selected = !orderModeIsTyping,
+                        onClick = { orderModeIsTyping = false },
+                        leadingIcon = {
                             Icon(
-                                imageVector = Icons.Rounded.Lightbulb,
+                                imageVector = Icons.Rounded.ViewModule,
                                 contentDescription = null,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(14.dp)
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = stringResource(R.string.quiz_show_hint),
-                                style = MaterialTheme.typography.labelSmall
+                        },
+                        label = { Text(stringResource(R.string.quiz_mode_boxes), style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("${testTagPrefix}_mode_boxes")
+                    )
+                    FilterChip(
+                        selected = orderModeIsTyping,
+                        onClick = { orderModeIsTyping = true },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Keyboard,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp)
                             )
-                        }
-                    }
+                        },
+                        label = { Text(stringResource(R.string.quiz_mode_typing), style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("${testTagPrefix}_mode_typing")
+                    )
                 }
             }
 

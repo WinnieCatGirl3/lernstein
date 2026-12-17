@@ -453,7 +453,7 @@
     <string name="quiz_show_hint">Tipp</string>
     <string name="quiz_order_placeholder">Tippe unten auf die Bausteine in der richtigen Reihenfolge.</string>
     <string name="quiz_order_clear">Leeren</string>
-    <string name="quiz_check_answer">Antwort prüfen</string>
+    <string name="quiz_check_answer">Prüfen</string>
     <string name="quiz_typed_placeholder">Antwort eingeben…</string>
     <string name="help_section_example">Praxis-Beispiel</string>
     <string name="help_section_pitfall">Häufige Stolperfalle</string>

@@ -453,7 +453,7 @@
     <string name="quiz_show_hint">Hint</string>
     <string name="quiz_order_placeholder">Tap the tiles below in the correct order.</string>
     <string name="quiz_order_clear">Clear</string>
-    <string name="quiz_check_answer">Check answer</string>
+    <string name="quiz_check_answer">Check</string>
     <string name="quiz_typed_placeholder">Type your answer…</string>
     <string name="help_section_example">Worked example</string>
     <string name="help_section_pitfall">Common pitfall</string>
