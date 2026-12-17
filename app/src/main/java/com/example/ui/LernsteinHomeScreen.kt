@@ -151,6 +151,7 @@ import com.example.update.AppUpdateInfo
 import com.example.update.GitHubUpdateChecker
 import com.example.data.BrickLayoutMode
 import com.example.data.BrickStatus
+import com.example.data.CefrLevels
 import com.example.data.BrickType
 import com.example.data.ClassRoomWithDetails
 import com.example.data.DeckWithBricks
@@ -1597,11 +1598,11 @@ private fun LevelUpBanner(
                     Text(
                         text = when (state.phase) {
                             LevelUpUiState.Phase.GENERATING ->
-                                stringResource(R.string.level_up_generating_title, state.toLevel)
+                                stringResource(R.string.level_up_generating_title, courseLevelName(state.toLevel))
                             LevelUpUiState.Phase.READY ->
-                                stringResource(R.string.level_up_ready_title, state.fromLevel)
+                                stringResource(R.string.level_up_ready_title, courseLevelName(state.fromLevel))
                             LevelUpUiState.Phase.FAILED ->
-                                stringResource(R.string.level_up_failed_title, state.toLevel)
+                                stringResource(R.string.level_up_failed_title, courseLevelName(state.toLevel))
                         },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
@@ -1610,11 +1611,15 @@ private fun LevelUpBanner(
                     Text(
                         text = when (state.phase) {
                             LevelUpUiState.Phase.GENERATING ->
-                                stringResource(R.string.level_up_generating_body, state.fromLevel)
+                                stringResource(R.string.level_up_generating_body, courseLevelName(state.fromLevel))
                             LevelUpUiState.Phase.READY ->
-                                stringResource(R.string.level_up_ready_body, state.toLevel, state.fromLevel)
+                                stringResource(
+                                    R.string.level_up_ready_body,
+                                    courseLevelName(state.toLevel),
+                                    courseLevelName(state.fromLevel)
+                                )
                             LevelUpUiState.Phase.FAILED ->
-                                stringResource(R.string.level_up_failed_body, state.toLevel)
+                                stringResource(R.string.level_up_failed_body, courseLevelName(state.toLevel))
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onTertiaryContainer
@@ -1647,7 +1652,7 @@ private fun LevelUpBanner(
                         contentColor = MaterialTheme.colorScheme.onTertiary
                     )
                 ) {
-                    Text(stringResource(R.string.level_up_new_deck, state.toLevel))
+                    Text(stringResource(R.string.level_up_new_deck))
                 }
                 LevelUpUiState.Phase.FAILED -> Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -2005,9 +2010,9 @@ private fun DeckProgressHeader(
                     val subjectTagText = if (deck.isLanguageDeck) {
                         buildString {
                             append(deck.targetLanguage.uppercase())
-                            if (deck.languageLevel.isNotBlank()) {
+                            if (CefrLevels.stepOf(deck.languageLevel) > 0) {
                                 append(" · ")
-                                append(deck.languageLevel.uppercase())
+                                append(courseStepLabel(deck.languageLevel).uppercase())
                             }
                             append(" · ")
                             append(deck.subject.uppercase())
@@ -2566,9 +2571,9 @@ private fun LanguageHubView(
                                 Text(
                                     text = buildString {
                                         append(targetLanguageLabel(deckItem.deck.targetLanguage))
-                                        if (deckItem.deck.languageLevel.isNotBlank()) {
+                                        if (CefrLevels.stepOf(deckItem.deck.languageLevel) > 0) {
                                             append(" · ")
-                                            append(deckItem.deck.languageLevel.uppercase())
+                                            append(courseStepLabel(deckItem.deck.languageLevel))
                                         }
                                     },
                                     style = MaterialTheme.typography.labelSmall,

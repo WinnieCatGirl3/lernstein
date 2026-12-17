@@ -40,7 +40,23 @@ class CefrLevelsTest {
         assertEquals("A2", CefrLevels.next("a1"))
         assertEquals("B1", CefrLevels.next("A2"))
         assertEquals("C1", CefrLevels.next("B2"))
-        assertNull(CefrLevels.next("C1"))
+        assertEquals("C2", CefrLevels.next("C1"))
+    }
+
+    @Test
+    fun progressionContinuesBeyondCefr() {
+        assertEquals("S8", CefrLevels.next("C2"))
+        assertEquals("S9", CefrLevels.next("S8"))
+        assertEquals(8, CefrLevels.stepOf("S8"))
+        assertEquals("S10", CefrLevels.codeForStep(10))
+    }
+
+    @Test
+    fun aiLevelClampsSyntheticStepsToC2() {
+        assertEquals("A0", CefrLevels.aiLevel("A0"))
+        assertEquals("C2", CefrLevels.aiLevel("C2"))
+        assertEquals("C2", CefrLevels.aiLevel("S8"))
+        assertEquals("A0", CefrLevels.aiLevel(""))
     }
 
     @Test
@@ -96,8 +112,9 @@ class CefrLevelsTest {
     }
 
     @Test
-    fun languageWithoutNextLevelHasNoCandidate() {
-        val decks = listOf(deck(id = 1, level = "C1"))
-        assertNull(findLevelUpCandidate(decks, emptySet()))
+    fun completedHighestCefrCourseAdvancesToC2() {
+        val candidate = findLevelUpCandidate(listOf(deck(id = 1, level = "C1")), emptySet())
+        assertEquals("C1", candidate?.first?.languageLevel)
+        assertEquals("C2", candidate?.second)
     }
 }

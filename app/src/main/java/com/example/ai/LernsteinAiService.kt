@@ -3,6 +3,7 @@ package com.example.ai
 import android.graphics.Bitmap
 import android.util.Log
 import com.example.data.BrickType
+import com.example.data.CefrLevels
 import com.example.data.LearningFocusMode
 import com.example.data.UploadMaterialKind
 import com.example.data.UserProfileConfig
@@ -526,7 +527,8 @@ Respond exclusively in the defined JSON schema, strictly in $langName.
             val uiLangName = languageNameFor(langCode)
             val canDoPrefix = canDoPrefixFor(langCode)
             val targetLangName = languageNameFor(targetLanguageCode)
-            val cleanLevel = cefrLevel.trim().uppercase().ifBlank { "A0" }
+            // Steps beyond C2 (S8, S9, ...) are generated at C2 difficulty.
+            val cleanLevel = CefrLevels.aiLevel(cefrLevel)
             val isAbsoluteBeginner = cleanLevel == "A0"
             val defaultFocus = if (isAbsoluteBeginner) {
                 "First steps from zero: pronunciation, greetings, essential words & simple sentences"

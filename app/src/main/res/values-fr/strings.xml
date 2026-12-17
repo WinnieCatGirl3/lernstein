@@ -407,7 +407,7 @@
     <string name="language_course_chip">Cours de langue</string>
     <string name="language_course_cta">Démarrer un cours de langue IA</string>
     <string name="language_target_label">Langue cible</string>
-    <string name="language_level_label">Niveau (CECRL)</string>
+    <string name="language_level_label">Étape du cours</string>
     <string name="language_focus_label">Priorité</string>
     <string name="language_focus_daily">Quotidien &amp; Voyage</string>
     <string name="language_focus_vocab">Vocabulaire clé</string>
@@ -448,7 +448,7 @@
     <string name="empty_state_language_title">Démarre ton premier cours de langue</string>
     <string name="empty_state_language_subtitle">Aucun prérequis : commence au niveau A0 sur un parcours guidé avec prononciation et quiz.</string>
     <string name="quiz_type_multiple_choice">Choix multiple</string>
-    <string name="quiz_type_order_tiles">Ordre &amp; construction</string>
+    <string name="quiz_type_order_tiles">Ordre</string>
     <string name="quiz_type_typed_answer">Saisie libre</string>
     <string name="quiz_show_hint">Indice</string>
     <string name="quiz_order_placeholder">Touche les éléments ci-dessous dans le bon ordre.</string>
@@ -506,8 +506,17 @@
     <string name="level_up_generating_body">Le nouveau cours est créé en arrière-plan – votre cours %1$s reste intact.</string>
     <string name="level_up_ready_title">%1$s terminé !</string>
     <string name="level_up_ready_body">Le cours de %1$s a été créé automatiquement – %2$s reste intact.</string>
-    <string name="level_up_new_deck">Ouvrir le nouveau cours (%1$s)</string>
+    <string name="level_up_new_deck">Ouvrir le nouveau cours</string>
     <string name="level_up_failed_title">Échec de la montée vers %1$s</string>
     <string name="level_up_failed_body">Le cours de %1$s n\'a pas pu être créé. Veuillez réessayer.</string>
     <string name="level_up_dismiss">Masquer</string>
+    <string name="course_step_label">Étape %1$d</string>
+    <string name="course_step_label_named">Étape %1$d · %2$s</string>
+    <string name="course_step_1_name">Premiers pas</string>
+    <string name="course_step_2_name">Vie quotidienne &amp; conversations</string>
+    <string name="course_step_3_name">Se débrouiller</string>
+    <string name="course_step_4_name">Parler librement</string>
+    <string name="course_step_5_name">Confiant et fluide</string>
+    <string name="course_step_6_name">Avancé</string>
+    <string name="course_step_7_name">Maîtrise</string>
 </resources>

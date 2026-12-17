@@ -407,7 +407,7 @@
     <string name="language_course_chip">Sprachkurs</string>
     <string name="language_course_cta">Sprachkurs mit KI starten</string>
     <string name="language_target_label">Zielsprache</string>
-    <string name="language_level_label">Sprachniveau (GER)</string>
+    <string name="language_level_label">Kursstufe</string>
     <string name="language_focus_label">Schwerpunkt</string>
     <string name="language_focus_daily">Alltag &amp; Reise</string>
     <string name="language_focus_vocab">Grundwortschatz</string>
@@ -448,7 +448,7 @@
     <string name="empty_state_language_title">Starte deinen ersten Sprachkurs</string>
     <string name="empty_state_language_subtitle">Du brauchst keine Vorkenntnisse: Beginne bei A0 auf einem geführten Lernpfad mit Aussprache und Quiz.</string>
     <string name="quiz_type_multiple_choice">Auswahl-Check</string>
-    <string name="quiz_type_order_tiles">Reihenfolge &amp; Satzbau</string>
+    <string name="quiz_type_order_tiles">Reihenfolge</string>
     <string name="quiz_type_typed_answer">Freie Eingabe</string>
     <string name="quiz_show_hint">Tipp</string>
     <string name="quiz_order_placeholder">Tippe unten auf die Bausteine in der richtigen Reihenfolge.</string>
@@ -506,8 +506,17 @@
     <string name="level_up_generating_body">Der neue Kurs wird im Hintergrund erstellt – dein %1$s-Kurs bleibt erhalten.</string>
     <string name="level_up_ready_title">%1$s geschafft!</string>
     <string name="level_up_ready_body">Der Kurs für %1$s wurde automatisch erstellt – %2$s bleibt erhalten.</string>
-    <string name="level_up_new_deck">Neuen Kurs öffnen (%1$s)</string>
+    <string name="level_up_new_deck">Neuen Kurs öffnen</string>
     <string name="level_up_failed_title">Aufstieg auf %1$s fehlgeschlagen</string>
     <string name="level_up_failed_body">Der Kurs für %1$s konnte nicht erstellt werden. Bitte versuche es erneut.</string>
     <string name="level_up_dismiss">Ausblenden</string>
+    <string name="course_step_label">Schritt %1$d</string>
+    <string name="course_step_label_named">Schritt %1$d · %2$s</string>
+    <string name="course_step_1_name">Erste Schritte</string>
+    <string name="course_step_2_name">Alltag &amp; Gespräche</string>
+    <string name="course_step_3_name">Sicher unterwegs</string>
+    <string name="course_step_4_name">Frei sprechen</string>
+    <string name="course_step_5_name">Sicher &amp; fließend</string>
+    <string name="course_step_6_name">Fortgeschritten</string>
+    <string name="course_step_7_name">Meisterschaft</string>
 </resources>

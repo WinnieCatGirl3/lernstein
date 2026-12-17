@@ -87,6 +87,7 @@ import com.example.ai.BrickHelpContent
 import com.example.ai.BrickQuizSet
 import com.example.data.BrickStatus
 import com.example.data.BrickType
+import com.example.data.CefrLevels
 import com.example.data.ClassRoomWithDetails
 import com.example.data.LearningBrickEntity
 import com.example.data.TeacherBrickReview
@@ -94,6 +95,7 @@ import com.example.data.decodeStudentBrickStates
 import com.example.data.resolveStudentBrickState
 import com.example.ui.HelpUiState
 import com.example.ui.QuizUiState
+import com.example.ui.courseStepLabel
 import com.example.ui.theme.LocalBrickColors
 import com.example.util.LocaleHelper
 
@@ -1098,9 +1100,9 @@ private fun LanguageFocusCard(
                         )
                         val badgeLabel = buildString {
                             if (targetLanguage.isNotBlank()) append(targetLanguage.uppercase())
-                            if (languageLevel.isNotBlank()) {
+                            if (CefrLevels.stepOf(languageLevel) > 0) {
                                 if (isNotEmpty()) append(" · ")
-                                append(languageLevel.uppercase())
+                                append(courseStepLabel(languageLevel).uppercase())
                             }
                         }.ifBlank { stringResource(R.string.language_course_chip) }
                         Text(

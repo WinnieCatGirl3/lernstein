@@ -31,7 +31,10 @@ object NotificationScheduler {
             .build()
         workManager.enqueueUniquePeriodicWork(
             UNIQUE_WORK_NAME,
-            ExistingPeriodicWorkPolicy.UPDATE,
+            // CANCEL_AND_REENQUEUE instead of UPDATE: UPDATE preserves the existing
+            // run cycle, so a changed reminder time would only take effect after the
+            // next run. Re-enqueueing recalculates the initial delay from the new time.
+            ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE,
             request
         )
     }

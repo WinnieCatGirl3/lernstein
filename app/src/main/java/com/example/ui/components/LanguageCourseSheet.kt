@@ -43,9 +43,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.CefrLevels
+import com.example.ui.courseLevelLabel
 import com.example.util.LocaleHelper
 
-private val cefrLevels = listOf("A0", "A1", "A2", "B1", "B2", "C1")
+/** Step codes offered for manual creation - the first ten course steps. */
+private val courseSteps = CefrLevels.manualChoices()
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -157,14 +160,12 @@ fun LanguageCourseSheetContent(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                items(cefrLevels) { level ->
+                items(courseSteps) { level ->
                     FilterChip(
                         selected = selectedLevel == level,
                         onClick = { selectedLevel = level },
                         label = {
-                            Text(
-                                if (level == "A0") stringResource(R.string.language_level_a0_chip) else level
-                            )
+                            Text(courseLevelLabel(level))
                         },
                         modifier = Modifier.testTag("lang_course_level_$level")
                     )

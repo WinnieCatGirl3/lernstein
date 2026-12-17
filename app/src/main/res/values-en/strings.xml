@@ -407,7 +407,7 @@
     <string name="language_course_chip">Language course</string>
     <string name="language_course_cta">Start AI language course</string>
     <string name="language_target_label">Target language</string>
-    <string name="language_level_label">Proficiency level (CEFR)</string>
+    <string name="language_level_label">Course step</string>
     <string name="language_focus_label">Focus</string>
     <string name="language_focus_daily">Daily &amp; Travel</string>
     <string name="language_focus_vocab">Core Vocabulary</string>
@@ -506,8 +506,17 @@
     <string name="level_up_generating_body">The new course is being created in the background – your %1$s course stays untouched.</string>
     <string name="level_up_ready_title">%1$s complete!</string>
     <string name="level_up_ready_body">The %1$s course was created automatically – %2$s stays untouched.</string>
-    <string name="level_up_new_deck">Open new course (%1$s)</string>
+    <string name="level_up_new_deck">Open new course</string>
     <string name="level_up_failed_title">Upgrade to %1$s failed</string>
     <string name="level_up_failed_body">The %1$s course could not be created. Please try again.</string>
     <string name="level_up_dismiss">Dismiss</string>
+    <string name="course_step_label">Step %1$d</string>
+    <string name="course_step_label_named">Step %1$d · %2$s</string>
+    <string name="course_step_1_name">First steps</string>
+    <string name="course_step_2_name">Daily life &amp; chat</string>
+    <string name="course_step_3_name">Getting around</string>
+    <string name="course_step_4_name">Speaking freely</string>
+    <string name="course_step_5_name">Confident &amp; fluent</string>
+    <string name="course_step_6_name">Advanced</string>
+    <string name="course_step_7_name">Mastery</string>
 </resources>

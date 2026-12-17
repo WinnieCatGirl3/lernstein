@@ -1,16 +1,53 @@
 package com.example.data
 
 /**
- * CEFR levels offered for generated language courses, in ascending order.
- * Shared by the course creation sheet and the automatic level progression.
+ * Internal level codes for generated language courses, in ascending order.
+ *
+ * The first steps use CEFR codes (A0..C2) so the AI keeps generating
+ * difficulty-appropriate content. Progression never stops: steps beyond the
+ * table use synthetic codes "S8", "S9", ... that map back to C2 for the AI.
+ *
+ * Display uses friendly localized step labels ("Schritt 1 · Erste Schritte"),
+ * see com.example.ui.courseLevelLabel - codes stay internal.
  */
 object CefrLevels {
-    val ALL = listOf("A0", "A1", "A2", "B1", "B2", "C1")
+    /** Internal codes for steps 1..7, in ascending order. */
+    val BASE = listOf("A0", "A1", "A2", "B1", "B2", "C1", "C2")
 
-    /** The level above [level], or null for the highest or an unknown level. */
+    /** Codes offered for manual course creation (the first ten steps). */
+    fun manualChoices(): List<String> = (1..10).map { codeForStep(it) }
+
+    /** Internal code for the given 1-based step; steps beyond [BASE] use S8, S9, ... */
+    fun codeForStep(step: Int): String = when {
+        step < 1 -> ""
+        step <= BASE.size -> BASE[step - 1]
+        else -> "S$step"
+    }
+
+    /** 1-based step number for an internal code, or 0 if blank/unknown. */
+    fun stepOf(code: String): Int {
+        val trimmed = code.trim().uppercase()
+        BASE.indexOf(trimmed).let { if (it >= 0) return it + 1 }
+        if (trimmed.startsWith("S")) {
+            return trimmed.removePrefix("S").toIntOrNull()?.takeIf { it > BASE.size } ?: 0
+        }
+        return 0
+    }
+
+    /** The next step's code - endless progression; null for blank/unknown levels. */
     fun next(level: String): String? {
-        val index = ALL.indexOf(level.trim().uppercase())
-        return if (index >= 0 && index < ALL.lastIndex) ALL[index + 1] else null
+        val step = stepOf(level)
+        return if (step > 0) codeForStep(step + 1) else null
+    }
+
+    /** CEFR level handed to the AI; steps beyond C2 are generated as C2. */
+    fun aiLevel(code: String): String {
+        val step = stepOf(code)
+        return when {
+            step <= 0 -> "A0"
+            step <= BASE.size -> BASE[step - 1]
+            else -> "C2"
+        }
     }
 }
 
