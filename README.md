@@ -48,7 +48,7 @@ learning flow stays reliable even when the AI does not.
 
 ### App maintenance
 - **In-app update check** — compares the installed version against the latest
-  GitHub Release, shows an update dialog and, in the background (every 6 hours),
+  GitHub Release, shows an update dialog and, in the background (hourly),
   posts a single notification per new release.
 - **Fully localized UI** — German, English, French and Spanish, switchable
   in-app (notifications follow the chosen language, not the system locale).

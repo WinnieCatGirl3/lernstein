@@ -10,13 +10,14 @@ import java.util.concurrent.TimeUnit
 /**
  * Keeps the periodic [UpdateCheckWorker] in sync with the update settings:
  * cancelled when automatic checks are disabled or no repository is configured,
- * otherwise kept running on a fixed 6-hour cycle. The worker reads repo and
- * language from preferences at runtime, so the request itself never changes
- * and KEEP preserves the cycle across app launches.
+ * otherwise kept running on a fixed hourly cycle (WorkManager's floor for
+ * periodic work is 15 minutes). The worker reads repo and language from
+ * preferences at runtime. UPDATE keeps an already scheduled cycle untouched
+ * while replacing it as soon as the interval itself changes.
  */
 object UpdateCheckScheduler {
     const val UNIQUE_WORK_NAME = "github_update_check"
-    private const val INTERVAL_HOURS = 6L
+    private const val INTERVAL_MINUTES = 60L
     private const val INITIAL_DELAY_MINUTES = 10L
 
     fun sync(context: Context, settings: UpdateSettingsConfig) {
@@ -25,12 +26,12 @@ object UpdateCheckScheduler {
             workManager.cancelUniqueWork(UNIQUE_WORK_NAME)
             return
         }
-        val request = PeriodicWorkRequestBuilder<UpdateCheckWorker>(INTERVAL_HOURS, TimeUnit.HOURS)
+        val request = PeriodicWorkRequestBuilder<UpdateCheckWorker>(INTERVAL_MINUTES, TimeUnit.MINUTES)
             .setInitialDelay(INITIAL_DELAY_MINUTES, TimeUnit.MINUTES)
             .build()
         workManager.enqueueUniquePeriodicWork(
             UNIQUE_WORK_NAME,
-            ExistingPeriodicWorkPolicy.KEEP,
+            ExistingPeriodicWorkPolicy.UPDATE,
             request
         )
     }
