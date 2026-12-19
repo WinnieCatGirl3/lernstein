@@ -186,6 +186,15 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
+    /**
+     * Uid of the last signed-in user. Background workers (e.g. the daily
+     * reminder) use it to open the right per-user database when Firebase has
+     * not restored the auth state yet.
+     */
+    val lastUserId: Flow<String> = context.lernsteinDataStore.data.map { prefs ->
+        prefs[Keys.LAST_USER_ID].orEmpty()
+    }
+
     /** Release tag for which an update notification was already shown. */
     val updateNotifiedTag: Flow<String> = context.lernsteinDataStore.data.map { prefs ->
         prefs[Keys.UPDATE_NOTIFIED_TAG].orEmpty()

@@ -19,6 +19,7 @@ import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
@@ -26,11 +27,19 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.tasks.await
 import org.json.JSONArray
 import org.json.JSONObject
 
 private const val TAG = "FirestoreRepository"
+
+/** First re-subscribe delay after a listener error; grows up to [RETRY_MAX_DELAY_MS]. */
+private const val RETRY_BASE_DELAY_MS = 5_000L
+private const val RETRY_MAX_DELAY_MS = 60_000L
+
+/** How often a failing listener is re-subscribed before it is left idle. */
+private const val MAX_LISTENER_RETRIES = 10L
 
 enum class OperationType(val value: String) {
     CREATE("create"),
@@ -76,6 +85,31 @@ fun handleFirestoreError(exception: Throwable, operationType: OperationType, pat
     Log.e("FirestoreError", "Firestore Error: $jsonString")
     return jsonString
 }
+
+/**
+ * Re-subscribes a listener after an error instead of emitting a placeholder
+ * value. An error must never be reported as "no data": consumers treat an
+ * empty list as authoritative and delete every local classroom/student that is
+ * not in the (wrongly empty) remote list, and a `null` profile is mistaken for
+ * a missing one and can overwrite the stored role. After [MAX_LISTENER_RETRIES]
+ * failed attempts the flow simply stays silent - the next auth change or app
+ * restart re-subscribes it.
+ */
+private fun <T> Flow<T>.retryOnFirestoreError(operationType: OperationType, path: String): Flow<T> =
+    retryWhen { cause, attempt ->
+        if (cause is CancellationException) throw cause
+        handleFirestoreError(cause, operationType, path)
+        if (attempt >= MAX_LISTENER_RETRIES) {
+            false
+        } else {
+            delay((RETRY_BASE_DELAY_MS * (attempt + 1)).coerceAtMost(RETRY_MAX_DELAY_MS))
+            true
+        }
+    }.catch { cause ->
+        // Retries exhausted (or the predicate declined): stay silent instead of
+        // propagating - the collector would otherwise die with the exception.
+        if (cause is CancellationException) throw cause
+    }
 
 @Keep
 @IgnoreExtraProperties
@@ -296,11 +330,6 @@ class FirestoreRepository(
                                             )
                                         }.sortedBy { it.studentName.lowercase() }
                                     }
-                                    .catch { e ->
-                                        if (e is CancellationException) throw e
-                                        handleFirestoreError(e, OperationType.LIST, "classrooms/$classDocId/studentProgress")
-                                        emit(emptyList())
-                                    }
 
                                 val decksFlow = classRef.collection("sharedDecks")
                                     .snapshots()
@@ -311,11 +340,6 @@ class FirestoreRepository(
                                                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                                             )
                                         }.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
-                                    }
-                                    .catch { e ->
-                                        if (e is CancellationException) throw e
-                                        handleFirestoreError(e, OperationType.LIST, "classrooms/$classDocId/sharedDecks")
-                                        emit(emptyList())
                                     }
 
                                 combine(studentsFlow, decksFlow) { students, sharedDecks ->
@@ -329,11 +353,7 @@ class FirestoreRepository(
                             combine(perClassFlows) { array -> array.toList() }
                         }
                     }
-                    .catch { e ->
-                        if (e is CancellationException) throw e
-                        handleFirestoreError(e, OperationType.LIST, "classrooms")
-                        emit(emptyList())
-                    }
+                    .retryOnFirestoreError(OperationType.LIST, "classrooms")
             }
         }
     }
@@ -377,11 +397,6 @@ class FirestoreRepository(
                                             )
                                         }
                                     }
-                                    .catch { e ->
-                                        if (e is CancellationException) throw e
-                                        handleFirestoreError(e, OperationType.GET, "classrooms/$classDocId/studentProgress/$uid")
-                                        emit(null)
-                                    }
 
                                 val sharedDecksFlow = classRef.collection("sharedDecks")
                                     .snapshots()
@@ -392,11 +407,6 @@ class FirestoreRepository(
                                                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                                             )
                                         }.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
-                                    }
-                                    .catch { e ->
-                                        if (e is CancellationException) throw e
-                                        handleFirestoreError(e, OperationType.LIST, "classrooms/$classDocId/sharedDecks")
-                                        emit(emptyList())
                                     }
 
                                 combine(progressFlow, sharedDecksFlow) { myProgress, sharedDecks ->
@@ -410,11 +420,7 @@ class FirestoreRepository(
                             combine(perClassFlows) { array -> array.toList() }
                         }
                     }
-                    .catch { e ->
-                        if (e is CancellationException) throw e
-                        handleFirestoreError(e, OperationType.LIST, "classrooms")
-                        emit(emptyList())
-                    }
+                    .retryOnFirestoreError(OperationType.LIST, "classrooms")
             }
         }
     }
@@ -437,11 +443,7 @@ class FirestoreRepository(
                             )
                         }
                     }
-                    .catch { e ->
-                        if (e is CancellationException) throw e
-                        handleFirestoreError(e, OperationType.GET, "users/$uid")
-                        emit(null)
-                    }
+                    .retryOnFirestoreError(OperationType.GET, "users/$uid")
             }
         }
     }

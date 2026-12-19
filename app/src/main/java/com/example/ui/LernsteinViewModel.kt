@@ -2419,6 +2419,12 @@ class LernsteinViewModel @JvmOverloads constructor(
     }
 
     override fun onCleared() {
+        // The callbacks are registered on the process-wide Application and would
+        // otherwise keep this ViewModel (and its database/repository/timer)
+        // alive forever - and restart study tracking after shutdown().
+        runCatching {
+            getApplication<Application>().unregisterActivityLifecycleCallbacks(activityLifecycleCallbacks)
+        }
         studyTimer.shutdown()
         super.onCleared()
     }

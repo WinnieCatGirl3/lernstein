@@ -88,7 +88,7 @@ object StudyNotifications {
      * Announces a newer release found by the background update check.
      * Returns true when the notification was actually posted - callers use this
      * to remember the announced version and avoid duplicate announcements.
-     * Tapping opens the app (which then shows the in-app update dialog).
+     * Tapping runs the in-app update check, which then shows the update dialog.
      */
     fun showUpdateAvailable(context: Context, appLanguage: String, version: String): Boolean =
         notify(
@@ -97,7 +97,7 @@ object StudyNotifications {
             icon = android.R.drawable.stat_sys_download,
             title = LocaleHelper.getString(context, appLanguage, R.string.update_notify_title),
             text = LocaleHelper.getString(context, appLanguage, R.string.update_notify_text, version),
-            navTarget = null
+            navTarget = AppNavRequest.Target.UPDATE
         )
 
     /**

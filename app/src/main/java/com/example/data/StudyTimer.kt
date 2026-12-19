@@ -11,9 +11,12 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -68,6 +71,9 @@ class StudyTimer(
     private var pendingSeconds = 0L
     private var currentDay: String = dayKey()
     private var goalReachedDay: String? = null
+
+    /** Serializes [flush] so concurrent callers cannot count the same seconds twice. */
+    private val flushMutex = Mutex()
 
     @Volatile
     private var appForeground = false
@@ -138,9 +144,19 @@ class StudyTimer(
         if (appForeground) start()
     }
 
-    /** Stops the timer and flushes pending seconds. Call when the owner is destroyed. */
+    /**
+     * Stops the timer, flushes pending seconds and releases the coroutine
+     * scope. Call when the owner is destroyed so no ticker or flush job can
+     * outlive it.
+     */
     fun shutdown() {
         stop()
+        // stop() flushes asynchronously; cancel only after that flush had its
+        // chance so the last seconds are not lost.
+        scope.launch {
+            flush()
+            scope.cancel()
+        }
     }
 
     private suspend fun tick() {
@@ -167,19 +183,21 @@ class StudyTimer(
     }
 
     private suspend fun flush(): Unit = withContext(NonCancellable) {
-        val seconds = pendingSeconds
-        if (seconds <= 0L) return@withContext
-        pendingSeconds = 0L
-        val day = currentDay
-        runCatching {
-            val total = dao.addStudySeconds(day, seconds)
-            _todaySeconds.value = total
-            val goal = dailyGoalSeconds
-            if (goal > 0 && total >= goal && goalReachedDay != day) {
-                goalReachedDay = day
-                onDailyGoalReached?.invoke(day, total)
-            }
-        }.onFailure { Log.w(TAG, "Failed to persist study time: ${it.message}") }
+        flushMutex.withLock {
+            val seconds = pendingSeconds
+            if (seconds <= 0L) return@withContext
+            pendingSeconds = 0L
+            val day = currentDay
+            runCatching {
+                val total = dao.addStudySeconds(day, seconds)
+                _todaySeconds.value = total
+                val goal = dailyGoalSeconds
+                if (goal > 0 && total >= goal && goalReachedDay != day) {
+                    goalReachedDay = day
+                    onDailyGoalReached?.invoke(day, total)
+                }
+            }.onFailure { Log.w(TAG, "Failed to persist study time: ${it.message}") }
+        }
     }
 
     companion object {

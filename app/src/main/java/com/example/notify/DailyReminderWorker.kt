@@ -28,7 +28,12 @@ class DailyReminderWorker(
             if (!settings.notificationsEnabled) return Result.success()
 
             val appLanguage = preferences.userProfile.first().appLanguage
-            val uid = Firebase.auth.currentUser?.uid.orEmpty()
+            // Prefer the signed-in user, but fall back to the last known session:
+            // after a restart Firebase may not have restored the auth state yet,
+            // and the per-user database (not the shared one) holds the stats.
+            val uid = Firebase.auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+                ?: preferences.lastUserId.first().takeIf { it.isNotBlank() }
+                ?: return Result.success()
             val dao = StudyDatabase.getInstance(context, uid).studyDao()
 
             val day = StudyTimer.dayKey()
