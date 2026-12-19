@@ -57,7 +57,9 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.DeckWithBricks
 import com.example.data.StagedUploadItem
+import com.example.data.CefrLevels
 import com.example.data.UploadMaterialKind
+import com.example.ui.courseLevelLabel
 import com.example.util.LocaleHelper
 
 @Composable
@@ -75,6 +77,8 @@ fun UploadSourceSheetContent(
     onClearTargetClassRoom: (() -> Unit)? = null,
     selectedTargetLanguage: String? = null,
     onSelectTargetLanguage: ((String?) -> Unit)? = null,
+    selectedTargetLevel: String? = null,
+    onSelectTargetLevel: ((String?) -> Unit)? = null,
     onOpenLanguageCourse: (() -> Unit)? = null,
     onCameraClick: () -> Unit,
     onGalleryClick: () -> Unit,
@@ -441,6 +445,30 @@ fun UploadSourceSheetContent(
                                 label = { Text(targetLanguageLabel(code)) },
                                 modifier = Modifier.testTag("upload_target_lang_$code")
                             )
+                        }
+                    }
+
+                    // Course step for the language deck. Without a level the
+                    // deck would be skipped by the CEFR step UI and could never
+                    // trigger an automatic level-up (see CefrLevels).
+                    val levelSelector = onSelectTargetLevel
+                    if (!selectedTargetLanguage.isNullOrBlank() && levelSelector != null) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = stringResource(R.string.language_level_label),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(CefrLevels.manualChoices()) { level ->
+                                    FilterChip(
+                                        selected = selectedTargetLevel == level,
+                                        onClick = { levelSelector(level) },
+                                        label = { Text(courseLevelLabel(level)) },
+                                        modifier = Modifier.testTag("upload_level_$level")
+                                    )
+                                }
+                            }
                         }
                     }
                 }

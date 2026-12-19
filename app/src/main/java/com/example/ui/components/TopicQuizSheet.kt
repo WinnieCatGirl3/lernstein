@@ -218,12 +218,18 @@ private fun TopicQuizRunner(
         val correctCount = shuffledItems.indices.count { idx ->
             questionResults[idx] == true
         }
+        // A brick only counts as solved when *every* question drawn for it in
+        // this round was answered correctly - one lucky answer must not flip a
+        // brick to MASTERED (which would feed CEFR level-up).
         val solvedNotMasteredBrickIds = shuffledItems
-            .mapIndexedNotNull { idx, (item, _) ->
-                val isCorrect = questionResults[idx] == true
-                if (isCorrect && !item.alreadyMastered) item.brickId else null
+            .mapIndexed { idx, (item, _) ->
+                item.brickId to (item.alreadyMastered to (questionResults[idx] == true))
             }
-            .toSet()
+            .groupBy({ it.first }, { it.second })
+            .filter { (_, results) ->
+                results.all { (alreadyMastered, correct) -> !alreadyMastered && correct }
+            }
+            .keys
 
         Card(
             shape = RoundedCornerShape(20.dp),

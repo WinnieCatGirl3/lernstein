@@ -1198,6 +1198,8 @@ fun LernsteinHomeScreen(
                 onClearTargetClassRoom = { viewModel.setStagedTargetClassRoomId(null) },
                 selectedTargetLanguage = uiState.stagedTargetLanguage,
                 onSelectTargetLanguage = viewModel::setStagedTargetLanguage,
+                selectedTargetLevel = uiState.stagedTargetLevel,
+                onSelectTargetLevel = viewModel::setStagedTargetLevel,
                 onOpenLanguageCourse = {
                     viewModel.closeUploadSheet()
                     viewModel.openLanguageCourseSheet()

@@ -98,7 +98,8 @@ class StudyRepository(
         materialKind: UploadMaterialKind,
         profile: UserProfileConfig = UserProfileConfig(),
         classRoomId: Long? = null,
-        targetLanguageCode: String? = null
+        targetLanguageCode: String? = null,
+        targetLanguageLevel: String? = null
     ): SavedDeckInfo {
         val lang = LocaleHelper.normalizeLanguage(profile.appLanguage)
         val inputs = loadInputsWithBudget(uris, langOverride = lang)
@@ -109,7 +110,8 @@ class StudyRepository(
             subjectOverride = subjectOverride,
             materialKind = materialKind,
             profile = profile,
-            targetLanguageCode = targetLanguageCode
+            targetLanguageCode = targetLanguageCode,
+            targetLanguageLevel = targetLanguageLevel
         )
         return persistParsedDeck(
             parsedDeck = parsedDeck,
@@ -1112,7 +1114,7 @@ class StudyRepository(
         }
 
         val fallback = buildFallbackQuiz(brick, targetLang)
-        if (fallback.questions.isNotEmpty()) {
+        if (QuizValidator.isUsableSet(fallback, targetLang)) {
             Log.w(TAG, "Using deterministic fallback quiz for brick ${brick.id}")
             studyDao.updateBrickQuiz(brickId = brick.id, quizJson = fallback.toJsonString())
             return fallback

@@ -170,6 +170,43 @@ class QuizValidationTest {
         assertFalse("null set", QuizValidator.isUsableSet(null, "de"))
     }
 
+    @Test
+    fun quizValidator_acceptsSingleQuestionFallbackButNotAiSet() {
+        val single = BrickQuizSet(
+            questions = listOf(mcQuestion()),
+            lang = "de",
+            version = BrickQuizSet.CURRENT_QUIZ_VERSION,
+            isFallback = true
+        )
+
+        assertTrue(
+            "cached one-question fallback must stay accepted",
+            QuizValidator.isUsableSet(single, "de")
+        )
+        assertFalse(
+            "AI sets still need the full minimum",
+            QuizValidator.isUsableSet(single.copy(isFallback = false), "de")
+        )
+    }
+
+    @Test
+    fun brickQuizSet_roundTripKeepsFallbackFlagAndVersion() {
+        val original = BrickQuizSet(
+            questions = listOf(mcQuestion()),
+            lang = "de",
+            version = BrickQuizSet.CURRENT_QUIZ_VERSION,
+            isFallback = true
+        )
+
+        val roundTrip = BrickQuizSet.fromJsonString(original.toJsonString(), fallbackLang = "de")
+
+        assertTrue("fallback flag survives JSON", roundTrip.isFallback)
+        assertTrue(
+            "all-MC fallback must not be downgraded to legacy version 1",
+            QuizValidator.isUsableSet(roundTrip, "de")
+        )
+    }
+
     // --- BrickQuizFallback: always produces an answerable quiz -----------------
 
     @Test

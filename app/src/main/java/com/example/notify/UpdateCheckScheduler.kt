@@ -20,12 +20,19 @@ object UpdateCheckScheduler {
     private const val INTERVAL_MINUTES = 60L
     private const val INITIAL_DELAY_MINUTES = 10L
 
+    /** Repo the check is currently scheduled for; skips redundant re-enqueues. */
+    @Volatile
+    private var scheduledFor: String? = null
+
     fun sync(context: Context, settings: UpdateSettingsConfig) {
         val workManager = runCatching { WorkManager.getInstance(context) }.getOrNull() ?: return
         if (!settings.autoCheckUpdates || settings.githubRepo.isBlank()) {
+            scheduledFor = null
             workManager.cancelUniqueWork(UNIQUE_WORK_NAME)
             return
         }
+        if (settings.githubRepo == scheduledFor) return
+        scheduledFor = settings.githubRepo
         val request = PeriodicWorkRequestBuilder<UpdateCheckWorker>(INTERVAL_MINUTES, TimeUnit.MINUTES)
             .setInitialDelay(INITIAL_DELAY_MINUTES, TimeUnit.MINUTES)
             .build()

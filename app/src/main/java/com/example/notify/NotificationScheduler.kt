@@ -16,13 +16,23 @@ import java.util.concurrent.TimeUnit
 object NotificationScheduler {
     const val UNIQUE_WORK_NAME = "daily_study_reminder"
 
+    /** Reminder time currently enqueued in this process; skips redundant re-enqueues. */
+    @Volatile
+    private var scheduledFor: String? = null
+
     fun sync(context: Context, settings: NotificationSettingsConfig) {
         val workManager = runCatching { WorkManager.getInstance(context) }.getOrNull() ?: return
         if (!settings.notificationsEnabled) {
+            scheduledFor = null
             workManager.cancelUniqueWork(UNIQUE_WORK_NAME)
             return
         }
         StudyNotifications.ensureChannel(context)
+        // Only the reminder time determines the request; other settings changes
+        // (goal, quota alert) must not cancel a possibly running reminder run.
+        val timeKey = "${settings.reminderHour}:${settings.reminderMinute}"
+        if (timeKey == scheduledFor) return
+        scheduledFor = timeKey
         val request = PeriodicWorkRequestBuilder<DailyReminderWorker>(24, TimeUnit.HOURS)
             .setInitialDelay(
                 initialDelayMillis(settings.reminderHour, settings.reminderMinute),

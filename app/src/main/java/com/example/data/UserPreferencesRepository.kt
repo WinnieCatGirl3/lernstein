@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.BuildConfig
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 private val Context.lernsteinDataStore by preferencesDataStore(name = "lernstein_prefs")
@@ -117,13 +118,16 @@ class UserPreferencesRepository(private val context: Context) {
         )
     }
 
+    // distinctUntilChanged: the DataStore re-emits on *every* preference edit,
+    // and the collectors re-schedule WorkManager work on each emission - that
+    // would cancel a running reminder for an unrelated settings change.
     val updateSettings: Flow<UpdateSettingsConfig> = context.lernsteinDataStore.data.map { prefs ->
         val savedRepo = prefs[Keys.GITHUB_REPO]?.trim().orEmpty()
         UpdateSettingsConfig(
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
             githubRepo = savedRepo.ifBlank { BuildConfig.GITHUB_REPO }
         )
-    }
+    }.distinctUntilChanged()
 
     val notificationSettings: Flow<NotificationSettingsConfig> =
         context.lernsteinDataStore.data.map { prefs ->
@@ -138,7 +142,7 @@ class UserPreferencesRepository(private val context: Context) {
                 reminderMinute = (prefs[Keys.REMINDER_MINUTE]
                     ?: NotificationSettingsConfig.DEFAULT_REMINDER_MINUTE).coerceIn(0, 59)
             )
-        }
+        }.distinctUntilChanged()
 
     val oidcProviderId: Flow<String> = context.lernsteinDataStore.data.map { prefs ->
         val saved = prefs[Keys.OIDC_PROVIDER_ID]?.trim().orEmpty()

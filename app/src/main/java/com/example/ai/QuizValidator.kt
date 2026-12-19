@@ -64,7 +64,12 @@ object QuizValidator {
             return false
         }
         if (requireCurrentVersion && set.version < BrickQuizSet.CURRENT_QUIZ_VERSION) return false
-        if (set.questions.size < minQuestions) return false
+        // AI output must provide a real quiz; a deterministic fallback is built
+        // from one brick and can only ever yield a single question - that is
+        // still playable, so rejecting it would re-trigger AI generation on
+        // every single open (see BrickQuizSet.isFallback).
+        val requiredQuestions = if (set.isFallback) 1 else minQuestions
+        if (set.questions.size < requiredQuestions) return false
         return set.questions.all { isUsableQuestion(it) }
     }
 

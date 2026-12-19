@@ -116,7 +116,8 @@ object BrickQuizFallback {
         return BrickQuizSet(
             questions = questions,
             lang = lang,
-            version = BrickQuizSet.CURRENT_QUIZ_VERSION
+            version = BrickQuizSet.CURRENT_QUIZ_VERSION,
+            isFallback = true
         )
     }
 

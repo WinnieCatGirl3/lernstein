@@ -171,6 +171,7 @@ data class LernsteinUiState(
     val stagedTargetDeckId: Long? = null,
     val stagedTargetClassRoomId: Long? = null,
     val stagedTargetLanguage: String? = null,
+    val stagedTargetLevel: String? = null,
     val isUploadSheetOpen: Boolean = false,
     val isLanguageCourseSheetOpen: Boolean = false,
     val preselectedCourseLanguage: String? = null,
@@ -718,6 +719,8 @@ class LernsteinViewModel @JvmOverloads constructor(
     private val _stagedTargetDeckId = MutableStateFlow<Long?>(null)
     private val _stagedTargetClassRoomId = MutableStateFlow<Long?>(null)
     private val _stagedTargetLanguage = MutableStateFlow<String?>(null)
+    /** CEFR level chosen for a target-language upload; A0 keeps the deck in the step/level-up flow. */
+    private val _stagedTargetLevel = MutableStateFlow<String?>("A0")
     private val _isUploadSheetOpen = MutableStateFlow(false)
     private val _isLanguageCourseSheetOpen = MutableStateFlow(false)
     private val _preselectedCourseLanguage = MutableStateFlow<String?>(null)
@@ -752,6 +755,7 @@ class LernsteinViewModel @JvmOverloads constructor(
         val targetDeckId: Long?,
         val targetClassRoomId: Long?,
         val targetLanguage: String?,
+        val targetLevel: String?,
         val isOpen: Boolean,
         val isLanguageCourseOpen: Boolean,
         val preselectedCourseLanguage: String?
@@ -794,6 +798,7 @@ class LernsteinViewModel @JvmOverloads constructor(
         _stagedTargetDeckId,
         _stagedTargetClassRoomId,
         _stagedTargetLanguage,
+        _stagedTargetLevel,
         _isUploadSheetOpen,
         _isLanguageCourseSheetOpen,
         _preselectedCourseLanguage
@@ -806,9 +811,10 @@ class LernsteinViewModel @JvmOverloads constructor(
             targetDeckId = values[3] as Long?,
             targetClassRoomId = values[4] as Long?,
             targetLanguage = values[5] as String?,
-            isOpen = values[6] as Boolean,
-            isLanguageCourseOpen = values[7] as Boolean,
-            preselectedCourseLanguage = values[8] as String?
+            targetLevel = values[6] as String?,
+            isOpen = values[7] as Boolean,
+            isLanguageCourseOpen = values[8] as Boolean,
+            preselectedCourseLanguage = values[9] as String?
         )
     }
 
@@ -955,6 +961,7 @@ class LernsteinViewModel @JvmOverloads constructor(
             stagedTargetDeckId = staging.targetDeckId,
             stagedTargetClassRoomId = staging.targetClassRoomId,
             stagedTargetLanguage = staging.targetLanguage,
+            stagedTargetLevel = staging.targetLevel,
             isUploadSheetOpen = staging.isOpen,
             isLanguageCourseSheetOpen = staging.isLanguageCourseOpen,
             preselectedCourseLanguage = staging.preselectedCourseLanguage,
@@ -1052,6 +1059,10 @@ class LernsteinViewModel @JvmOverloads constructor(
         _stagedTargetLanguage.value = lang?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
     }
 
+    fun setStagedTargetLevel(level: String?) {
+        _stagedTargetLevel.value = level?.trim()?.uppercase()?.takeIf { it.isNotBlank() } ?: "A0"
+    }
+
     fun openLanguageCourseSheet(initialTargetLanguage: String? = null) {
         _isUploadSheetOpen.value = false
         _preselectedCourseLanguage.value = initialTargetLanguage
@@ -1136,6 +1147,7 @@ class LernsteinViewModel @JvmOverloads constructor(
         val subjectOverride = _stagedSubjectOverride.value
         val materialKind = _stagedMaterialKind.value
         val targetLanguage = _stagedTargetLanguage.value
+        val targetLevel = _stagedTargetLevel.value
         val targetDeck = _stagedTargetDeckId.value?.let { targetId ->
             uiState.value.allDecks.firstOrNull { it.deck.id == targetId }
         }
@@ -1171,7 +1183,8 @@ class LernsteinViewModel @JvmOverloads constructor(
                         materialKind = materialKind,
                         profile = activeProfile,
                         classRoomId = targetClassRoomId,
-                        targetLanguageCode = targetLanguage
+                        targetLanguageCode = targetLanguage,
+                        targetLanguageLevel = targetLevel
                     )
                     savedDeckId = saved.deckId
                     savedSubject = saved.subject
@@ -1192,6 +1205,7 @@ class LernsteinViewModel @JvmOverloads constructor(
                 _stagedTargetDeckId.value = null
                 _stagedTargetClassRoomId.value = null
                 _stagedTargetLanguage.value = null
+                _stagedTargetLevel.value = "A0"
                 _stagedMaterialKind.value = UploadMaterialKind.THEORY_SHEET
                 _selectedBrickId.value = null
                 _helpState.value = HelpUiState.Idle
@@ -2352,29 +2366,14 @@ class LernsteinViewModel @JvmOverloads constructor(
         _topicQuizState.value = TopicQuizUiState.Closed
     }
 
+    /**
+     * Mastery earned in the topic quiz. Delegates to [setBrickStatus] so the
+     * `student_mastery_requires_quiz` rule stays the single entry point for
+     * MASTERED - the quiz result is what marks this as `verifiedByQuiz`.
+     */
     fun markBricksMastered(brickIds: Set<Long>) {
-        if (brickIds.isEmpty()) return
-        val isTeacher = uiState.value.userProfile.role == UserRole.TEACHER
-        viewModelScope.launch {
-            val affectedDecks = uiState.value.allDecks
-                .filter { deck -> deck.bricks.any { it.id in brickIds } }
-            val allBricksById = affectedDecks.flatMap { it.bricks }.associateBy { it.id }
-            brickIds.forEach { brickId ->
-                val existingBrick = allBricksById[brickId]
-                val preservedReview = if (isTeacher) TeacherBrickReview.NONE else (existingBrick?.teacherReview ?: TeacherBrickReview.NONE)
-                val preservedFeedback = if (isTeacher) null else existingBrick?.teacherFeedback
-                repository.updateBrickStatusAndReview(
-                    brickId = brickId,
-                    status = BrickStatus.MASTERED,
-                    teacherReview = preservedReview,
-                    teacherFeedback = preservedFeedback
-                )
-            }
-            affectedDecks.forEach { deck ->
-                val deckBrickIds = deck.bricks.map { it.id }.filter { it in brickIds }.toSet()
-                syncDeckIdToCloud(deck.deck.id)
-                syncStudentBrickChangesToClassroom(deck.deck.id, deckBrickIds)
-            }
+        brickIds.forEach { brickId ->
+            setBrickStatus(brickId, BrickStatus.MASTERED, verifiedByQuiz = true)
         }
     }
 

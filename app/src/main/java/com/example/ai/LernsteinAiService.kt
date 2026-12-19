@@ -131,7 +131,15 @@ data class BrickHelpContent(
 data class BrickQuizSet(
     val questions: List<QuizQuestion>,
     val lang: String = "",
-    val version: Int = CURRENT_QUIZ_VERSION
+    val version: Int = CURRENT_QUIZ_VERSION,
+    /**
+     * True for deterministic quizzes built by [com.example.data.BrickQuizFallback].
+     * Those are assembled from a single brick and can legitimately contain just
+     * one question (no siblings to distract from), so the validator accepts
+     * them with a lowered threshold instead of rejecting - and thereby
+     * re-triggering AI generation - on every open.
+     */
+    val isFallback: Boolean = false
 ) {
     fun toJsonString(): String = JSONObject().apply {
         val quizArray = JSONArray()
@@ -158,6 +166,7 @@ data class BrickQuizSet(
         put("quizQuestions", quizArray)
         put("lang", lang)
         put("version", version)
+        if (isFallback) put("fallback", true)
     }.toString()
 
     companion object {
@@ -175,7 +184,14 @@ data class BrickQuizSet(
                 throw IllegalStateException("No quiz questions found.")
             }
             val rawVersion = json.optInt("version", defaultVersion)
-            val effectiveVersion = if (questions.isNotEmpty() && questions.all { it.type == QuizQuestionType.MULTIPLE_CHOICE }) {
+            val isFallback = json.optBoolean("fallback", false)
+            // Legacy all-MC quizzes predate the mixed-question format and are
+            // forced to version 1 so they get regenerated - but a deterministic
+            // fallback must be exempt, otherwise it would be rejected forever
+            // and re-trigger AI generation on every open.
+            val effectiveVersion = if (
+                !isFallback && questions.all { it.type == QuizQuestionType.MULTIPLE_CHOICE }
+            ) {
                 1
             } else {
                 rawVersion
@@ -183,7 +199,8 @@ data class BrickQuizSet(
             return BrickQuizSet(
                 questions = questions,
                 lang = json.optString("lang", fallbackLang).ifBlank { fallbackLang },
-                version = effectiveVersion
+                version = effectiveVersion,
+                isFallback = isFallback
             )
         }
 
@@ -1006,7 +1023,8 @@ Respond exclusively in the defined JSON schema, strictly in $langName.
         subjectOverride: String?,
         materialKind: UploadMaterialKind,
         profile: UserProfileConfig = UserProfileConfig(),
-        targetLanguageCode: String? = null
+        targetLanguageCode: String? = null,
+        targetLanguageLevel: String? = null
     ): ParsedStudyDeck {
         val langCode = profile.appLanguage.lowercase().ifBlank { "de" }
         require(inputs.isNotEmpty()) { localizedAiError(langCode, "min_page") }
@@ -1029,7 +1047,11 @@ Respond exclusively in the defined JSON schema, strictly in $langName.
             parsed.copy(
                 deckKind = "LANGUAGE",
                 targetLanguage = cleanTarget,
-                languageLevel = ""
+                // Never blank: a language deck without a level is invisible to
+                // the CEFR step UI and can never trigger an automatic level-up.
+                // The caller (upload sheet) preselects a level; A0 is the safe
+                // default when none was chosen.
+                languageLevel = targetLanguageLevel?.trim()?.uppercase()?.takeIf { it.isNotBlank() } ?: "A0"
             )
         } else {
             parsed
