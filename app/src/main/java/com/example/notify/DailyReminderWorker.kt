@@ -1,6 +1,7 @@
 package com.example.notify
 
 import android.content.Context
+import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.example.data.StudyDatabase
@@ -8,6 +9,7 @@ import com.example.data.StudyTimer
 import com.example.data.UserPreferencesRepository
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlin.math.ceil
 
@@ -59,8 +61,18 @@ class DailyReminderWorker(
                 )
             }
             Result.success()
+        } catch (e: CancellationException) {
+            throw e
         } catch (t: Throwable) {
-            Result.retry()
+            Log.w(TAG, "Daily reminder failed (attempt ${runAttemptCount + 1}): ${t.message}")
+            // Bounded retries: a missed reminder must not be retried forever;
+            // the next 24h period will run a fresh attempt anyway.
+            if (runAttemptCount >= MAX_ATTEMPTS) Result.success() else Result.retry()
         }
+    }
+
+    private companion object {
+        const val TAG = "DailyReminderWorker"
+        const val MAX_ATTEMPTS = 3
     }
 }

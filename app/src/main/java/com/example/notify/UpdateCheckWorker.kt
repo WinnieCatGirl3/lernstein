@@ -1,11 +1,13 @@
 package com.example.notify
 
 import android.content.Context
+import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.example.data.UserPreferencesRepository
 import com.example.update.GitHubUpdateChecker
 import com.example.update.UpdateCheckResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 
 /**
@@ -47,8 +49,18 @@ class UpdateCheckWorker(
                 }
             }
             Result.success()
+        } catch (e: CancellationException) {
+            throw e
         } catch (t: Throwable) {
-            Result.retry()
+            Log.w(TAG, "Update check failed (attempt ${runAttemptCount + 1}): ${t.message}")
+            // Bounded retries: give up until the next hourly period instead of
+            // retrying a failing check forever with backoff runs.
+            if (runAttemptCount >= MAX_ATTEMPTS) Result.success() else Result.retry()
         }
+    }
+
+    private companion object {
+        const val TAG = "UpdateCheckWorker"
+        const val MAX_ATTEMPTS = 3
     }
 }

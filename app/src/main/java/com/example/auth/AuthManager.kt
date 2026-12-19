@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Base64
 import android.util.Log
+import com.example.data.StudyDatabase
 import com.example.data.UserPreferencesRepository
 import com.google.firebase.auth.AuthResult
 import com.google.firebase.auth.OAuthCredential
@@ -297,6 +298,9 @@ fun signOut(
                     runCatching {
                         UserPreferencesRepository(context).clearUserSession()
                     }
+                    // Release this user's cached Room instances - the next login
+                    // opens a fresh per-user database.
+                    runCatching { StudyDatabase.closeAll() }
                 }
                 Firebase.auth.signOut()
                 onSignOutComplete()

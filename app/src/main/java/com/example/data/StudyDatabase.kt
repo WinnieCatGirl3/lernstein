@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import android.util.Log
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -130,7 +131,7 @@ private val MIGRATION_8_9 = object : Migration(8, 9) {
         DailyStudyStatEntity::class
     ],
     version = 9,
-    exportSchema = false
+    exportSchema = true
 )
 @TypeConverters(StudyTypeConverters::class)
 abstract class StudyDatabase : RoomDatabase() {
@@ -163,6 +164,20 @@ abstract class StudyDatabase : RoomDatabase() {
                         )
                         .build()
                 }
+            }
+        }
+
+        /**
+         * Closes every cached per-user instance. Called on sign-out so switching
+         * accounts does not accumulate open databases for the whole process life.
+         */
+        fun closeAll() {
+            synchronized(this) {
+                instances.values.forEach { instance ->
+                    runCatching { instance.close() }
+                        .onFailure { Log.w("StudyDatabase", "Closing DB failed: ${it.message}") }
+                }
+                instances.clear()
             }
         }
     }

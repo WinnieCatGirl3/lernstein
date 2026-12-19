@@ -1,7 +1,10 @@
 package com.example.notify
 
 import android.content.Context
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.example.data.UpdateSettingsConfig
@@ -35,6 +38,14 @@ object UpdateCheckScheduler {
         scheduledFor = settings.githubRepo
         val request = PeriodicWorkRequestBuilder<UpdateCheckWorker>(INTERVAL_MINUTES, TimeUnit.MINUTES)
             .setInitialDelay(INITIAL_DELAY_MINUTES, TimeUnit.MINUTES)
+            // The check talks to the GitHub API - only run when online so an
+            // offline device does not accumulate failing runs.
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build()
+            )
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.MINUTES)
             .build()
         workManager.enqueueUniquePeriodicWork(
             UNIQUE_WORK_NAME,

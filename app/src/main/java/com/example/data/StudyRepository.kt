@@ -50,7 +50,9 @@ data class StagedUploadItem(
 
 data class SavedDeckInfo(
     val deckId: Long,
-    val subject: String
+    val subject: String,
+    /** Title as persisted - reading it back from uiState right after insert would be stale. */
+    val title: String
 )
 
 class StudyRepository(
@@ -188,7 +190,7 @@ class StudyRepository(
                 }
             }
         )
-        return SavedDeckInfo(deckId = deckId, subject = matchedSubject)
+        return SavedDeckInfo(deckId = deckId, subject = matchedSubject, title = parsedDeck.deckTitle)
     }
 
     suspend fun appendMaterialsToExistingDeck(

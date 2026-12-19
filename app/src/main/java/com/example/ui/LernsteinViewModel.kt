@@ -48,6 +48,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 
 import androidx.annotation.StringRes
 import com.example.auth.detectSchoolDomain
@@ -75,6 +76,9 @@ import kotlin.math.ceil
 
 private const val TAG = "LernsteinViewModel"
 private const val DAILY_STATS_HISTORY_DAYS = 7
+
+/** Hard cap for topic quiz generation so the sheet can never hang in Loading. */
+private const val TOPIC_QUIZ_TIMEOUT_MS = 120_000L
 
 sealed interface HelpUiState {
     data object Idle : HelpUiState
@@ -1188,8 +1192,7 @@ class LernsteinViewModel @JvmOverloads constructor(
                     )
                     savedDeckId = saved.deckId
                     savedSubject = saved.subject
-                    savedTitle = uiState.value.allDecks.firstOrNull { it.deck.id == savedDeckId }?.deck?.title
-                        ?: savedSubject
+                    savedTitle = saved.title
                 }
                 preferences.setSelectedSubject(savedSubject)
                 preferences.setSelectedDeckId(savedDeckId)
@@ -1217,13 +1220,14 @@ class LernsteinViewModel @JvmOverloads constructor(
                     _backupEvents.send(str(R.string.teacher_checklist_distributed))
                 }
 
-                // Pre-generate quiz questions in the background so they are ready when bricks are opened
+                // Pre-generate quiz questions in the background so they are ready when bricks are opened.
+                // Use the values returned by the insert - reading them back from
+                // uiState here would race the Room flow and see stale data.
                 viewModelScope.launch {
-                    val deckInfo = uiState.value.allDecks.firstOrNull { it.deck.id == savedDeckId }?.deck
                     repository.prefetchMissingQuizzesForDeck(
                         deckId = savedDeckId,
-                        deckTitle = deckInfo?.title ?: savedTitle,
-                        subject = deckInfo?.subject ?: savedSubject,
+                        deckTitle = savedTitle,
+                        subject = savedSubject,
                         profile = activeProfile
                     )
                 }
@@ -2245,6 +2249,9 @@ class LernsteinViewModel @JvmOverloads constructor(
         }
     }
 
+    /** Bumped whenever a topic quiz starts or is closed; stale results are dropped. */
+    private var topicQuizRequestSeq = 0L
+
     fun startTopicQuiz() {
         val activeDeck = uiState.value.activeDeck ?: return
         if (activeDeck.bricks.isEmpty()) return
@@ -2252,117 +2259,138 @@ class LernsteinViewModel @JvmOverloads constructor(
         val activeProfile = uiState.value.userProfile
         val targetLang = activeProfile.appLanguage.lowercase().ifBlank { "de" }
         val localizedGeneral = str(R.string.default_subject_general)
+        val request = ++topicQuizRequestSeq
 
         viewModelScope.launch {
             _topicQuizState.value = TopicQuizUiState.Loading
-            try {
-                repository.prefetchMissingQuizzesForDeck(
-                    deckId = requestedDeckId,
-                    deckTitle = activeDeck.deck.title,
-                    subject = activeDeck.deck.subject,
-                    profile = activeProfile
-                )
-                val latestDeckRaw = repository.getDeckWithBricksById(requestedDeckId)
-                var latestBricks = if (latestDeckRaw != null) {
-                    DeckTranslationCache.projectForLanguage(latestDeckRaw, targetLang, localizedGeneral).bricks
-                } else {
-                    activeDeck.bricks
-                }
-
-                fun extractQuiz(brick: LearningBrickEntity): BrickQuizSet? {
-                    return brick.cachedQuizJson?.let { raw ->
-                        runCatching { BrickQuizSet.fromJsonString(raw) }.getOrNull()
-                    }?.takeIf { QuizValidator.isUsableSet(it, targetLang) }
-                }
-
-                var pairs = latestBricks.mapNotNull { brick ->
-                    extractQuiz(brick)?.takeIf { it.questions.isNotEmpty() }?.let { brick to it }
-                }
-
-                if (pairs.isEmpty()) {
-                    val prioritizedBricks = (
-                        latestBricks.filter { it.status != BrickStatus.MASTERED }.shuffled() +
-                            latestBricks.filter { it.status == BrickStatus.MASTERED }.shuffled()
-                        ).take(3)
-                    prioritizedBricks.forEach { brick ->
-                        repository.getOrGenerateBrickQuiz(
-                            deck = activeDeck.deck,
-                            brick = brick,
-                            forceRefresh = false,
-                            profile = activeProfile
-                        )
-                    }
-                    val refreshedDeckRaw = repository.getDeckWithBricksById(requestedDeckId)
-                    latestBricks = if (refreshedDeckRaw != null) {
-                        DeckTranslationCache.projectForLanguage(refreshedDeckRaw, targetLang, localizedGeneral).bricks
-                    } else {
-                        repository.getBricksForDeckSnapshot(requestedDeckId)
-                    }
-                    pairs = latestBricks.mapNotNull { brick ->
-                        extractQuiz(brick)?.takeIf { it.questions.isNotEmpty() }?.let { brick to it }
-                    }
-                }
-
-                if (pairs.isEmpty()) {
-                    if (uiState.value.activeDeck?.deck?.id == requestedDeckId) {
-                        _topicQuizState.value = TopicQuizUiState.Error(str(R.string.error_topic_quiz_failed))
-                    }
-                    return@launch
-                }
-
-                val unmasteredPairs = pairs.filter { it.first.status != BrickStatus.MASTERED }.shuffled()
-                val masteredPairs = pairs.filter { it.first.status == BrickStatus.MASTERED }.shuffled()
-                val orderedPairs = (unmasteredPairs + masteredPairs).map { (brick, quizSet) ->
-                    brick to quizSet.questions.shuffled().toMutableList()
-                }
-
-                val roundItems = mutableListOf<TopicQuizItem>()
-                val targetCount = 8
-                while (roundItems.size < targetCount) {
-                    var addedInPass = false
-                    for ((brick, remainingQuestions) in orderedPairs) {
-                        if (roundItems.size >= targetCount) break
-                        val nextQuestion = remainingQuestions.removeFirstOrNull() ?: continue
-                        roundItems.add(
-                            TopicQuizItem(
-                                brickId = brick.id,
-                                brickTitle = brick.title,
-                                brickType = brick.brickType,
-                                alreadyMastered = brick.status == BrickStatus.MASTERED,
-                                question = nextQuestion
-                            )
-                        )
-                        addedInPass = true
-                    }
-                    if (!addedInPass) break
-                }
-
-                if (uiState.value.activeDeck?.deck?.id == requestedDeckId) {
-                    _topicQuizState.value = if (roundItems.isEmpty()) {
-                        TopicQuizUiState.Error(str(R.string.error_no_quiz_found))
-                    } else {
-                        TopicQuizUiState.Ready(roundItems)
-                    }
+            val result = try {
+                withTimeout(TOPIC_QUIZ_TIMEOUT_MS) {
+                    buildTopicQuizRound(
+                        deck = activeDeck,
+                        requestedDeckId = requestedDeckId,
+                        profile = activeProfile,
+                        targetLang = targetLang,
+                        localizedGeneral = localizedGeneral
+                    )
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Topic quiz generation timed out", e)
-                if (uiState.value.activeDeck?.deck?.id == requestedDeckId) {
-                    _topicQuizState.value = TopicQuizUiState.Error(str(R.string.error_topic_quiz_timeout))
-                }
+                TopicQuizUiState.Error(str(R.string.error_topic_quiz_timeout))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Topic quiz generation failed", e)
-                if (uiState.value.activeDeck?.deck?.id == requestedDeckId) {
-                    _topicQuizState.value = TopicQuizUiState.Error(
-                        e.localizedMessage ?: str(R.string.error_topic_quiz_failed)
-                    )
-                }
+                TopicQuizUiState.Error(
+                    e.localizedMessage ?: str(R.string.error_topic_quiz_failed)
+                )
+            }
+            // Drop results that were cancelled meanwhile (quiz closed, new round
+            // started) and settle into Closed when the deck is no longer active -
+            // the sheet must never be left hanging in Loading.
+            if (request != topicQuizRequestSeq) return@launch
+            _topicQuizState.value = if (uiState.value.activeDeck?.deck?.id == requestedDeckId) {
+                result
+            } else {
+                TopicQuizUiState.Closed
             }
         }
     }
 
+    private suspend fun buildTopicQuizRound(
+        deck: DeckWithBricks,
+        requestedDeckId: Long,
+        profile: UserProfileConfig,
+        targetLang: String,
+        localizedGeneral: String
+    ): TopicQuizUiState {
+        repository.prefetchMissingQuizzesForDeck(
+            deckId = requestedDeckId,
+            deckTitle = deck.deck.title,
+            subject = deck.deck.subject,
+            profile = profile
+        )
+        val latestDeckRaw = repository.getDeckWithBricksById(requestedDeckId)
+        var latestBricks = if (latestDeckRaw != null) {
+            DeckTranslationCache.projectForLanguage(latestDeckRaw, targetLang, localizedGeneral).bricks
+        } else {
+            deck.bricks
+        }
+
+        fun extractQuiz(brick: LearningBrickEntity): BrickQuizSet? {
+            return brick.cachedQuizJson?.let { raw ->
+                runCatching { BrickQuizSet.fromJsonString(raw) }.getOrNull()
+            }?.takeIf { QuizValidator.isUsableSet(it, targetLang) }
+        }
+
+        var pairs = latestBricks.mapNotNull { brick ->
+            extractQuiz(brick)?.takeIf { it.questions.isNotEmpty() }?.let { brick to it }
+        }
+
+        if (pairs.isEmpty()) {
+            val prioritizedBricks = (
+                latestBricks.filter { it.status != BrickStatus.MASTERED }.shuffled() +
+                    latestBricks.filter { it.status == BrickStatus.MASTERED }.shuffled()
+                ).take(3)
+            prioritizedBricks.forEach { brick ->
+                repository.getOrGenerateBrickQuiz(
+                    deck = deck.deck,
+                    brick = brick,
+                    forceRefresh = false,
+                    profile = profile
+                )
+            }
+            val refreshedDeckRaw = repository.getDeckWithBricksById(requestedDeckId)
+            latestBricks = if (refreshedDeckRaw != null) {
+                DeckTranslationCache.projectForLanguage(refreshedDeckRaw, targetLang, localizedGeneral).bricks
+            } else {
+                repository.getBricksForDeckSnapshot(requestedDeckId)
+            }
+            pairs = latestBricks.mapNotNull { brick ->
+                extractQuiz(brick)?.takeIf { it.questions.isNotEmpty() }?.let { brick to it }
+            }
+        }
+
+        if (pairs.isEmpty()) {
+            return TopicQuizUiState.Error(str(R.string.error_topic_quiz_failed))
+        }
+
+        val unmasteredPairs = pairs.filter { it.first.status != BrickStatus.MASTERED }.shuffled()
+        val masteredPairs = pairs.filter { it.first.status == BrickStatus.MASTERED }.shuffled()
+        val orderedPairs = (unmasteredPairs + masteredPairs).map { (brick, quizSet) ->
+            brick to quizSet.questions.shuffled().toMutableList()
+        }
+
+        val roundItems = mutableListOf<TopicQuizItem>()
+        val targetCount = 8
+        while (roundItems.size < targetCount) {
+            var addedInPass = false
+            for ((brick, remainingQuestions) in orderedPairs) {
+                if (roundItems.size >= targetCount) break
+                val nextQuestion = remainingQuestions.removeFirstOrNull() ?: continue
+                roundItems.add(
+                    TopicQuizItem(
+                        brickId = brick.id,
+                        brickTitle = brick.title,
+                        brickType = brick.brickType,
+                        alreadyMastered = brick.status == BrickStatus.MASTERED,
+                        question = nextQuestion
+                    )
+                )
+                addedInPass = true
+            }
+            if (!addedInPass) break
+        }
+
+        return if (roundItems.isEmpty()) {
+            TopicQuizUiState.Error(str(R.string.error_no_quiz_found))
+        } else {
+            TopicQuizUiState.Ready(roundItems)
+        }
+    }
+
     fun closeTopicQuiz() {
+        // Invalidate any in-flight round so a late result cannot reopen the sheet.
+        topicQuizRequestSeq++
         _topicQuizState.value = TopicQuizUiState.Closed
     }
 
