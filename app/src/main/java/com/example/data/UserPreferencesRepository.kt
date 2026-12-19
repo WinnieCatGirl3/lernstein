@@ -82,6 +82,8 @@ class UserPreferencesRepository(private val context: Context) {
         val REMINDER_HOUR = intPreferencesKey("reminder_hour")
         val REMINDER_MINUTE = intPreferencesKey("reminder_minute")
         val LEVEL_UP_DISMISSED = stringPreferencesKey("level_up_dismissed_decks")
+        /** Reminder time ("hour:minute") the daily reminder work is enqueued for. */
+        val REMINDER_WORK_TIME_KEY = stringPreferencesKey("reminder_work_time_key")
     }
 
     val selectedDeckId: Flow<Long?> = context.lernsteinDataStore.data.map { prefs ->
@@ -207,6 +209,25 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setUpdateNotifiedTag(tag: String) {
         context.lernsteinDataStore.edit { prefs ->
             prefs[Keys.UPDATE_NOTIFIED_TAG] = tag
+        }
+    }
+
+    /**
+     * Reminder time currently enqueued in WorkManager. Persisted so the first
+     * sync after a process start can skip a redundant CANCEL_AND_REENQUEUE -
+     * which would otherwise cancel a pending reminder run on every app launch.
+     */
+    val reminderWorkTimeKey: Flow<String> = context.lernsteinDataStore.data.map { prefs ->
+        prefs[Keys.REMINDER_WORK_TIME_KEY].orEmpty()
+    }
+
+    suspend fun setReminderWorkTimeKey(timeKey: String) {
+        context.lernsteinDataStore.edit { prefs ->
+            if (timeKey.isBlank()) {
+                prefs.remove(Keys.REMINDER_WORK_TIME_KEY)
+            } else {
+                prefs[Keys.REMINDER_WORK_TIME_KEY] = timeKey
+            }
         }
     }
 
@@ -393,5 +414,10 @@ class UserPreferencesRepository(private val context: Context) {
         prefs.remove(Keys.KEYCLOAK_LANGUAGE_HINT)
         prefs.remove(Keys.KEYCLOAK_PROFILE_NAME)
         prefs.remove(Keys.KEYCLOAK_GRADE_LEVEL)
+        // Per-user state: deck ids restart at 1 in each account's own database,
+        // so inherited dismissal ids would swallow the next user's level-up
+        // celebration, and a stale tag would silence their update notification.
+        prefs.remove(Keys.LEVEL_UP_DISMISSED)
+        prefs.remove(Keys.UPDATE_NOTIFIED_TAG)
     }
 }

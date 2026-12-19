@@ -80,6 +80,9 @@ private const val DAILY_STATS_HISTORY_DAYS = 7
 /** Hard cap for topic quiz generation so the sheet can never hang in Loading. */
 private const val TOPIC_QUIZ_TIMEOUT_MS = 120_000L
 
+/** How long a failed deck translation is skipped before it is retried. */
+private const val TRANSLATION_RETRY_BACKOFF_MS = 5 * 60_000L
+
 sealed interface HelpUiState {
     data object Idle : HelpUiState
     data object Loading : HelpUiState
@@ -276,7 +279,13 @@ class LernsteinViewModel @JvmOverloads constructor(
     @Volatile
     private var currentLanguage: String = "de"
     private val inFlightTranslations = Collections.synchronizedSet(mutableSetOf<String>())
-    private val failedTranslations = Collections.synchronizedSet(mutableSetOf<String>())
+    /**
+     * taskKey -> timestamp of the last failure. Entries expire after
+     * [TRANSLATION_RETRY_BACKOFF_MS] so one transient error (offline, AI quota)
+     * does not suppress the translation for the rest of the session.
+     * Main-thread access only.
+     */
+    private val failedTranslations = mutableMapOf<String, Long>()
 
     private fun str(@StringRes resId: Int, vararg args: Any): String =
         LocaleHelper.getString(getApplication(), currentLanguage, resId, *args)
@@ -360,6 +369,9 @@ class LernsteinViewModel @JvmOverloads constructor(
                 currentLanguage = lang
                 repository.currentAppLanguage = lang
 
+                val now = System.currentTimeMillis()
+                failedTranslations.entries.removeAll { now - it.value >= TRANSLATION_RETRY_BACKOFF_MS }
+
                 val needsWork = decks
                     .sortedByDescending { it.deck.id == selectedDeckId }
                     .filter { DeckTranslationCache.needsTranslation(it, lang) }
@@ -375,7 +387,7 @@ class LernsteinViewModel @JvmOverloads constructor(
                                 throw e
                             } catch (e: Exception) {
                                 Log.w(TAG, "Deck translation skipped for $taskKey: ${e.message}")
-                                failedTranslations.add(taskKey)
+                                failedTranslations[taskKey] = System.currentTimeMillis()
                             } finally {
                                 inFlightTranslations.remove(taskKey)
                             }
@@ -534,7 +546,10 @@ class LernsteinViewModel @JvmOverloads constructor(
         // Real-time Firestore listener for Teacher-owned classrooms + students
         viewModelScope.launch {
             firestoreRepository.observeTeacherClassroomsWithStudents().collect { remoteList ->
-                val uid = currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
+                // Derive the uid from the *live* auth state only: the constructor
+                // parameter stays non-blank after sign-out, and syncing an empty
+                // remote list with a stale uid would wipe every local classroom.
+                val uid = Firebase.auth.currentUser?.uid.orEmpty()
                 if (uid.isNotBlank()) {
                     repository.syncTeacherCloudClassroomsToLocal(remoteList, uid)
                     if (!hasSyncedLegacyTeacherRooms) {
@@ -548,7 +563,7 @@ class LernsteinViewModel @JvmOverloads constructor(
         // Real-time Firestore listener for Student-joined classrooms + own progress
         viewModelScope.launch {
             firestoreRepository.observeStudentClassrooms().collect { remoteList ->
-                val uid = currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
+                val uid = Firebase.auth.currentUser?.uid.orEmpty()
                 if (uid.isNotBlank()) {
                     val fallbackName = uiState.value.userProfile.profileName.ifBlank {
                         Firebase.auth.currentUser?.displayName ?: str(R.string.role_student_fallback)

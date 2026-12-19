@@ -5,6 +5,8 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.example.data.NotificationSettingsConfig
+import com.example.data.UserPreferencesRepository
+import kotlinx.coroutines.flow.first
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
 
@@ -16,14 +18,11 @@ import java.util.concurrent.TimeUnit
 object NotificationScheduler {
     const val UNIQUE_WORK_NAME = "daily_study_reminder"
 
-    /** Reminder time currently enqueued in this process; skips redundant re-enqueues. */
-    @Volatile
-    private var scheduledFor: String? = null
-
-    fun sync(context: Context, settings: NotificationSettingsConfig) {
+    suspend fun sync(context: Context, settings: NotificationSettingsConfig) {
         val workManager = runCatching { WorkManager.getInstance(context) }.getOrNull() ?: return
+        val preferences = UserPreferencesRepository(context)
         if (!settings.notificationsEnabled) {
-            scheduledFor = null
+            preferences.setReminderWorkTimeKey("")
             workManager.cancelUniqueWork(UNIQUE_WORK_NAME)
             return
         }
@@ -31,8 +30,10 @@ object NotificationScheduler {
         // Only the reminder time determines the request; other settings changes
         // (goal, quota alert) must not cancel a possibly running reminder run.
         val timeKey = "${settings.reminderHour}:${settings.reminderMinute}"
-        if (timeKey == scheduledFor) return
-        scheduledFor = timeKey
+        // Compare against the *persisted* key: an in-memory guard would be
+        // empty on every process start and re-enqueue (cancelling a pending
+        // reminder) on each app launch.
+        if (timeKey == preferences.reminderWorkTimeKey.first()) return
         val request = PeriodicWorkRequestBuilder<DailyReminderWorker>(24, TimeUnit.HOURS)
             .setInitialDelay(
                 initialDelayMillis(settings.reminderHour, settings.reminderMinute),
@@ -47,6 +48,7 @@ object NotificationScheduler {
             ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE,
             request
         )
+        preferences.setReminderWorkTimeKey(timeKey)
     }
 
     /** Milliseconds from [now] until the next occurrence of the local reminder time. */

@@ -39,6 +39,8 @@ private const val MAX_INLINE_BYTES = 18 * 1024 * 1024 // Stay safely under Gemin
 private const val MAX_BACKUP_BYTES = 5 * 1024 * 1024 // Cap backup JSON imports at 5 MB
 private const val MAX_BACKUP_DECKS = 200
 private const val MAX_BACKUP_BRICKS_PER_DECK = 150
+private const val MAX_BACKUP_CLASS_ROOMS = 100
+private const val MAX_BACKUP_STUDENTS_PER_ROOM = 150
 private const val MAX_IMAGE_DIMENSION_SINGLE = 1600
 private const val MAX_IMAGE_DIMENSION_MULTI = 1280
 
@@ -1271,7 +1273,9 @@ class StudyRepository(
     suspend fun exportBackupToUri(uri: Uri): Int {
         val decks = studyDao.getAllDecksWithBricksSnapshot()
         val root = JSONObject().apply {
-            put("formatVersion", 1)
+            // v2: deck/brick cloud linkage, class assignment, teacher review and
+            // cached translations are included so a restore is lossless.
+            put("formatVersion", 2)
             put("exportedAt", System.currentTimeMillis())
             val decksArray = JSONArray()
             decks.forEach { deckWithBricks ->
@@ -1290,6 +1294,15 @@ class StudyRepository(
                     }
                     if (deckWithBricks.deck.languageLevel.isNotBlank()) {
                         put("languageLevel", deckWithBricks.deck.languageLevel)
+                    }
+                    if (deckWithBricks.deck.classRoomId != null) {
+                        put("classRoomId", deckWithBricks.deck.classRoomId)
+                    }
+                    if (deckWithBricks.deck.cloudId.isNotBlank()) {
+                        put("cloudId", deckWithBricks.deck.cloudId)
+                    }
+                    if (deckWithBricks.deck.translationsJson.isNotBlank()) {
+                        put("translationsJson", deckWithBricks.deck.translationsJson)
                     }
                     val bricksArray = JSONArray()
                     deckWithBricks.bricks.sortedBy { it.orderIndex }.forEach { brick ->
@@ -1325,6 +1338,15 @@ class StudyRepository(
                                 if (!brick.cachedQuizJson.isNullOrBlank()) {
                                     put("cachedQuizJson", brick.cachedQuizJson)
                                 }
+                                if (brick.cloudKey.isNotBlank()) {
+                                    put("cloudKey", brick.cloudKey)
+                                }
+                                if (brick.teacherReview != TeacherBrickReview.NONE) {
+                                    put("teacherReview", brick.teacherReview.name)
+                                }
+                                if (!brick.teacherFeedback.isNullOrBlank()) {
+                                    put("teacherFeedback", brick.teacherFeedback)
+                                }
                             }
                         )
                     }
@@ -1333,6 +1355,45 @@ class StudyRepository(
                 decksArray.put(deckObj)
             }
             put("decks", decksArray)
+
+            // Classrooms with their students; decks reference them via classRoomId
+            // and the importer remaps those ids to the ones generated on insert.
+            val classRoomsArray = JSONArray()
+            studyDao.getClassRoomsSnapshot().take(MAX_BACKUP_CLASS_ROOMS).forEach { roomWith ->
+                val room = roomWith.classRoom
+                classRoomsArray.put(
+                    JSONObject().apply {
+                        put("id", room.id)
+                        put("name", room.name)
+                        put("subject", room.subject)
+                        put("joinCode", room.joinCode)
+                        if (room.notes.isNotBlank()) put("notes", room.notes)
+                        put("createdAt", room.createdAt)
+                        if (room.cloudId.isNotBlank()) put("cloudId", room.cloudId)
+                        if (room.teacherId.isNotBlank()) put("teacherId", room.teacherId)
+                        if (room.isJoinedAsStudent) put("isJoinedAsStudent", true)
+                        val studentsArray = JSONArray()
+                        roomWith.students.take(MAX_BACKUP_STUDENTS_PER_ROOM).forEach { student ->
+                            studentsArray.put(
+                                JSONObject().apply {
+                                    put("name", student.name)
+                                    put("progressPercent", student.progressPercent)
+                                    if (student.note.isNotBlank()) put("note", student.note)
+                                    put("createdAt", student.createdAt)
+                                    if (student.studentUid.isNotBlank()) {
+                                        put("studentUid", student.studentUid)
+                                    }
+                                    if (student.brickStatesJson.isNotBlank()) {
+                                        put("brickStatesJson", student.brickStatesJson)
+                                    }
+                                }
+                            )
+                        }
+                        put("students", studentsArray)
+                    }
+                )
+            }
+            put("classRooms", classRoomsArray)
         }
 
         requireSafeContentUri(uri)
@@ -1373,8 +1434,16 @@ class StudyRepository(
         val decksArray = root.optJSONArray("decks")
             ?: throw IllegalStateException(str(R.string.error_backup_invalid))
 
-        val existingKeys = studyDao.getAllDecksWithBricksSnapshot()
+        // Classrooms first: decks reference them through classRoomId, which has
+        // to be remapped to the ids generated in this database (v2 backups).
+        val classRoomIdMap = importClassRoomsFromBackup(root)
+
+        val existingDecks = studyDao.getAllDecksWithBricksSnapshot()
+        val existingKeys = existingDecks
             .map { Triple(it.deck.title.trim().lowercase(), it.deck.subject.trim().lowercase(), it.deck.createdAt) }
+            .toMutableSet()
+        val existingCloudIds = existingDecks
+            .mapNotNull { it.deck.cloudId.trim().takeIf { cloudId -> cloudId.isNotBlank() } }
             .toMutableSet()
 
         var importedCount = 0
@@ -1388,11 +1457,29 @@ class StudyRepository(
             val deckKind = deckObj.optString("deckKind", "STANDARD").trim().ifBlank { "STANDARD" }.take(24)
             val targetLanguage = deckObj.optString("targetLanguage", "").trim().take(8)
             val languageLevel = deckObj.optString("languageLevel", "").trim().take(8)
+            val cloudId = deckObj.optString("cloudId", "").trim().take(64)
+            val translationsJson = deckObj.optString("translationsJson", "").trim().take(64_000)
+            // Remap the exported class id; null when the class was not part of
+            // the backup (never keep a dangling reference).
+            val classRoomId = if (deckObj.isNull("classRoomId")) {
+                null
+            } else {
+                deckObj.optLong("classRoomId", -1L).takeIf { it >= 0 }?.let { classRoomIdMap[it] }
+            }
             val key = Triple(title.lowercase(), subject.lowercase(), createdAt)
-            if (key in existingKeys) {
+            // Dedupe by cloud id when the backup carries one: distinct decks can
+            // legitimately share title+subject+createdAt, so the triple alone
+            // would silently skip them. v1 backups fall back to the triple.
+            val alreadyPresent = if (cloudId.isNotBlank()) {
+                cloudId in existingCloudIds
+            } else {
+                key in existingKeys
+            }
+            if (alreadyPresent) {
                 continue
             }
             existingKeys.add(key)
+            if (cloudId.isNotBlank()) existingCloudIds.add(cloudId)
 
             val bricksArray = deckObj.optJSONArray("bricks") ?: JSONArray()
             val brickLimit = minOf(bricksArray.length(), MAX_BACKUP_BRICKS_PER_DECK)
@@ -1401,7 +1488,10 @@ class StudyRepository(
                     title = title,
                     subject = subject,
                     createdAt = createdAt,
+                    classRoomId = classRoomId,
+                    cloudId = cloudId,
                     sourceLanguage = sourceLang,
+                    translationsJson = translationsJson,
                     deckKind = deckKind,
                     targetLanguage = targetLanguage,
                     languageLevel = languageLevel
@@ -1439,6 +1529,15 @@ class StudyRepository(
                         val cachedQuiz = bObj.optString("cachedQuizJson", "").trim().takeIf {
                             it.isNotBlank() && it != "null"
                         }?.take(32_000)
+                        val cloudKey = bObj.optString("cloudKey", "").trim().take(128)
+                        val teacherReview = runCatching {
+                            TeacherBrickReview.valueOf(
+                                bObj.optString("teacherReview", TeacherBrickReview.NONE.name)
+                            )
+                        }.getOrDefault(TeacherBrickReview.NONE)
+                        val teacherFeedback = bObj.optString("teacherFeedback", "").trim().takeIf {
+                            it.isNotBlank() && it != "null"
+                        }?.take(2000)
                         LearningBrickEntity(
                             deckId = createdDeckId,
                             title = bObj.optString("title", str(R.string.default_brick_title, bIdx + 1)).trim().take(150),
@@ -1450,6 +1549,9 @@ class StudyRepository(
                             taskContext = taskContext,
                             cachedHelpJson = cachedHelp,
                             cachedQuizJson = cachedQuiz,
+                            cloudKey = cloudKey,
+                            teacherReview = teacherReview,
+                            teacherFeedback = teacherFeedback,
                             targetPhrase = targetPhrase,
                             nativeTranslation = nativeTranslation,
                             pronunciation = pronunciation,
@@ -1462,6 +1564,88 @@ class StudyRepository(
             importedCount += 1
         }
         return importedCount
+    }
+
+    /**
+     * Restores the `classRooms` array of a v2 backup and returns a mapping of
+     * the exported classroom ids to the ids in this database. Classrooms that
+     * already exist (matched by cloud id, or name+subject+createdAt when the
+     * backup predates cloud ids) are reused instead of duplicated, and only
+     * newly inserted classrooms get their students imported.
+     */
+    private suspend fun importClassRoomsFromBackup(root: JSONObject): Map<Long, Long> {
+        val roomsArray = root.optJSONArray("classRooms") ?: return emptyMap()
+        val mapping = mutableMapOf<Long, Long>()
+        val existingRooms = studyDao.getClassRoomsSnapshot()
+        val byCloudId = existingRooms.mapNotNull { roomWith ->
+            roomWith.classRoom.cloudId.trim().takeIf { it.isNotBlank() }?.let { it to roomWith.classRoom.id }
+        }.toMap().toMutableMap()
+        val byKey = existingRooms.associate {
+            Triple(
+                it.classRoom.name.trim().lowercase(),
+                it.classRoom.subject.trim().lowercase(),
+                it.classRoom.createdAt
+            ) to it.classRoom.id
+        }.toMutableMap()
+
+        val roomLimit = minOf(roomsArray.length(), MAX_BACKUP_CLASS_ROOMS)
+        for (i in 0 until roomLimit) {
+            val roomObj = roomsArray.getJSONObject(i)
+            val oldId = roomObj.optLong("id", -1L)
+            if (oldId < 0) continue
+            val name = roomObj.optString("name", "").trim().take(60)
+            if (name.isBlank()) continue
+            val subject = roomObj.optString("subject", "").trim().take(60)
+            val joinCode = roomObj.optString("joinCode", "").trim().take(20)
+            val notes = roomObj.optString("notes", "").trim().take(2000)
+            val createdAt = roomObj.optLong("createdAt", System.currentTimeMillis())
+            val cloudId = roomObj.optString("cloudId", "").trim().take(64)
+            val teacherId = roomObj.optString("teacherId", "").trim().take(128)
+            val isJoinedAsStudent = roomObj.optBoolean("isJoinedAsStudent", false)
+            val key = Triple(name.lowercase(), subject.lowercase(), createdAt)
+
+            val matchedId = if (cloudId.isNotBlank()) byCloudId[cloudId] else byKey[key]
+            if (matchedId != null) {
+                mapping[oldId] = matchedId
+                continue
+            }
+
+            val newId = studyDao.insertClassRoom(
+                ClassRoomEntity(
+                    name = name,
+                    subject = subject,
+                    joinCode = joinCode,
+                    notes = notes,
+                    createdAt = createdAt,
+                    cloudId = cloudId,
+                    teacherId = teacherId,
+                    isJoinedAsStudent = isJoinedAsStudent
+                )
+            )
+            mapping[oldId] = newId
+            if (cloudId.isNotBlank()) byCloudId[cloudId] = newId
+            byKey[key] = newId
+
+            val studentsArray = roomObj.optJSONArray("students") ?: JSONArray()
+            val studentLimit = minOf(studentsArray.length(), MAX_BACKUP_STUDENTS_PER_ROOM)
+            for (sIdx in 0 until studentLimit) {
+                val sObj = studentsArray.getJSONObject(sIdx)
+                val studentName = sObj.optString("name", "").trim().take(80)
+                if (studentName.isBlank()) continue
+                studyDao.insertClassStudent(
+                    ClassStudentEntity(
+                        classRoomId = newId,
+                        name = studentName,
+                        progressPercent = sObj.optInt("progressPercent", 0).coerceIn(0, 100),
+                        note = sObj.optString("note", "").trim().take(500),
+                        createdAt = sObj.optLong("createdAt", System.currentTimeMillis()),
+                        studentUid = sObj.optString("studentUid", "").trim().take(128),
+                        brickStatesJson = sObj.optString("brickStatesJson", "").trim().take(64_000)
+                    )
+                )
+            }
+        }
+        return mapping
     }
 
     private fun requireSafeReadableUri(uri: Uri, langOverride: String? = null) {
